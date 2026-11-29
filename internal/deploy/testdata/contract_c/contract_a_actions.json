@@ -1,0 +1,7 @@
+[
+  {"label": "Deploy", "action": "apps.deploy", "scope": "app"},
+  {"label": "Manage domains", "action": "apps.domains.manage", "scope": "app"},
+  {"label": "Link services", "action": "apps.services.link", "scope": "app"},
+  {"label": "Create dependent services", "action": "apps.services.create", "scope": "app"},
+  {"label": "", "action": "apps.clusterDomain", "scope": "app"}
+]

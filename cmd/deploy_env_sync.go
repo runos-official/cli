@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
 
 	"github.com/runos-official/cli/internal/deploy"
 )
@@ -33,11 +32,12 @@ type syncResult struct {
 }
 
 // syncAppState syncs dependencies and env vars from the deployed app state.
-// It updates the config and env file in place. Returns a result for summary printing.
+// It updates the config and env file in place, through files (a dry run
+// keeps the writes in memory). Returns a result for summary printing.
 // src is the deploy-state phase the reads come from (story 490). ids says
 // how a stored dependency id meets a requires entry of the same alias and
 // type (mergeRequireIDs).
-func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, configPath, cid string, ids requireIDPolicy) (*syncResult, error) {
+func syncAppState(files *deployLocalFiles, src *deployStatePhase, deployConfig *deploy.DeployConfig, configPath, cid string, ids requireIDPolicy) (*syncResult, error) {
 	if deployConfig.ID == "" {
 		return nil, nil
 	}
@@ -66,10 +66,10 @@ func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, conf
 	// surgical: a key in the secret Secret stays in .runos.{cid}.{id}.env
 	// and a key in the plain ConfigMap stays in
 	// runos.{cid}.{id}.config.env.
-	envPaths, _ := deploy.ResolveEnvFiles(configDir, deployConfig, cid)
+	envPaths, _ := files.resolveEnvFiles(configDir, deployConfig, cid)
 
 	// Secret side: cmd/deploy_secret_sync.go.
-	if err := syncSecretEnv(src, deployConfig, configDir, envPaths.Secret, cid, result); err != nil {
+	if err := syncSecretEnv(files, src, deployConfig, configDir, envPaths.Secret, cid, result); err != nil {
 		return result, err
 	}
 
@@ -86,7 +86,7 @@ func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, conf
 				deployConfig.Env = deploy.DefaultEnvFilename(cid, deployConfig.ID)
 				path = filepath.Join(configDir, deployConfig.Env)
 			}
-			missing, mergeErr := mergeServerEnvIntoLocalFile(path, envVars, deployConfig.Env, "env vars")
+			missing, mergeErr := files.mergeServerEnvIntoLocalFile(path, envVars, deployConfig.Env, "env vars")
 			if mergeErr != nil {
 				return result, mergeErr
 			}
@@ -95,7 +95,7 @@ func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, conf
 	}
 
 	// Save config
-	if err := deploy.SaveConfig(configPath, deployConfig); err != nil {
+	if err := files.saveConfig(configPath, deployConfig); err != nil {
 		return result, fmt.Errorf("failed to save config: %w", err)
 	}
 
@@ -131,89 +131,6 @@ func mergeRequireIDs(requires map[string]deploy.ServiceRequirement, deps []deplo
 		req.ID = dep.ID
 		requires[dep.Name] = req
 	}
-}
-
-// mergeServerEnvIntoLocalFile reconciles one server-side env-var map with
-// its corresponding local file. The merge is local-wins: server-only keys
-// are pulled DOWN into the local file (so a teammate's console-set env
-// shows up locally on the next deploy), but any key the local file already
-// has — whether the value matches the server or not — is left untouched.
-// The deploy that follows then pushes the local file up, which replaces
-// the server-side env in full and resolves any divergence in the user's
-// favour without us having to gate or warn.
-//
-// Returns the sorted list of keys the server has that the local file lacked
-// at read time. Used by the caller's post-deploy `warnLocalDeletions` for
-// the case-E hint: the user *deleted* a key locally, this pull silently
-// re-added it, and the deploy then re-pushed it. Re-introducing a deleted
-// key is the only genuinely surprising direction; deploy-time edits to
-// existing keys (the dominant path — bumping a version, flipping a flag)
-// are not surfaced because they're exactly what the user expected.
-//
-// Intentionally per-side because the secret/plain split runs the same
-// logic against different files.
-//
-// Error return is reserved for I/O failures (file write errors). Mismatched
-// local/server values are not errors and never abort the caller.
-func mergeServerEnvIntoLocalFile(
-	path string,
-	serverVars map[string]string,
-	_ string, // relPathForErrors: kept for caller signature stability; merge never errors on conflict now
-	label string,
-) ([]string, error) {
-	localVars, err := deploy.LoadEnvFile(path)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to read existing %s file: %v\n", label, err)
-	}
-
-	// Local-missing tracking: keys the merge below is about to re-introduce.
-	// Only meaningful when the local file actually existed beforehand — a
-	// first-time materialisation is a legitimate fresh pull, not a
-	// deletion-that-got-reverted.
-	var missing []string
-	if _, statErr := os.Stat(path); statErr == nil {
-		for key := range serverVars {
-			if _, present := localVars[key]; !present {
-				missing = append(missing, key)
-			}
-		}
-		sort.Strings(missing)
-	}
-
-	// Local-wins merge: copy local first so its values can never be
-	// clobbered, then add only the server-only keys. This makes the
-	// "same-key-different-value" case (the dominant path on every version
-	// bump) a non-event: the local file is preserved verbatim and the
-	// deploy that follows pushes those values up.
-	merged := make(map[string]string, len(serverVars)+len(localVars))
-	for k, v := range localVars {
-		merged[k] = v
-	}
-	hasServerOnlyKeys := false
-	for k, v := range serverVars {
-		if _, exists := merged[k]; !exists {
-			merged[k] = v
-			hasServerOnlyKeys = true
-		}
-	}
-
-	// Skip the file write only when local already has every server key,
-	// i.e. the merge would be a strict no-op. We can't reuse `len(missing)`
-	// here because that's intentionally empty when the local file doesn't
-	// exist (defensive: first-time materialisation isn't a "user deleted
-	// these"). Skipping in that case would leave the local file absent on
-	// fresh-checkout deploys, the subsequent LoadEnvFile would return nil,
-	// and customEnvVars would be omitted from the deploy body — which
-	// conductor would interpret as "user wants empty ConfigMap" and wipe
-	// the server's env on every deploy from a fresh clone.
-	if !hasServerOnlyKeys {
-		return missing, nil
-	}
-
-	if err := deploy.SaveEnvFile(path, merged); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to save %s file: %v\n", label, err)
-	}
-	return missing, nil
 }
 
 // warnLocalDeletions prints the post-deploy "got merged back" hint for one

@@ -25,6 +25,7 @@ func newDeployTestCmd() *cobra.Command {
 	c.Flags().String("sha", "", "")
 	c.Flags().Bool("allow-dirty", false, "")
 	c.Flags().StringArray("build-arg", nil, "")
+	c.Flags().Bool("dry-run", false, "")
 	addRetiredScopedFlag(c)
 	return c
 }

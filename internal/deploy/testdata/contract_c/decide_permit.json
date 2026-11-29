@@ -1,0 +1,7 @@
+{
+  "decision": "permit",
+  "changes": [
+    {"kind": "config", "target": "replicas", "change": "update", "permission": "apps.deploy", "decision": "permit"},
+    {"kind": "domain", "target": "shop.example.com", "change": "add", "permission": "apps.domains.manage", "decision": "permit"}
+  ]
+}

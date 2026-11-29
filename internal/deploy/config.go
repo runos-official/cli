@@ -2,11 +2,7 @@ package deploy
 
 import (
 	"bytes"
-	"crypto/md5"
-	"encoding/base64"
-	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -14,7 +10,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/runos-official/cli/internal/envfile"
 	"gopkg.in/yaml.v3"
 )
 
@@ -531,87 +526,6 @@ func validateHTTPPath(field, value string) error {
 	return nil
 }
 
-// maxSecretFileBytes is the per-file size cap before base64 encoding.
-// 100KiB is the conductor's hard limit on `apps_secret-files_update.add`
-// entries; mirror it client-side so a too-large local file is caught
-// here rather than via a server 400 after the marshal.
-const maxSecretFileBytes = 100 * 1024
-
-// LoadSecretFileContents reads each entry's `local` file path (resolved
-// relative to configDir for relative paths), reads up to
-// maxSecretFileBytes, base64-encodes the bytes, and writes the result
-// to the entry's `Content` field. Called before PrepareDeployment
-// marshals the config so the wire body carries `{filename, mountPath,
-// content}` (the conductor's expected shape). Local + md5 stay
-// suppressed from JSON.
-//
-// A nil receiver or empty SecretFiles slice is a no-op. Individual
-// entries with an empty Local are skipped (no Content populated; the
-// server will refuse the entry, but the rest of the deploy proceeds).
-// Returns the first I/O error encountered; the caller bubbles it as
-// "failed to load secret file" so the deploy aborts cleanly.
-//
-// Regression target: I10-K CLI half (the wire-side flip).
-func (c *DeployConfig) LoadSecretFileContents(configDir string) error {
-	if c == nil || c.SecretFiles == nil || len(*c.SecretFiles) == 0 {
-		return nil
-	}
-	files := *c.SecretFiles
-	for i := range files {
-		entry := &files[i]
-		if entry.Local == "" {
-			// No file path to read; leave Content empty so the server
-			// sees the entry as malformed (per validateSecretFilesShape)
-			// and refuses with a clear message rather than us guessing
-			// here.
-			continue
-		}
-		localPath := entry.Local
-		if !filepath.IsAbs(localPath) {
-			localPath = filepath.Join(configDir, localPath)
-		}
-		f, err := os.Open(localPath)
-		if err != nil {
-			return fmt.Errorf("read secret file %q for entry %q: %w", entry.Local, entry.Filename, err)
-		}
-		// Cap at maxSecretFileBytes+1 so we can detect overflow with a
-		// single read without buffering the whole file in memory twice.
-		data, err := io.ReadAll(io.LimitReader(f, maxSecretFileBytes+1))
-		_ = f.Close()
-		if err != nil {
-			return fmt.Errorf("read secret file %q for entry %q: %w", entry.Local, entry.Filename, err)
-		}
-		if len(data) > maxSecretFileBytes {
-			return fmt.Errorf("secret file %q exceeds the %d-byte cap (got at least %d bytes)", entry.Local, maxSecretFileBytes, len(data))
-		}
-		entry.Content = base64.StdEncoding.EncodeToString(data)
-		// I10-Q: refresh the md5 sidecar so the local yaml mirrors the
-		// just-pushed bytes. Without this, the yaml's `md5:` field keeps
-		// whatever stale digest was written by the last `apps pull` (or
-		// nothing on a first-deploy yaml authored by hand), and
-		// `apps diff` reports spurious drift on the next read. Computed
-		// from the raw bytes (not base64) so it matches the server-side
-		// digest that conductor stores in the Secret annotation.
-		digest := md5.Sum(data)
-		entry.MD5 = hex.EncodeToString(digest[:])
-	}
-	return nil
-}
-
-// SaveConfig writes the config back to the file
-func SaveConfig(path string, config *DeployConfig) error {
-	data, err := yaml.Marshal(config)
-	if err != nil {
-		return fmt.Errorf("failed to marshal config: %w", err)
-	}
-
-	if err := os.WriteFile(path, data, 0644); err != nil {
-		return fmt.Errorf("failed to write config: %w", err)
-	}
-
-	return nil
-}
-
 // ValidateAID checks that the config AID matches the session AID
 func ValidateAID(configAID, sessionAID string) error {
 	if configAID == "" {
@@ -646,131 +560,6 @@ func ReconcileCID(callerCID, yamlCID string) (string, error) {
 	default:
 		return callerCID, nil
 	}
-}
-
-// ResolvedEnvFiles holds the resolved absolute paths of the two env-var
-// files an app deploy may pull from. Either path may be empty when the
-// config has no `id` yet (first deploy of a new app), in which case the
-// CLI deploy proceeds with no env vars from that source.
-type ResolvedEnvFiles struct {
-	Secret string
-	Plain  string
-
-	// SecretExplicit / PlainExplicit record whether the resolved path is a
-	// genuinely operator-authored, custom reference (true) or the canonical
-	// cid+id default (false). False covers both an absent field AND a field
-	// whose value equals the auto-derived default — because the CLI writes
-	// that default back into the yaml on first deploy, so on later deploys
-	// it is indistinguishable from (and must be treated identically to) a
-	// fresh auto-derive. The distinction drives VerifyExplicitEnvFiles: a
-	// custom reference that points at a missing file is an operator mistake
-	// and must fail loud (otherwise the deploy silently ships EMPTY env, e.g.
-	// disabling an app's in-app IP allowlist); a canonical default may
-	// legitimately be absent (no secret vars; plain placeholder is written
-	// post-deploy) and stays exempt.
-	SecretExplicit bool
-	PlainExplicit  bool
-}
-
-// ResolveEnvFiles determines both env-file paths based on config state.
-//
-// Priority for each side:
-//  1. Explicit `secretEnv` / `env` field in runos.yaml, used as-is.
-//  2. Default filenames keyed off `cid` + `id`:
-//     - secret: `.runos.{cid}.{id}.env` (gitignored by default)
-//     - plain:  `runos.{cid}.{id}.config.env` (committed to VCS)
-//
-// Returns the resolved absolute paths and whether the config was modified
-// (needs saving). The config is mutated to record the auto-derived
-// filenames so subsequent deploys round-trip cleanly. The secret default
-// is recorded only when its file exists (FCR 170).
-//
-// The cluster-scoped legacy form (.runos.{cid}.env, no app id) used to be
-// a third fallback for the secret side, but it's app-agnostic: two apps
-// in the same cluster sharing one directory would silently pick up each
-// other's env vars. Removed when multi-yaml support landed.
-// WarnLegacyEnv surfaces the rename hint for any user still on that
-// layout.
-func ResolveEnvFiles(configDir string, config *DeployConfig, cid string) (ResolvedEnvFiles, bool) {
-	var paths ResolvedEnvFiles
-	modified := false
-
-	// Secret side (sensitive, gitignored).
-	if config.SecretEnv != "" {
-		paths.Secret = filepath.Join(configDir, config.SecretEnv)
-		// A configured value equal to the canonical auto-derived default is
-		// the CLI's OWN write-back from a prior deploy (round-trip), not an
-		// operator-authored reference. The default secret file is
-		// legitimately absent when the app has no secret vars, so it must
-		// stay exempt from VerifyExplicitEnvFiles — otherwise the second
-		// deploy fails on a file the CLI itself referenced but never created.
-		// A genuinely custom name keeps Explicit=true and the fail-loud
-		// protection (bug 102 / aef934f).
-		paths.SecretExplicit = config.ID == "" || config.SecretEnv != DefaultSecretEnvFilename(cid, config.ID)
-	} else if config.ID != "" {
-		filename := DefaultSecretEnvFilename(cid, config.ID)
-		paths.Secret = filepath.Join(configDir, filename)
-		// Record the reference only once the file exists (FCR 170). The
-		// default secret file is absent when the app has no secret vars,
-		// and a yaml that names an absent file misleads every reader.
-		// Deploy never writes a placeholder here, unlike the plain side.
-		if _, err := os.Stat(paths.Secret); err == nil {
-			config.SecretEnv = filename
-			modified = true
-		}
-	}
-
-	// Plain side (committed, no leading dot). Same canonical-default-is-not-
-	// explicit rule as the secret side above.
-	if config.Env != "" {
-		paths.Plain = filepath.Join(configDir, config.Env)
-		paths.PlainExplicit = config.ID == "" || config.Env != DefaultEnvFilename(cid, config.ID)
-	} else if config.ID != "" {
-		filename := DefaultEnvFilename(cid, config.ID)
-		config.Env = filename
-		paths.Plain = filepath.Join(configDir, filename)
-		modified = true
-	}
-
-	return paths, modified
-}
-
-// ErrMissingExplicitEnvFile signals that a path the yaml explicitly named
-// via `env:` / `secretEnv:` does not exist on disk. Callers wrap it with
-// the field and path; detect it with errors.Is.
-var ErrMissingExplicitEnvFile = errors.New("referenced env file does not exist")
-
-// VerifyExplicitEnvFiles fails loud when an explicitly-referenced env or
-// secret-env file is missing. An `env:` / `secretEnv:` field that names a
-// non-existent file is an operator mistake (typo, wrong relative path):
-// loading it silently as empty would deploy the app with EMPTY env vars,
-// e.g. wiping out ALLOWED_CIDRS and disabling the app's in-app source-IP
-// allowlist with no error. Auto-derived defaults are exempt — they're
-// legitimately absent on first deploy (a placeholder is written
-// post-deploy via writeDeployIaCArtifacts). Mirrors the fail-loud
-// treatment LoadSecretFileContents / LoadLocalOverrides already give
-// missing explicit references. Call it after ResolveEnvFiles, once any
-// pre-deploy server-state sync has had its chance to materialise the file.
-func VerifyExplicitEnvFiles(paths ResolvedEnvFiles) error {
-	if err := requireEnvFileExists("env:", paths.Plain, paths.PlainExplicit); err != nil {
-		return err
-	}
-	return requireEnvFileExists("secretEnv:", paths.Secret, paths.SecretExplicit)
-}
-
-// requireEnvFileExists errors when an explicitly-referenced env file is
-// absent. Non-explicit (auto-derived) paths and empty paths are no-ops.
-func requireEnvFileExists(field, path string, explicit bool) error {
-	if !explicit || path == "" {
-		return nil
-	}
-	if _, err := os.Stat(path); err != nil {
-		if os.IsNotExist(err) {
-			return fmt.Errorf("%s %q (referenced in runos.yaml): %w (create it, or drop the %s field if the app needs no env vars from that source)", field, path, ErrMissingExplicitEnvFile, field)
-		}
-		return fmt.Errorf("stat %s %q: %w", field, path, err)
-	}
-	return nil
 }
 
 // LegacyEnvFilename returns the cluster-scoped, app-agnostic env filename
@@ -962,39 +751,4 @@ func HasLegacyFields(c *DeployConfig) bool {
 		return true
 	}
 	return false
-}
-
-// LoadEnvFile reads an env file at the given path and returns key-value
-// pairs. Returns nil, nil if the path is empty or the file does not
-// exist. Uses the lossless dotenv parser in internal/envfile so values
-// with newlines, leading/trailing whitespace, or quote characters
-// round-trip cleanly. Issue 73.
-func LoadEnvFile(path string) (map[string]string, error) {
-	if path == "" {
-		return nil, nil
-	}
-
-	data, err := os.ReadFile(path)
-	if err != nil {
-		if os.IsNotExist(err) {
-			return nil, nil
-		}
-		return nil, fmt.Errorf("failed to read %s: %w", filepath.Base(path), err)
-	}
-
-	return envfile.Parse(data), nil
-}
-
-// SaveEnvFile writes env vars to the given path using the lossless
-// dotenv format from internal/envfile.
-func SaveEnvFile(path string, envVars map[string]string) error {
-	if path == "" {
-		return fmt.Errorf("env file path is required")
-	}
-
-	if err := os.WriteFile(path, envfile.Format(envVars), 0600); err != nil {
-		return fmt.Errorf("failed to write %s: %w", filepath.Base(path), err)
-	}
-
-	return nil
 }

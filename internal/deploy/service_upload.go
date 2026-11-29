@@ -36,6 +36,10 @@ func (s *Service) PrepareExistingAppDeployment(appID string, config *DeployConfi
 // The refusal is final either way: runos deploy never retries it through
 // the broad route.
 //
+// A 403 deploy.changes_refused (FPL646 contract C) becomes
+// *ChangesRefusedError, whose text lists every refused change with the
+// Console label and action id of its permission.
+//
 // The hints state only what the refusal code says. Which changes a
 // credential may make (link, create, resize) is the server's decision
 // and can differ per credential, so no hint states a rule about a kind
@@ -50,6 +54,9 @@ func ExplainAppPrepareRefusal(err error) error {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
 		return err
+	}
+	if refused := changesRefused(apiErr); refused != nil {
+		return refused
 	}
 	var body struct {
 		Code string `json:"code"`

@@ -186,7 +186,7 @@ func TestSyncAppState_LocalMissingServerHas_FlagsKeysServerHasButLocalDoesNot(t 
 		App:       "smoke",
 		SecretEnv: ".smoke.env",
 	}
-	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3", keepYAMLIDs)
+	res, err := syncAppState(diskFiles(), testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3", keepYAMLIDs)
 	if err != nil {
 		t.Fatalf("syncAppState: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestSyncAppState_LocalMissingServerHas_EmptyWhenLocalEnvFileAbsent(t *testi
 	svc := deploy.NewService(srv.URL, "tok", "mycluster3", "myacct")
 
 	cfg := &deploy.DeployConfig{ID: "app03", App: "smoke", SecretEnv: ".smoke.env"}
-	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3", keepYAMLIDs)
+	res, err := syncAppState(diskFiles(), testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3", keepYAMLIDs)
 	if err != nil {
 		t.Fatalf("syncAppState: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestSyncAppState_Suppresses404WarningsOnFirstDeploy(t *testing.T) {
 
 	svc := deploy.NewService(srv.URL, "tok", "mycluster3", "myacct")
 	cfg := &deploy.DeployConfig{ID: "app03", App: "smoke", SecretEnv: ".smoke.env"}
-	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3", keepYAMLIDs)
+	res, err := syncAppState(diskFiles(), testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3", keepYAMLIDs)
 	if err != nil {
 		t.Fatalf("syncAppState should not propagate 404: %v", err)
 	}
@@ -467,7 +467,7 @@ func TestMergeServerEnvIntoLocalFile_LocalWinsOnDivergentValue(t *testing.T) {
 		t.Fatalf("write local: %v", err)
 	}
 
-	missing, err := mergeServerEnvIntoLocalFile(path, map[string]string{"APP_VERSION": "0.1.2"}, ".env", "env vars")
+	missing, err := diskFiles().mergeServerEnvIntoLocalFile(path, map[string]string{"APP_VERSION": "0.1.2"}, ".env", "env vars")
 	if err != nil {
 		t.Fatalf("merge errored on a value mismatch (should be a no-op now): %v", err)
 	}
@@ -492,7 +492,7 @@ func TestMergeServerEnvIntoLocalFile_AdditiveOnServerOnlyKeys(t *testing.T) {
 	}
 
 	server := map[string]string{"APP_VERSION": "0.1.2", "LOG_LEVEL": "debug"}
-	missing, err := mergeServerEnvIntoLocalFile(path, server, ".env", "env vars")
+	missing, err := diskFiles().mergeServerEnvIntoLocalFile(path, server, ".env", "env vars")
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}
@@ -522,7 +522,7 @@ func TestMergeServerEnvIntoLocalFile_NoOpWhenLocalMatchesServer(t *testing.T) {
 	}
 	mtimeBefore := statBefore.ModTime()
 
-	if _, err := mergeServerEnvIntoLocalFile(path, map[string]string{"APP_VERSION": "0.1.2"}, ".env", "env vars"); err != nil {
+	if _, err := diskFiles().mergeServerEnvIntoLocalFile(path, map[string]string{"APP_VERSION": "0.1.2"}, ".env", "env vars"); err != nil {
 		t.Fatalf("merge: %v", err)
 	}
 
@@ -670,7 +670,7 @@ func TestMergeServerEnvIntoLocalFile_MaterializesFileOnFreshCheckout(t *testing.
 	// Note: file deliberately does NOT exist on disk.
 
 	server := map[string]string{"APP_VERSION": "0.1.2", "LOG_LEVEL": "info"}
-	missing, err := mergeServerEnvIntoLocalFile(path, server, ".env", "env vars")
+	missing, err := diskFiles().mergeServerEnvIntoLocalFile(path, server, ".env", "env vars")
 	if err != nil {
 		t.Fatalf("merge: %v", err)
 	}

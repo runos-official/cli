@@ -91,6 +91,13 @@ type stateWorld struct {
 	paths []string
 	// prepareBodies holds the body of every preparation request.
 	prepareBodies []string
+
+	// decideBody answers a preparation request whose body carries
+	// decideOnly (contract C); nil answers it as a real preparation.
+	decideBody []byte
+	// refusedBody answers a preparation request without decideOnly
+	// with a 403 and this body; nil answers 200 with a job.
+	refusedBody []byte
 }
 
 // newStateWorld returns the world the golden tests use: one CLI app with
@@ -161,7 +168,10 @@ func (w *stateWorld) deployStateBody() []byte {
 		"cliArchives":   w.cliArchives,
 		"networkAccess": w.networkAccess,
 		"domains":       w.appDomains,
-		"capabilities":  w.capabilities,
+	}
+	// A nil capabilities leaves the member out, as an older server does.
+	if w.capabilities != nil {
+		m["capabilities"] = w.capabilities
 	}
 	b, err := json.Marshal(m)
 	if err != nil {
@@ -346,6 +356,15 @@ func (w *stateWorld) serve() *httptest.Server {
 			w.mu.Lock()
 			w.prepareBodies = append(w.prepareBodies, string(body))
 			w.mu.Unlock()
+			if w.decideBody != nil && strings.Contains(string(body), `"decideOnly":true`) {
+				rw.Write(w.decideBody)
+				return
+			}
+			if w.refusedBody != nil {
+				rw.WriteHeader(http.StatusForbidden)
+				rw.Write(w.refusedBody)
+				return
+			}
 			write(map[string]any{
 				"jobId": "job-1", "appId": worldAppID, "osid": "app-" + worldAppID,
 				"uploadUrl": "/upload", "token": "upload-tok", "expiresAt": "2099-01-01T00:00:00Z",

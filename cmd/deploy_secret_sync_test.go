@@ -73,7 +73,7 @@ func TestSyncAppState_NamesOnlyWritesNothing(t *testing.T) {
 			var res *syncResult
 			var syncErr error
 			stderr := captureStderr(t, func() {
-				res, syncErr = syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "k1", keepYAMLIDs)
+				res, syncErr = syncAppState(diskFiles(), testStatePhase(svc, srv.URL), cfg, yamlPath, "k1", keepYAMLIDs)
 			})
 			if syncErr != nil {
 				t.Fatalf("syncAppState: %v", syncErr)
@@ -138,7 +138,7 @@ func TestSyncAppState_ValueReadErrorIsAnError(t *testing.T) {
 			}
 			svc := deploy.NewService(srv.URL, "tok", "k1", "acc1")
 			stderr := captureStderr(t, func() {
-				_, _ = syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "k1", keepYAMLIDs)
+				_, _ = syncAppState(diskFiles(), testStatePhase(svc, srv.URL), cfg, yamlPath, "k1", keepYAMLIDs)
 			})
 			if !strings.Contains(stderr, "Error:") {
 				t.Errorf("sync did not report the failed read as an error:\n%s", stderr)
@@ -168,7 +168,7 @@ func TestSyncAppState_ValueReadAllowedMergesAsToday(t *testing.T) {
 		t.Fatalf("load config: %v", err)
 	}
 	svc := deploy.NewService(srv.URL, "tok", "k1", "acc1")
-	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "k1", keepYAMLIDs)
+	res, err := syncAppState(diskFiles(), testStatePhase(svc, srv.URL), cfg, yamlPath, "k1", keepYAMLIDs)
 	if err != nil {
 		t.Fatalf("syncAppState: %v", err)
 	}

@@ -25,7 +25,7 @@ import (
 //
 // secretPath is the resolved local secret file ("" when the yaml names
 // none). The returned error is reserved for a failed file write.
-func syncSecretEnv(src *deployStatePhase, deployConfig *deploy.DeployConfig, configDir, secretPath, cid string, result *syncResult) error {
+func syncSecretEnv(files *deployLocalFiles, src *deployStatePhase, deployConfig *deploy.DeployConfig, configDir, secretPath, cid string, result *syncResult) error {
 	read, err := src.ReadSecretEnv(deployConfig.ID)
 	result.secretRead, result.secretReadErr, result.secretReadDone = read, err, true
 	if err != nil {
@@ -42,7 +42,7 @@ func syncSecretEnv(src *deployStatePhase, deployConfig *deploy.DeployConfig, con
 
 	switch read.Mode {
 	case deploy.SecretEnvNames:
-		printSecretNamesOnlySyncNote(localPath, serverKeysMissingLocally(localPath, read.UserSetKeys()))
+		printSecretNamesOnlySyncNote(localPath, files.serverKeysMissingLocally(localPath, read.UserSetKeys()))
 		return nil
 	case deploy.SecretEnvNamesUnavailable:
 		fmt.Fprintf(os.Stderr, "Note: this credential may not read secret values, and this server does not give secret key names; secret env was not synced into %s.\n", filepath.Base(localPath))
@@ -56,25 +56,12 @@ func syncSecretEnv(src *deployStatePhase, deployConfig *deploy.DeployConfig, con
 	if secretPath == "" {
 		deployConfig.SecretEnv = deploy.DefaultSecretEnvFilename(cid, deployConfig.ID)
 	}
-	missing, err := mergeServerEnvIntoLocalFile(localPath, read.Values, deployConfig.SecretEnv, "secret env vars")
+	missing, err := files.mergeServerEnvIntoLocalFile(localPath, read.Values, deployConfig.SecretEnv, "secret env vars")
 	if err != nil {
 		return err
 	}
 	result.secretLocalMissingServerHas = missing
 	return nil
-}
-
-// serverKeysMissingLocally returns the serverKeys the local env file at
-// path does not hold. An absent or unreadable file holds no keys.
-func serverKeysMissingLocally(path string, serverKeys []string) []string {
-	local, _ := deploy.LoadEnvFile(path)
-	var missing []string
-	for _, k := range serverKeys {
-		if _, ok := local[k]; !ok {
-			missing = append(missing, k)
-		}
-	}
-	return missing
 }
 
 func printSecretNamesOnlySyncNote(localPath string, missing []string) {
