@@ -19,15 +19,30 @@ const gateWarningPrefix = "[runos-mcp warning]"
 // unreachable API (story 542 criterion 3 pins it unchanged).
 const signInAdvice = "Fix that (an expired sign-in needs `runos login`), then call mcp_bootstrap again.\n\n"
 
+// forbiddenBodies are the 403 bodies the 403 tests run against. The second
+// one carries server advice that the 403 warning must not repeat (finding
+// 1944): whatever Conductor writes, the warning text is the CLI's own.
+var forbiddenBodies = []struct {
+	name string
+	body string
+}{
+	{"plain refusal", ""},
+	{"refusal with sign-in advice", `{"error":"Forbidden","code":"authz.denied","recovery":["Run runos login and call mcp_bootstrap again."]}`},
+}
+
 // bootstrapConductor is a fake Conductor for story 542. The MCP executor
-// asks it for mcp_bootstrap, which answers bootstrapStatus. The real runos
-// binary asks it for the manifest, the app's deploy-state, a decide-only
-// preparation and a job's progress, which all succeed.
-func bootstrapConductor(t *testing.T, bootstrapStatus int) *httptest.Server {
+// asks it for mcp_bootstrap, which answers bootstrapStatus with
+// bootstrapBody (a generic refusal when empty). The real runos binary asks
+// it for the manifest, the app's deploy-state, a decide-only preparation
+// and a job's progress, which all succeed.
+func bootstrapConductor(t *testing.T, bootstrapStatus int, bootstrapBody string) *httptest.Server {
 	t.Helper()
 	fixture, err := os.ReadFile(filepath.Join("..", "deploy", "testdata", "contract_c", "decide_refuse.json"))
 	if err != nil {
 		t.Fatalf("read fixture: %v", err)
+	}
+	if bootstrapBody == "" {
+		bootstrapBody = `{"error":"bootstrap answered ` + http.StatusText(bootstrapStatus) + `","code":"fake.refusal"}`
 	}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -35,7 +50,7 @@ func bootstrapConductor(t *testing.T, bootstrapStatus int) *httptest.Server {
 		switch {
 		case p == "/mcp/bootstrap":
 			w.WriteHeader(bootstrapStatus)
-			_, _ = w.Write([]byte(`{"error":"bootstrap answered ` + http.StatusText(bootstrapStatus) + `","code":"fake.refusal"}`))
+			_, _ = w.Write([]byte(bootstrapBody))
 		case p == "/clusters":
 			_, _ = w.Write([]byte(`{"clusters":["c1"]}`))
 		case strings.HasSuffix(p, "/cli/manifest-version"):
@@ -166,13 +181,26 @@ func assertForbiddenWarning(t *testing.T, warning string) {
 // warning that tells the truth about the 403.
 func TestBootstrapForbidden_DeployAndFollowRunWithOneTruthfulWarning(t *testing.T) {
 	useRunosBinary(t, buildRunosBinaryForTest(t))
-	api := bootstrapConductor(t, http.StatusForbidden)
+	for _, refusal := range forbiddenBodies {
+		t.Run(refusal.name, func(t *testing.T) {
+			deployAndFollowAfterForbiddenBootstrap(t, refusal.body)
+		})
+	}
+}
+
+func deployAndFollowAfterForbiddenBootstrap(t *testing.T, body string) {
+	api := bootstrapConductor(t, http.StatusForbidden, body)
 	bootstrapRefusalEnv(t, api.URL)
 	srv := newBootstrapRefusalServer("sensitive_write", api.URL)
 
+	// The bootstrap call itself keeps Conductor's whole refusal: that is
+	// where the caller reads what the server said.
 	bootstrap := callTool(t, srv, "mcp_bootstrap", nil)
 	if !bootstrap.IsError || !strings.Contains(bootstrap.Content[0].Text, `"statusCode": 403`) {
 		t.Fatalf("the bootstrap must fail with the 403 envelope, got: %+v", bootstrap)
+	}
+	if body != "" && !strings.Contains(bootstrap.Content[0].Text, "Run runos login and call mcp_bootstrap again.") {
+		t.Errorf("the bootstrap error lost the server's own fields:\n%s", bootstrap.Content[0].Text)
 	}
 
 	deploy := callTool(t, srv, "deploy", dryRunDeployArgs(t))
@@ -202,32 +230,38 @@ func TestBootstrapForbidden_DeployAndFollowRunWithOneTruthfulWarning(t *testing.
 func TestBootstrapForbidden_SameRuleOnEveryGatedServer(t *testing.T) {
 	useRunosBinary(t, buildRunosBinaryForTest(t))
 	for _, category := range []string{"read", "write", "sensitive_write"} {
-		t.Run(category, func(t *testing.T) {
-			api := bootstrapConductor(t, http.StatusForbidden)
-			bootstrapRefusalEnv(t, api.URL)
-			srv := newBootstrapRefusalServer(category, api.URL)
+		for _, refusal := range forbiddenBodies {
+			t.Run(category+"/"+refusal.name, func(t *testing.T) {
+				forbiddenRuleOnServer(t, category, refusal.body)
+			})
+		}
+	}
+}
 
-			if bootstrap := callTool(t, srv, "mcp_bootstrap", nil); !bootstrap.IsError {
-				t.Fatal("expected the bootstrap to fail")
-			}
-			for _, call := range []struct {
-				tool string
-				args map[string]any
-				want string
-			}{
-				{"clusters_list", nil, "c1"},
-				{"jobs_follow", map[string]any{"job_id": parityJobID}, "completed"},
-			} {
-				result := callTool(t, srv, call.tool, call.args)
-				if result.IsError {
-					t.Fatalf("%s returned an error: %s", call.tool, result.Content[0].Text)
-				}
-				assertForbiddenWarning(t, assertOneWarningInFront(t, result.Content[0].Text))
-				if !strings.Contains(strings.ToLower(result.Content[0].Text), call.want) {
-					t.Errorf("%s lacks its real result %q:\n%s", call.tool, call.want, result.Content[0].Text)
-				}
-			}
-		})
+func forbiddenRuleOnServer(t *testing.T, category, body string) {
+	api := bootstrapConductor(t, http.StatusForbidden, body)
+	bootstrapRefusalEnv(t, api.URL)
+	srv := newBootstrapRefusalServer(category, api.URL)
+
+	if bootstrap := callTool(t, srv, "mcp_bootstrap", nil); !bootstrap.IsError {
+		t.Fatal("expected the bootstrap to fail")
+	}
+	for _, call := range []struct {
+		tool string
+		args map[string]any
+		want string
+	}{
+		{"clusters_list", nil, "c1"},
+		{"jobs_follow", map[string]any{"job_id": parityJobID}, "completed"},
+	} {
+		result := callTool(t, srv, call.tool, call.args)
+		if result.IsError {
+			t.Fatalf("%s returned an error: %s", call.tool, result.Content[0].Text)
+		}
+		assertForbiddenWarning(t, assertOneWarningInFront(t, result.Content[0].Text))
+		if !strings.Contains(strings.ToLower(result.Content[0].Text), call.want) {
+			t.Errorf("%s lacks its real result %q:\n%s", call.tool, call.want, result.Content[0].Text)
+		}
 	}
 }
 
@@ -245,7 +279,7 @@ func TestBootstrapFailure_NonForbiddenKeepsTodaysWarning(t *testing.T) {
 		{"transport failure", 0},
 	} {
 		t.Run(row.name, func(t *testing.T) {
-			api := bootstrapConductor(t, row.status)
+			api := bootstrapConductor(t, row.status, "")
 			apiURL := api.URL
 			if row.status == 0 {
 				api.Close()

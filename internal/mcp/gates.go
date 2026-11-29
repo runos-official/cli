@@ -64,15 +64,18 @@ func isGateExemptTool(toolName string) bool {
 // A 403 gets its own text. Conductor refused this credential the docs
 // read, so a new sign-in or a second bootstrap cannot help, and saying
 // so sent a deploy key's agent round a loop it could not leave (story
-// 542). Only an administrator's grant changes the answer.
+// 542). Only an administrator's grant changes the answer. That text is
+// the CLI's own and carries none of the response: a refusal body can hold
+// advice of its own (a `recovery` entry), which would put the sign-in loop
+// back (finding 1944). The mcp_bootstrap result keeps the whole refusal.
 func bootstrapGateWarning(bootstrapErr error) string {
+	if bootstrapRefusedForAuthorisation(bootstrapErr) {
+		return "[runos-mcp warning] mcp_bootstrap was refused with HTTP 403: this credential is not authorised to read the RunOS MCP instructions, so this call ran without them. " +
+			"An account administrator can grant this credential read access to the RunOS MCP docs. The mcp_bootstrap result holds the server's full refusal.\n\n"
+	}
 	errText := ""
 	if bootstrapErr != nil {
 		errText = ". The bootstrap error was: " + bootstrapErr.Error()
-	}
-	if bootstrapRefusedForAuthorisation(bootstrapErr) {
-		return "[runos-mcp warning] mcp_bootstrap was refused: this credential is not authorised to read the RunOS MCP instructions, so this call ran without them" +
-			errText + ". An account administrator can grant this credential read access to the RunOS MCP docs.\n\n"
 	}
 	return "[runos-mcp warning] mcp_bootstrap failed on this server, so its instructions were never read and this call ran without them" +
 		errText + ". Fix that (an expired sign-in needs `runos login`), then call mcp_bootstrap again.\n\n"
