@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -72,6 +73,14 @@ func (r goldenRun) String() string {
 	return "== error ==\n" + r.err + "\n== stdout ==\n" + r.stdout + "== stderr ==\n" + r.stderr + "== files ==\n" + r.files
 }
 
+var archiveSizeLine = regexp.MustCompile(`(?m)^Archive size: [0-9]+ bytes$`)
+
+// normaliseArchiveSize hides the archive size: the size follows the owner
+// fields of the tar header, so it changes with the user that runs the tests.
+func normaliseArchiveSize(s string) string {
+	return archiveSizeLine.ReplaceAllString(s, "Archive size: <SIZE> bytes")
+}
+
 // runWorldDeploy deploys the world's app once with the scenario's flags.
 func runWorldDeploy(t *testing.T, w *stateWorld, sc goldenScenario) goldenRun {
 	t.Helper()
@@ -127,7 +136,7 @@ func runWorldDeploy(t *testing.T, w *stateWorld, sc goldenScenario) goldenRun {
 		}
 		fmt.Fprintf(&files, "-- %s\n%s", name, b)
 	}
-	return goldenRun{stdout: norm(stdout), stderr: norm(stderr), err: norm(errText), files: norm(files.String())}
+	return goldenRun{stdout: normaliseArchiveSize(norm(stdout)), stderr: norm(stderr), err: norm(errText), files: norm(files.String())}
 }
 
 // withoutFallbackNote removes the one 404 fallback line, so a fallback
@@ -176,6 +185,33 @@ func TestDeployStateGolden_PerReader(t *testing.T) {
 			}
 			if got != string(want) {
 				t.Errorf("output differs from the golden capture %s\n--- got ---\n%s\n--- want ---\n%s", goldenPath(sc.name), got, want)
+			}
+		})
+	}
+}
+
+// TestNormaliseArchiveSize is story 541 test 1: only the archive size line
+// loses its number, and every other line keeps its bytes.
+func TestNormaliseArchiveSize(t *testing.T) {
+	tests := []struct {
+		name, in, want string
+	}{
+		{"root size", "Archive size: 128 bytes\n", "Archive size: <SIZE> bytes\n"},
+		{"host user size", "Archive size: 144 bytes\n", "Archive size: <SIZE> bytes\n"},
+		{"among other lines",
+			"Creating archive...\nArchive size: 136 bytes\nUploading...\n",
+			"Creating archive...\nArchive size: <SIZE> bytes\nUploading...\n"},
+		{"no trailing newline", "Archive size: 7 bytes", "Archive size: <SIZE> bytes"},
+		{"other numbers stay", "Replicas: 3\nPort 3000 bytes\n", "Replicas: 3\nPort 3000 bytes\n"},
+		{"not at line start", "Note: Archive size: 128 bytes\n", "Note: Archive size: 128 bytes\n"},
+		{"no digits", "Archive size: unknown bytes\n", "Archive size: unknown bytes\n"},
+		{"other unit", "Archive size: 128 KB\n", "Archive size: 128 KB\n"},
+		{"empty", "", ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := normaliseArchiveSize(tc.in); got != tc.want {
+				t.Errorf("normaliseArchiveSize(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
 	}
