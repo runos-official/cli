@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+
+	"github.com/runos-official/cli/internal/deploy"
 )
 
 // BuildDiffReport runs the same per-section diff that "runos apps diff"
@@ -30,10 +32,11 @@ func BuildDiffReport(svc *Service, localApp *PulledApp, yamlPath, expectedAID, e
 	if err != nil {
 		return nil, fmt.Errorf("fetch app: %w", err)
 	}
-	secretEnvVars, err := svc.GetAppSecretEnvVars(localApp.ID)
+	secretRead, err := svc.readSecretEnv(localApp.ID)
 	if err != nil {
 		return nil, fmt.Errorf("fetch secret env vars: %w", err)
 	}
+	secretEnvVars := secretRead.Values
 	envVars, err := svc.GetAppEnvVars(localApp.ID)
 	if err != nil {
 		return nil, fmt.Errorf("fetch env vars: %w", err)
@@ -57,6 +60,12 @@ func BuildDiffReport(svc *Service, localApp *PulledApp, yamlPath, expectedAID, e
 	}
 	if serverState.ID == "" {
 		serverState.ID = localApp.ID
+	}
+	// Names-only: the server's yaml names the secret file exactly as it
+	// does when values are read (BuildServerStateForDiff sets it only
+	// from values).
+	if secretRead.Mode == deploy.SecretEnvNames && len(secretRead.Keys) > 0 {
+		serverState.SecretEnv = SecretEnvFilename(serverState.CID, serverState.ID)
 	}
 
 	// Class is local-only (conductor doesn't store it); legacy apps may
@@ -108,12 +117,21 @@ func BuildDiffReport(svc *Service, localApp *PulledApp, yamlPath, expectedAID, e
 	// drift involving only these names is unactionable. Now both
 	// sides are filtered for the comparison.
 	platformInjected := requiresOwnedNames(serverState)
-	hasSecretContent := len(secretEnvVars) > 0 || fileExists(secretPath)
-	if hasSecretContent {
-		secretEnvDiff, err = ComputeEnvDiffFiltered(secretPath, secretEnvVars, platformInjected)
-		if err != nil {
-			return nil, fmt.Errorf("secret env diff: %w", err)
+	switch secretRead.Mode {
+	case deploy.SecretEnvValues:
+		if len(secretEnvVars) > 0 || fileExists(secretPath) {
+			secretEnvDiff, err = ComputeEnvDiffFiltered(secretPath, secretEnvVars, platformInjected)
+			if err != nil {
+				return nil, fmt.Errorf("secret env diff: %w", err)
+			}
 		}
+	case deploy.SecretEnvNames:
+		secretEnvDiff, err = ComputeSecretEnvKeyDiff(secretPath, secretRead.Keys, withNames(platformInjected, secretRead.PlatformInjectedKeys))
+		if err != nil {
+			return nil, fmt.Errorf("secret env key diff: %w", err)
+		}
+	case deploy.SecretEnvNamesUnavailable:
+		secretEnvDiff = SectionDiff{Status: StatusNamesUnavailable, Path: secretPath}
 	}
 
 	envDiff := SectionDiff{Status: StatusInSync}
@@ -162,16 +180,17 @@ func BuildDiffReport(svc *Service, localApp *PulledApp, yamlPath, expectedAID, e
 	}
 
 	return &DiffReport{
-		CID:         localApp.CID,
-		AppID:       serverState.ID,
-		AppName:     serverState.App,
-		Notes:       buildClassFlapNotes(localApp, raw),
-		YAML:        yamlDiff,
-		SecretEnv:   secretEnvDiff,
-		Env:         envDiff,
-		SecretFiles: secretFilesDiff,
-		Overrides:   overridesDiff,
-		Code:        code,
+		CID:                  localApp.CID,
+		AppID:                serverState.ID,
+		AppName:              serverState.App,
+		Notes:                buildClassFlapNotes(localApp, raw),
+		YAML:                 yamlDiff,
+		SecretEnv:            secretEnvDiff,
+		Env:                  envDiff,
+		SecretValuesCompared: secretRead.Mode == deploy.SecretEnvValues,
+		SecretFiles:          secretFilesDiff,
+		Overrides:            overridesDiff,
+		Code:                 code,
 	}, nil
 }
 

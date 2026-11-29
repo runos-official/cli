@@ -99,6 +99,11 @@ func preDeployDriftCheck(cfg *config.Config, token, cid, configPath string, forc
 	// `--redact-secrets` opt-in for users who explicitly want the
 	// values rendered for inspection.
 	report.RedactSecrets()
+	// With no other drift the gate prints no report, so say here that
+	// the secret section was not compared by value (story 489).
+	if !report.SecretValuesCompared && !report.HasDrift() {
+		fmt.Fprintf(os.Stderr, "Note: drift check: %s\n", secretValuesNotComparedSentence)
+	}
 	// emitDeletionWarning surfaces server-only fields that a deploy
 	// might clear. The warning is split into two buckets:
 	//   - clearOnOmit: fields the server WILL wipe because they have

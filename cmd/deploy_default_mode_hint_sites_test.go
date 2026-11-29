@@ -117,12 +117,13 @@ func TestRunDeploy_DefaultModeHintSites(t *testing.T) {
 		assertHinted(t, stderr)
 	})
 
+	// No secret-env-vars row: since story 489 a 401 or 403 there is not
+	// a failure but selects names-only mode (deploy_secret_guard_test.go).
 	syncAppStateRows := []struct {
 		name     string
 		failPath string
 	}{
 		{"syncAppState's dependencies read", "/acc1/k1/apps/" + hintSiteAppID + "/dependencies"},
-		{"syncAppState's secret-env-vars read", "/acc1/k1/apps/" + hintSiteAppID + "/secret-env-vars"},
 		{"syncAppState's env-vars read", "/acc1/k1/apps/" + hintSiteAppID + "/env-vars"},
 	}
 	for _, tc := range syncAppStateRows {

@@ -230,9 +230,12 @@ func printDiffReport(r *apps.DiffReport) {
 	} else {
 		printSection("yaml", r.YAML)
 	}
-	if r.SecretEnv.Status == apps.StatusInSync {
+	switch {
+	case !r.SecretValuesCompared:
+		printSecretEnvNamesSection(r.SecretEnv)
+	case r.SecretEnv.Status == apps.StatusInSync:
 		inSync = append(inSync, "secretEnv")
-	} else {
+	default:
 		printSection("secretEnv", r.SecretEnv)
 	}
 	if r.Env.Status == apps.StatusInSync {
@@ -277,16 +280,23 @@ func printDiffReport(r *apps.DiffReport) {
 }
 
 // driftSummaryLine is the last line of apps diff. A bare "No drift." is
-// printed only when every section, local source included, was compared.
+// printed only when every section, local source and secret values
+// included, was compared.
 func driftSummaryLine(r *apps.DiffReport) string {
-	switch {
-	case r.HasDrift():
+	if r.HasDrift() {
 		return "Drift detected."
-	case r.Code != nil && r.Code.LocalSource != apps.LocalSourceUnchanged:
-		return "No drift in compared sections. Local source was not compared: the next runos deploy from this directory records a fingerprint."
-	default:
+	}
+	var notCompared []string
+	if !r.SecretValuesCompared {
+		notCompared = append(notCompared, secretValuesNotComparedSentence)
+	}
+	if r.Code != nil && r.Code.LocalSource != apps.LocalSourceUnchanged {
+		notCompared = append(notCompared, "Local source was not compared: the next runos deploy from this directory records a fingerprint.")
+	}
+	if len(notCompared) == 0 {
 		return "No drift."
 	}
+	return "No drift in compared sections. " + strings.Join(notCompared, " ")
 }
 
 // printCodeSection renders the source-version status. Only called when
@@ -432,6 +442,10 @@ func statusLabel(s apps.DiffStatus) string {
 		return "drift"
 	case apps.StatusLocalMissing:
 		return "local missing"
+	case apps.StatusKeysMatch:
+		return "keys match"
+	case apps.StatusNamesUnavailable:
+		return "names unavailable"
 	}
 	return string(s)
 }
