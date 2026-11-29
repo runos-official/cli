@@ -3,13 +3,10 @@ package mcp
 
 import (
 	"bufio"
-	"bytes"
-	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"strings"
 	"time"
 
@@ -571,38 +568,7 @@ func (s *Server) handleDeploy(args map[string]any) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("failed to find runos executable: %w", err)
 	}
-
-	cmdArgs := buildDeployArgs(args)
-
-	// Execute the deploy command with a 10-minute timeout
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
-	defer cancel()
-
-	cmd := exec.CommandContext(ctx, execPath, cmdArgs...)
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	err = cmd.Run()
-
-	// Combine output
-	output := stdout.String()
-	if stderr.Len() > 0 {
-		if output != "" {
-			output += "\n"
-		}
-		output += stderr.String()
-	}
-
-	if err != nil {
-		if output == "" {
-			return "", fmt.Errorf("deploy failed: %w", err)
-		}
-		return "", fmt.Errorf("deploy failed: %s", output)
-	}
-
-	return output, nil
+	return runDeployTool(execPath, args)
 }
 
 func (s *Server) sendResponse(resp *Response) {

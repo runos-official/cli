@@ -127,32 +127,13 @@ func (s *Service) PrepareDeployment(config *DeployConfig) (*PrepareResponse, err
 // identical runos.yaml-shaped request body and PrepareResponse shape,
 // differing only in URL.
 func (s *Service) postPrepareDeployment(reqURL string, config *DeployConfig) (*PrepareResponse, error) {
-	jsonBody, err := json.Marshal(config)
+	jsonBody, err := prepareRequestBody(config, false)
 	if err != nil {
-		return nil, fmt.Errorf("failed to marshal config: %w", err)
+		return nil, err
 	}
-
-	req, err := http.NewRequest(http.MethodPost, reqURL, bytes.NewReader(jsonBody))
+	body, err := s.postPrepareBody(reqURL, jsonBody)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create request: %w", err)
-	}
-
-	req.Header.Set("Authorization", "Bearer "+s.token)
-	req.Header.Set("Content-Type", "application/json")
-
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	if resp.StatusCode >= 400 {
-		return nil, &APIError{StatusCode: resp.StatusCode, Body: body}
+		return nil, err
 	}
 
 	var result PrepareResponse

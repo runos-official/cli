@@ -392,8 +392,9 @@ func buildAppsSyncArgs(args map[string]any) ([]string, error) {
 }
 
 // buildDeployArgs translates an MCP deploy tool call into a runos argv.
-// Always passes --follow so the AI sees the build/deploy job to
-// completion. Forwards cid (after stripping the "(Cluster Name)" suffix),
+// Passes --follow so the AI sees the build/deploy job to completion,
+// except for dry_run, which maps to --dry-run --json: a dry run starts
+// no job. Forwards cid (after stripping the "(Cluster Name)" suffix),
 // yaml_file (as --config, required for multi-yaml dirs), and force.
 //
 // VCS-deploy flags (sha, app, allow_dirty) flow through to the deploy
@@ -403,6 +404,9 @@ func buildAppsSyncArgs(args map[string]any) ([]string, error) {
 // source of truth for the rule beats two.
 func buildDeployArgs(args map[string]any) []string {
 	out := []string{"deploy", "--follow"}
+	if boolArg(args, "dry_run") {
+		out = []string{"deploy", "--dry-run", "--json"}
+	}
 	if cid, ok := stringArg(args, "cid"); ok {
 		out = append(out, "--cid", extractCID(cid))
 	}

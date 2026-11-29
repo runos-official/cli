@@ -1,0 +1,6 @@
+[
+  {"label": "Deploy", "action": "apps.deploy"},
+  {"label": "Manage domains", "action": "apps.domains.manage"},
+  {"label": "Link services", "action": "apps.services.link"},
+  {"label": "Create dependent services", "action": "apps.services.create"}
+]

@@ -77,7 +77,9 @@ LEGACY YAML MIGRATION (CLI-deploy only): when the deploy refusal output contains
 
 VCS deploys with an unchanged sha are near-instant: the orchestration short-circuits the build when the image is already in Harbor and only runs manifest reconcile + rollout watch. Use this to apply config drift after editing the yaml without a rebuild: edit yaml, commit, push, deploy with the new sha.
 
-DOCKER BUILD ARGS (both deployTypes): pass one or more KEY=VALUE entries via the build_arg array to set Docker build args on the image build (most acutely Next.js bundles baking NEXT_PUBLIC_* values). Build args also accept a declarative source in runos.yaml under "buildArgs:" (committed, per-environment). Precedence: --build-arg > runos.yaml buildArgs. Conductor merges and forwards to BuildKit server-side; the CLI does NOT merge. Duplicate keys within build_arg are rejected with a clear error before any API call. Keys must match the Docker ARG name regex (^[A-Za-z_][A-Za-z0-9_]*$). Undeclared ARGs in the Dockerfile are ignored (no-op, safe). Values are plaintext; do not put secrets here.`,
+DOCKER BUILD ARGS (both deployTypes): pass one or more KEY=VALUE entries via the build_arg array to set Docker build args on the image build (most acutely Next.js bundles baking NEXT_PUBLIC_* values). Build args also accept a declarative source in runos.yaml under "buildArgs:" (committed, per-environment). Precedence: --build-arg > runos.yaml buildArgs. Conductor merges and forwards to BuildKit server-side; the CLI does NOT merge. Duplicate keys within build_arg are rejected with a clear error before any API call. Keys must match the Docker ARG name regex (^[A-Za-z_][A-Za-z0-9_]*$). Undeclared ARGs in the Dockerfile are ignored (no-op, safe). Values are plaintext; do not put secrets here.
+
+DRY RUN (CLI-deploy only): pass dry_run=true to ask the server what this deploy would change and whether this credential may make each change, before deploying. It uploads nothing and changes nothing. The answer is the server's JSON: decision (permit or refuse) and changes (each with kind, target, change, permission, decision and, when refused, code). A refused change names the permission (action id) it needs: apps.domains.manage (Manage domains), apps.services.link (Link services), apps.services.create (Create dependent services). An account administrator grants it on the credential's app grant. A dry run needs an app id in the yaml, and a server that supports it; otherwise it fails with a reason.`,
 				InputSchema: InputSchema{
 					Type: "object",
 					Properties: map[string]Property{
@@ -105,6 +107,11 @@ DOCKER BUILD ARGS (both deployTypes): pass one or more KEY=VALUE entries via the
 						"force": {
 							Type:        "boolean",
 							Description: "CLI-deploy only. Bypass the pre-deploy drift gate and overwrite server state with the local version. Only set this after the user has reviewed the drift and explicitly chosen to proceed. DO NOT set this when the gate output mentions deprecated/legacy fields, recommend `apps_pull <yaml> force=true` to migrate first.",
+							Default:     false,
+						},
+						"dry_run": {
+							Type:        "boolean",
+							Description: "CLI-deploy only. Return the server's decision and change list for this deploy and change nothing (runos deploy --dry-run --json). Not available for a VCS deploy or a new app with no id.",
 							Default:     false,
 						},
 						"build_arg": {

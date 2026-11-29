@@ -19,7 +19,6 @@ import (
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/deploy"
 	"github.com/runos-official/cli/internal/dynacmd"
-	"github.com/runos-official/cli/internal/envfile"
 	"github.com/runos-official/cli/internal/git"
 	"github.com/runos-official/cli/internal/jobs"
 	"github.com/runos-official/cli/internal/services"
@@ -42,7 +41,8 @@ The runos.yaml file should contain at minimum:
     - port: 8080
       standardHttps: true
 
-Optional fields include dockerfile, resource limits, and service dependencies.`,
+Optional fields include dockerfile, resource limits, and service dependencies.
+` + deployDryRunHelp,
 	RunE: runDeploy,
 }
 
@@ -80,6 +80,7 @@ func init() {
 	// server-side (CLI > yaml precedence). Duplicate keys are a hard
 	// error (no implicit last-wins). Objective 40 / story 60.
 	deployCmd.Flags().StringArray("build-arg", nil, "Docker build arg `KEY=VALUE` (repeatable). Merged server-side with runos.yaml buildArgs:; --build-arg wins on conflicts. Duplicate keys within a single invocation are rejected.")
+	deployCmd.Flags().Bool("dry-run", false, "ask the server what this deploy would change and whether this credential may; uploads and writes nothing (exit 0 permit, 2 refuse, 1 failure; not for VCS deploy)")
 	addRetiredScopedFlag(deployCmd)
 
 	// Add sync subcommand
@@ -100,7 +101,10 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// text to stderr. I7-G regression target.
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	defer func() {
-		if jsonOutput && rerr != nil {
+		// A refused dry run has already printed the server's answer as
+		// the one JSON document.
+		var refused *dryRunRefusedError
+		if jsonOutput && rerr != nil && !errors.As(rerr, &refused) {
 			rerr = emitJSONError(cmd, rerr)
 		}
 	}()
@@ -177,6 +181,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	flagAllowDirty, _ := cmd.Flags().GetBool("allow-dirty")
 	flagFollow, _ := cmd.Flags().GetBool("follow")
 	flagYes, _ := cmd.Flags().GetBool("yes")
+	flagDryRun, _ := cmd.Flags().GetBool("dry-run")
 
 	// Parse `--build-arg KEY=VALUE` once, here, before any branch (CI
 	// VCS dispatch, laptop VCS dispatch, CLI deploy). Refuses malformed
@@ -189,6 +194,12 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	buildArgsCli, err := buildargs.Parse(rawBuildArgs)
 	if err != nil {
 		return err
+	}
+
+	if flagDryRun {
+		if err := refuseDryRunFlags(flagApp, flagSha, flagAllowDirty, flagFollow); err != nil {
+			return err
+		}
 	}
 
 	if flagApp != "" {
@@ -272,6 +283,12 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		return fmt.Errorf("cluster ID required: pass --cid, run 'runos config set cid <cluster-id>', or include cid: in %s", configPath)
 	}
 
+	if flagDryRun {
+		if err := refuseDryRunConfig(deployConfig); err != nil {
+			return err
+		}
+	}
+
 	// Validate AID
 	if err := deploy.ValidateAID(deployConfig.AID, cfg.AccountID); err != nil {
 		return err
@@ -298,6 +315,9 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	}
 
 	if deployType == "vcs" {
+		if flagDryRun {
+			return errNoVCSDryRun
+		}
 		cmd.SilenceUsage = true
 		configPathForServer := resolveVcsConfigPath(deployConfig, configPath)
 		return runDeployVCS(svc, stateReader, deployConfig.ID, flagSha, configPathForServer, flagAllowDirty, flagFollow, flagYes, jsonOutput, buildArgsCli)
@@ -349,6 +369,13 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// (port:, domain:, standardHttps:) that the server has migrated away from.
 	force, _ := cmd.Flags().GetBool("force")
 	hasLegacy := deploy.HasLegacyFields(deployConfig)
+	// A dry run asks the server only when it reports decideOnly; the
+	// check comes first, before any gate output.
+	if flagDryRun {
+		if err := requireDecideOnly(preDeploy, deployConfig.ID); err != nil {
+			return err
+		}
+	}
 	// The three pre-deploy gates below and the pre-deploy sync run for
 	// every credential: since story 490 they read deploy-state, which
 	// the deploy action authorises (story 491).
@@ -374,197 +401,43 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// has attached to this app, conductor's reconciler will silently
 	// remove the mapping (along with any provider-managed DNS record).
 	// Prompt the user before proceeding. Auto-skipped when stdin is
-	// not a terminal (CI), --yes is set, or --force is set.
-	if err := preDeployDomainRemovalGate(preDeploy, deployConfig, force, flagYes); err != nil {
-		cmd.SilenceUsage = true
-		cmd.SilenceErrors = true
-		return err
-	}
-
-	// Pre-deploy sync: pulls server-side env vars DOWN into the local files
-	// so the deploy body the CLI POSTs reflects whatever the console (or a
-	// teammate) set since the last local refresh. Local-wins merge:
-	//
-	//   - Server-only keys: added to the local file. Captured in
-	//     preDeploySync.{secret,env}LocalMissingServerHas so warnLocalDeletions
-	//     can flag the case-E surprise at end of deploy: the user *deleted*
-	//     a key locally and this pull silently re-added it, so the deploy
-	//     also re-pushed it (deploy never deletes server keys; `runos apps
-	//     sync` is the replace-all verb that does).
-	//   - Same key, different value: local kept verbatim. The deploy that
-	//     follows then pushes the local value, replacing the server's. This
-	//     is the dominant path (every version bump) and is correctly
-	//     silent — the user edited a value, deploy pushed it, no surprise
-	//     to surface.
-	//
-	// Error return here is reserved for actual I/O failures (file write
-	// errors); divergence between local and server is no longer an error.
-	preDeploySync, syncErr := syncAppState(preDeploy, deployConfig, configPath, cid, keepYAMLIDs)
-	if syncErr != nil {
-		fmt.Fprintf(os.Stderr, "Warning: pre-deploy sync failed: %v\n", syncErr)
-	}
-
-	// Surface a one-line nudge for users still on the pre-multi-yaml env
-	// layout (.runos.<cid>.env). The fallback that loaded that file
-	// silently was removed when multi-yaml support landed because two
-	// apps in the same cluster + directory would silently share env vars.
-	deploy.WarnLegacyEnv(configDir, deployConfig, cid)
-
-	// Load env vars from both env files AFTER sync so remote changes are
-	// included. Two parallel sources:
-	//  - secret env file (.runos.{cid}.{id}.env): sensitive, gitignored;
-	//    populates customSecretEnvVars and lands in the K8s Secret.
-	//  - plain env file (runos.{cid}.{id}.config.env): committed to VCS;
-	//    populates customEnvVars and lands in the K8s ConfigMap.
-	envPaths, envConfigChanged := deploy.ResolveEnvFiles(configDir, deployConfig, cid)
-	// Fail loud if the yaml explicitly names an env/secretEnv file that
-	// doesn't exist. preDeploySync ran above, so a fresh checkout whose
-	// file is reconstructable from server state already has it on disk by
-	// now; a path still missing here is an operator typo that would
-	// otherwise ship EMPTY env (e.g. silently disabling an app's IP
-	// allowlist). Auto-derived defaults stay exempt (placeholder written
-	// post-deploy). Checked before SaveConfig so we don't persist on error.
-	if err := deploy.VerifyExplicitEnvFiles(envPaths); err != nil {
-		return err
-	}
-	if envConfigChanged {
-		if err := deploy.SaveConfig(configPath, deployConfig); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to update config with env paths: %v\n", err)
+	// not a terminal (CI), --yes is set, or --force is set. A dry run
+	// shows no prompt: the server's change list names a domain removal.
+	if !flagDryRun {
+		if err := preDeployDomainRemovalGate(preDeploy, deployConfig, force, flagYes); err != nil {
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			return err
 		}
 	}
-	customSecretEnvVars, err := deploy.LoadEnvFile(envPaths.Secret)
+
+	// A dry run builds the same body with every local write kept in
+	// memory, then asks for the decision instead of preparing.
+	files := diskFiles()
+	if flagDryRun {
+		files = memoryFiles()
+	}
+	body, err := buildDeployBody(files, preDeploy, deployConfig, configPath, cid, buildArgsCli)
 	if err != nil {
-		return fmt.Errorf("failed to load secret env file: %w", err)
-	}
-	if err := envfile.Validate(customSecretEnvVars); err != nil {
-		return fmt.Errorf("%s: %w", filepath.Base(envPaths.Secret), err)
-	}
-	if customSecretEnvVars != nil {
-		deployConfig.CustomSecretEnvVars = customSecretEnvVars
-	}
-	customEnvVars, err := deploy.LoadEnvFile(envPaths.Plain)
-	if err != nil {
-		return fmt.Errorf("failed to load env file: %w", err)
-	}
-	if err := envfile.Validate(customEnvVars); err != nil {
-		return fmt.Errorf("%s: %w", filepath.Base(envPaths.Plain), err)
-	}
-	if customEnvVars != nil {
-		deployConfig.CustomEnvVars = customEnvVars
-	}
-
-	// Pre-flight conflict check. The conductor enforces this server-side
-	// (and refuses the deploy with a 400), but failing fast on the client
-	// keeps the error closer to the user's edit.
-	if conflicts := envKeyConflicts(customSecretEnvVars, customEnvVars); len(conflicts) > 0 {
-		return fmt.Errorf(
-			"env-var keys appear in both %s and %s: %s. "+
-				"Move each key to exactly one file (typically secret values stay in the .env file, plain values move to the .config.env file).",
-			filepath.Base(envPaths.Secret), filepath.Base(envPaths.Plain), strings.Join(conflicts, ", "),
-		)
-	}
-
-	// Plain-side platform-claimed names: hard refusal. A `DATABASE_URL=...`
-	// committed to VCS while the platform also injects one is silently
-	// ignored at runtime (the requires-merge wins) and is the kind of
-	// "looks right, totally wrong" trap that quietly persists in Git
-	// history. The secret-side equivalent is harmless (apps_pull writes
-	// it there and the merge re-runs on every deploy).
-	if collisions := deployRequiresEnvCollisions(deployConfig, customEnvVars); len(collisions) > 0 {
-		names := make([]string, 0, len(collisions))
-		for _, c := range collisions {
-			names = append(names, fmt.Sprintf("%s (claimed by requires.%s.env.%s)", c.EnvVar, c.Alias, c.Field))
-		}
-		return fmt.Errorf(
-			"plain env file %s contains platform-claimed names: %s. "+
-				"These are injected by the platform from the linked service's credentials, "+
-				"so a hand-authored value would be ignored at runtime and committed to VCS by mistake. "+
-				"Remove them from %s (the platform-injected values land in the secret file %s automatically).",
-			filepath.Base(envPaths.Plain), strings.Join(names, ", "),
-			filepath.Base(envPaths.Plain), filepath.Base(envPaths.Secret),
-		)
-	}
-
-	// Detect names in the local secret env file that the platform claims
-	// via requires.<alias>.env (DATABASE_URL, REDIS_HOST, etc.). These
-	// are NOT a problem on the secret side: apps_pull legitimately writes
-	// them so the local file matches the K8s Secret, and they self-sync
-	// across deploys. We track them here only to filter the post-deploy
-	// "got merged back" warning below — for platform-claimed keys, the
-	// re-merge is the design, not a deletion that didn't take effect.
-	// (The plain-side equivalent — committing platform-claimed credentials
-	// to VCS — is a real footgun, but conductor's secret/plain conflict
-	// gate hard-refuses that on push so we don't need a CLI-side warning
-	// for it.)
-	requiresEnvCollisions := deployRequiresEnvCollisions(deployConfig, customSecretEnvVars)
-
-	// Secret-deletion guard (story 489): the deploy body's secret map is
-	// final here, and nothing destructive has run yet.
-	if err := guardSecretDeletion(preDeploy, preDeploySync, deployConfig, filepath.Base(envPaths.Secret)); err != nil {
 		return err
 	}
-
-	// Resolve the build context now (cheap, just filepath.Join + os.Stat) so
-	// we can show it in the confirm prompt. Defaults to the yaml's own
-	// directory (configDir); when the yaml lives in a per-app subdirectory
-	// and the source code is at the project root, the user sets
-	// sourceDir: ".." so the tarball walks the right tree.
-	archiveRoot, err := deploy.ResolveArchiveRoot(configDir, deployConfig.SourceDir)
-	if err != nil {
-		return fmt.Errorf("invalid sourceDir: %w", err)
+	if flagDryRun {
+		return runDeployDryRun(cmd, svc, deployConfig, jsonOutput)
 	}
-	// I27-Y pre-flight: the dockerfile lives at <archiveRoot>/<dockerfile>
-	// on the build server (BuildKit's --opt filename is relative to the
-	// archive root). A misconfigured field (typo, or path relative to the
-	// yaml's own dir instead of sourceDir) used to silently upload and
-	// fail server-side with `failed to read dockerfile: open <name>: no
-	// such file or directory`. Validate locally before any network call.
-	dockerfileAbs, err := deploy.ResolveDockerfilePath(archiveRoot, deployConfig.Dockerfile)
-	if err != nil {
-		return fmt.Errorf("invalid dockerfile: %w", err)
-	}
-	// I27-G: warn when the final stage runs upstream nginx as root, or as
-	// non-root with the stock port-80 config. Non-blocking.
-	if hint := deploy.NginxDockerfileHint(dockerfileAbs); hint != "" {
-		fmt.Fprintln(os.Stderr, hint)
-	}
+	preDeploySync, envPaths := body.preDeploySync, body.envPaths
 
 	// Confirmation gate: shows the user what's about to be deployed and
 	// requires explicit y/yes before any work begins. Auto-skipped when
 	// stdin is not a terminal (CI / piped input) or when --yes is set.
 	// Last chance to catch "ran in the wrong tab" / "wrong cluster" before
 	// we kick off prepare-deployment + tarball + upload.
-	if err := confirmDeploy(buildCLIDeploySummary(deployConfig.App, cid, cfg.AccountID, archiveRoot), flagYes); err != nil {
+	if err := confirmDeploy(buildCLIDeploySummary(deployConfig.App, cid, cfg.AccountID, body.archiveRoot), flagYes); err != nil {
 		cmd.SilenceUsage = true
 		cmd.SilenceErrors = true
 		return err
 	}
 
 	progress("Deploying %s...\n", deployConfig.App)
-
-	// Load secretFiles[].local file bytes (base64-encoded) into each
-	// entry's Content field so PrepareDeployment's marshal carries the
-	// conductor's expected wire shape `{filename, mountPath, content}`.
-	// Conductor R2 wires the receive + orchestration end-to-end via the
-	// new "Apply user secret files" step (update-only); without this
-	// CLI-side load the wire body has only filename + mountPath and
-	// the conductor's normalizeYaml treats the entries as malformed.
-	// First-deploy users still need apps_secret-files_update because
-	// the orchestration step is update-only. Regression target: I10-K
-	// CLI half (wire-side flip).
-	if err := deployConfig.LoadSecretFileContents(configDir); err != nil {
-		return fmt.Errorf("failed to load secret file contents: %w", err)
-	}
-
-	// Attach the parsed --build-arg list (validated earlier) to the
-	// deploy config so PrepareDeployment marshals it into the request
-	// body under `buildArgsCli`. The yaml's `buildArgs:` map ships in
-	// the same body under `buildArgs`; conductor merges + applies
-	// CLI > yaml precedence server-side. omitempty on BuildArgsCli
-	// keeps argless deploys byte-equivalent to the pre-feature shape.
-	if len(buildArgsCli) > 0 {
-		deployConfig.BuildArgsCli = buildArgsCli
-	}
 
 	// Prepare deployment.
 	progress("Preparing deployment...\n")
@@ -620,7 +493,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 
 	// Create tarball
 	progress("Creating archive...\n")
-	tarball, err := deploy.CreateTarball(archiveRoot)
+	tarball, err := createDeployTarball(body.archiveRoot)
 	if err != nil {
 		return fmt.Errorf("failed to create archive: %w", err)
 	}
@@ -781,7 +654,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// here would race the server-side write. Users who want the
 	// server-applied defaults (clusterDomainId, requires.config,
 	// requires.env) on disk should run apps_pull.
-	if _, err := syncAppState(postDeploy, deployConfig, configPath, cid, keepYAMLIDs); err != nil {
+	if _, err := syncAppState(diskFiles(), postDeploy, deployConfig, configPath, cid, keepYAMLIDs); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: post-deploy sync failed: %v\n", err)
 	}
 
@@ -815,8 +688,8 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// so warning the user about them is just noise. Reported per-side
 	// because the two files (.runos.{cid}.{id}.env and
 	// runos.{cid}.{id}.config.env) are independent.
-	requiresEnvNames := make(map[string]bool, len(requiresEnvCollisions))
-	for _, c := range requiresEnvCollisions {
+	requiresEnvNames := make(map[string]bool, len(body.requiresEnvCollisions))
+	for _, c := range body.requiresEnvCollisions {
 		requiresEnvNames[c.EnvVar] = true
 	}
 	if preDeploySync != nil {
