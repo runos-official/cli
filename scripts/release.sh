@@ -5,6 +5,8 @@
 # Usage:
 #   scripts/release.sh v1.7.0          # full release
 #   scripts/release.sh v1.7.0 --check  # run every gate, stop before tag/push
+#   scripts/release.sh "" --check      # code gates only (step 2) on the checked-out
+#                                      # commit: no version, so no preflight
 #   make release VERSION=v1.7.0        # same, via the Makefile
 #
 # What it does, in order (any failure aborts before the tag is created):
@@ -68,18 +70,99 @@ ok()   { printf "${GREEN} ok${NC} %s\n" "$1"; }
 warn() { printf "${YELLOW}  !${NC} %s\n" "$1"; }
 die()  { printf "${RED}FAIL${NC} %s\n" "$1" >&2; exit 1; }
 
+# ---- code gates (step 2) ---------------------------------------------------
+# One definition site for the code gates, in release order. A release runs them on
+# the branch it tags; the no-version check runs them on the checked-out commit.
+run_code_gates() {
+  # ---- Leak gate: internal identifiers (PUBLIC repo) -----------------------
+  # The sensitivity scan covers CREDENTIAL shapes in the payload diff. This gate
+  # covers the other half of the rule, INTERNAL IDENTIFIERS (lab machine names,
+  # account ids, IP address literals), and it reads the WHOLE TRACKED TREE, not
+  # the diff, because a public repo publishes the tree and not just the newest
+  # commits.
+  #
+  # It is a ratchet, not a blanket ban: findings already recorded in
+  # scripts/leakcheck.baseline pass, anything NEW fails. That is deliberate. A
+  # blanket ban on a repo that already carries published violations would block
+  # every commit and get the gate switched off within a day.
+  #
+  # This gate CANNOT be skipped. The pre-commit hook in .githooks/ runs the same
+  # checker over the staged diff and CAN be skipped with --no-verify, which is why
+  # this one exists.
+  step "Leak gate (public repo, whole tree)"
+  command -v python3 >/dev/null 2>&1 || die "python3 is required for the leak gate"
+  local leak_output scan_output
+  if ! leak_output="$(python3 "$REPO_ROOT/scripts/leakcheck.py" 2>&1)"; then
+    printf '%s\n' "$leak_output" >&2
+    die "leak gate failed (public repo): remove the identifiers above before releasing. Do not hand-edit scripts/leakcheck.baseline."
+  fi
+  ok "$(printf '%s' "$leak_output" | tail -1)"
+
+  # ---- Scannability gate: leakcheck must be able to READ every tracked file -
+  # The gate above only fully reads UTF-8 text. Up to checker 1.1.0 it SKIPPED
+  # anything else in silence. From 1.2.0 it recovers printable runs from the raw
+  # bytes, which is best effort and not a scan: measured on 1.2.0, a token in a
+  # UTF-32 file and a token broken up by NUL bytes both passed it with exit 0.
+  #
+  # So a tracked file leakcheck cannot read is a hole in the gate above, and this
+  # turns it into a hard failure. A file that has to stay unreadable is declared
+  # in ALLOWED in scripts/unscannable_check.py, with a reason, by somebody who
+  # has read it. This gate CANNOT be skipped either.
+  step "Scannability gate (leakcheck must be able to read every tracked file)"
+  if ! scan_output="$(python3 "$REPO_ROOT/scripts/unscannable_check.py" 2>&1)"; then
+    printf '%s\n' "$scan_output" >&2
+    die "scannability gate failed (public repo): leakcheck cannot read the files above, so it did not really scan them."
+  fi
+  ok "$(printf '%s' "$scan_output" | tail -1)"
+
+  step "Build"
+  go build ./... || die "go build failed"
+  ok "go build"
+
+  step "Vet"
+  go vet ./... || die "go vet failed"
+  ok "go vet"
+
+  step "Test"
+  go test ./... || die "go test failed"
+  ok "go test"
+
+  step "make local (build and install)"
+  if [[ "$CHECK_ONLY" == "true" ]]; then
+    check_bin_dir="$(mktemp -d "${TMPDIR:-/tmp}/runos-release-check.XXXXXX")"
+    trap 'rm -rf -- "$check_bin_dir"' EXIT
+    make local LOCAL_BIN_DIR="$check_bin_dir" || die "make local failed"
+  else
+    make local || die "make local failed"
+  fi
+  ok "make local"
+}
+
 # ---- args ------------------------------------------------------------------
 VERSION="${1:-}"
 CHECK_ONLY="false"
 [[ "${2:-}" == "--check" || "${1:-}" == "--check" ]] && CHECK_ONLY="true"
 [[ "$VERSION" == "--check" ]] && VERSION=""
 
-[[ -n "$VERSION" ]] || die "usage: scripts/release.sh vX.Y.Z [--check]"
-[[ "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || \
+# No version is valid only with --check: the objective baseline runs the Gate chain
+# step that way, on a detached commit with no release behind it. It gets the code
+# gates alone. Without --check, no version stays a usage error.
+[[ -n "$VERSION" || "$CHECK_ONLY" == "true" ]] || die "usage: scripts/release.sh vX.Y.Z [--check]"
+[[ -z "$VERSION" || "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || \
   die "VERSION must look like v1.7.0 (got '$VERSION')"
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+
+# The no-version check returns here, before every branch and record check, so it
+# ignores both branch variables. It never checks out, fetches, calls gh, tags or
+# pushes: it exits before step 3, as every --check does.
+if [[ -z "$VERSION" ]]; then
+  warn "no version: running the code gates only on $(git rev-parse --short HEAD). The release preflight and the payload sensitivity scan need a version and a release target, so they do not run. This is not a release check."
+  run_code_gates
+  printf "${GREEN}All code gates passed.${NC} No version: the release preflight and the payload sensitivity scan did not run, and nothing was tagged or pushed. This is not a release check.\n"
+  exit 0
+fi
 
 # Foreman tags the objective branch after --check. Test that same source and
 # keep its record separate from the shared release branches.
@@ -260,68 +343,8 @@ ok "no secret-shaped content in release payload"
 ORIGINAL_BRANCH="$(git rev-parse --abbrev-ref HEAD)"
 git checkout --quiet "$INTEGRATION_BRANCH"
 
-# ---- Leak gate: internal identifiers (PUBLIC repo) -------------------------
-# The floor above covers CREDENTIAL shapes in the payload diff. This gate covers
-# the other half of the rule, INTERNAL IDENTIFIERS (lab machine names, account
-# ids, IP address literals), and it reads the WHOLE TRACKED TREE, not the diff,
-# because a public repo publishes the tree and not just the newest commits.
-#
-# It sits here, after the checkout, so it reads the branch being released.
-#
-# It is a ratchet, not a blanket ban: findings already recorded in
-# scripts/leakcheck.baseline pass, anything NEW fails. That is deliberate. A
-# blanket ban on a repo that already carries published violations would block
-# every commit and get the gate switched off within a day.
-#
-# This gate CANNOT be skipped. The pre-commit hook in .githooks/ runs the same
-# checker over the staged diff and CAN be skipped with --no-verify, which is why
-# this one exists.
-step "Leak gate (public repo, whole tree)"
-command -v python3 >/dev/null 2>&1 || die "python3 is required for the leak gate"
-if ! LEAK_OUTPUT="$(python3 "$REPO_ROOT/scripts/leakcheck.py" 2>&1)"; then
-  printf '%s\n' "$LEAK_OUTPUT" >&2
-  die "leak gate failed (public repo): remove the identifiers above before releasing. Do not hand-edit scripts/leakcheck.baseline."
-fi
-ok "$(printf '%s' "$LEAK_OUTPUT" | tail -1)"
-
-# ---- Scannability gate: leakcheck must be able to READ every tracked file ---
-# The gate above only fully reads UTF-8 text. Up to checker 1.1.0 it SKIPPED
-# anything else in silence. From 1.2.0 it recovers printable runs from the raw
-# bytes, which is best effort and not a scan: measured on 1.2.0, a token in a
-# UTF-32 file and a token broken up by NUL bytes both passed it with exit 0.
-#
-# So a tracked file leakcheck cannot read is a hole in the gate above, and this
-# turns it into a hard failure. A file that has to stay unreadable is declared
-# in ALLOWED in scripts/unscannable_check.py, with a reason, by somebody who
-# has read it. This gate CANNOT be skipped either.
-step "Scannability gate (leakcheck must be able to read every tracked file)"
-if ! SCAN_OUTPUT="$(python3 "$REPO_ROOT/scripts/unscannable_check.py" 2>&1)"; then
-  printf '%s\n' "$SCAN_OUTPUT" >&2
-  die "scannability gate failed (public repo): leakcheck cannot read the files above, so it did not really scan them."
-fi
-ok "$(printf '%s' "$SCAN_OUTPUT" | tail -1)"
-
-step "Build"
-go build ./... || die "go build failed"
-ok "go build"
-
-step "Vet"
-go vet ./... || die "go vet failed"
-ok "go vet"
-
-step "Test"
-go test ./... || die "go test failed"
-ok "go test"
-
-step "make local (build and install)"
-if [[ "$CHECK_ONLY" == "true" ]]; then
-  check_bin_dir="$(mktemp -d "${TMPDIR:-/tmp}/runos-release-check.XXXXXX")"
-  trap 'rm -rf -- "$check_bin_dir"' EXIT
-  make local LOCAL_BIN_DIR="$check_bin_dir" || die "make local failed"
-else
-  make local || die "make local failed"
-fi
-ok "make local"
+# The leak gate reads the branch being released, so the gates run after the checkout.
+run_code_gates
 
 if [[ "$CHECK_ONLY" == "true" ]]; then
   git checkout --quiet "$ORIGINAL_BRANCH"
