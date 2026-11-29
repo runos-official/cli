@@ -114,6 +114,11 @@ func TestChangelog_NoDeployKeyClaimForStandaloneDiffOrSync(t *testing.T) {
 		"Standalone `runos apps diff` still needs its other reads",
 		"standalone `runos deploy sync` still needs the cluster's app list",
 		"still cannot run either command",
+		// Criterion 10 ruling (question 485): what a deploy key in CI needs.
+		"For a deploy key in CI: keep the `secretEnv:` entry in `runos.yaml`.",
+		"A custom secret file that the entry names must exist on the runner.",
+		"the deploy needs a server that keeps omitted env vars",
+		"no `requires` entry owns",
 	} {
 		if !strings.Contains(section, want) {
 			t.Errorf("v1.26.0 does not say %q", want)

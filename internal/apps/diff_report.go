@@ -10,6 +10,32 @@ import (
 	"github.com/runos-official/cli/internal/deploy"
 )
 
+// serverSecretEnvField is the `secretEnv:` field of the server's yaml in
+// the drift report: the canonical file name when the server holds a
+// secret key that no requires entry owns, and "" otherwise. One rule for
+// a credential that reads values and for one that reads key names only
+// (story 491, ruling on question 485): the platform injects the owned
+// keys again on every deploy, so an app whose only secrets are
+// platform-injected never drifts on a missing `secretEnv:` entry.
+// `runos apps pull` keeps its own rule (BuildServerStateForDiff), since
+// it writes every value it reads into the file.
+func serverSecretEnvField(serverState *PulledApp, read deploy.SecretEnvRead, values map[string]string) string {
+	owned := withNames(requiresOwnedNames(serverState), read.PlatformInjectedKeys)
+	keys := read.Keys
+	if read.Mode == deploy.SecretEnvValues {
+		keys = make([]string, 0, len(values))
+		for k := range values {
+			keys = append(keys, k)
+		}
+	}
+	for _, k := range keys {
+		if !owned[k] {
+			return SecretEnvFilename(serverState.CID, serverState.ID)
+		}
+	}
+	return ""
+}
+
 // BuildDiffReport runs the same per-section diff that "runos apps diff"
 // produces for the app described by localApp. yamlPath is the on-disk
 // location of the manifest (used both for the yaml-bytes comparison and
@@ -61,17 +87,12 @@ func BuildDiffReport(svc DiffSource, localApp *PulledApp, yamlPath, expectedAID,
 	if serverState.ID == "" {
 		serverState.ID = localApp.ID
 	}
-	// Names-only: the server's yaml names the secret file exactly as it
-	// does when values are read (BuildServerStateForDiff sets it only
-	// from values).
-	if secretRead.Mode == deploy.SecretEnvNames && len(secretRead.Keys) > 0 {
-		serverState.SecretEnv = SecretEnvFilename(serverState.CID, serverState.ID)
-	}
 
 	// Class is local-only (conductor doesn't store it); legacy apps may
 	// also return empty Config/Env that the local yaml fills in. Merge
 	// covers both so the diff doesn't report false drift.
 	MergeRequiresUserAuthored(serverState, localApp)
+	serverState.SecretEnv = serverSecretEnvField(serverState, secretRead, secretEnvVars)
 	// secretEnv / env path fields are CLI-side bookkeeping; preserve
 	// the local yaml's authored paths so a user who renamed the file
 	// (e.g. `secretEnv: .secret.env`) doesn't fight permanent drift
