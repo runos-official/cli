@@ -1,0 +1,166 @@
+== error ==
+<nil>
+== stdout ==
+
+─ yaml · drift ─────────────────────────────────────────────────
+  <DIR>/runos.yaml
+
+  --- local
+  +++ server
+  @@ -1,12 +1,30 @@
+   app: demo
+  +deployType: cli
+   id: ab123
+   cid: k1
+   aid: acc1
+  -deployType: cli
+  +secretEnv: .runos.k1.ab123.env
+  +env: runos.k1.ab123.config.env
+  +resourceRequirementClassId: app.sl1.beff
+   servicePortMappings:
+  -  - port: 3000
+  -    standardHttps: true
+  +    - port: 3000
+  +      standardHttps: true
+  +healthCheckPath: /healthz
+  +secretFiles:
+  +    - filename: cert.pem
+  +      mountPath: /etc/certs
+  +      local: .secret-files/cert.pem
+  +      md5: 0cc175b9c0f1b6a831c399e269772661
+  +overrides:
+  +    - id: ov1
+  +      name: patch
+  +      enabled: true
+  +      local: overrides/patch.yaml
+  +      md5: d1914d66057385818643c3dce30f14b7
+   requires:
+  -  db:
+  -    type: postgresql
+  +    db:
+  +        id: pg1
+  +        type: postgresql
+  +        env:
+  +            DATABASE_URL: uri
+
+─ secretEnv · drift ────────────────────────────────────────────
+  <DIR>/.runos.k1.ab123.env
+
+  --- local
+  +++ server
+  @@ -1,2 +1,3 @@
+  -API_TOKEN=<redacted>
+  +API_TOKEN=<redacted>
+  +DATABASE_URL=<redacted>
+
+─ env · drift ──────────────────────────────────────────────────
+  <DIR>/runos.k1.ab123.config.env
+
+  --- local
+  +++ server
+  @@ -1,2 +1,3 @@
+  -LOG_LEVEL=debug
+  +FEATURE_X="on"
+  +LOG_LEVEL="info"
+
+─ secretFiles · drift ──────────────────────────────────────────
+  cert.pem                       missing locally
+  (re-run with --show-secrets to print decoded content diff)
+
+─ overrides · drift ────────────────────────────────────────────
+  patch                          missing locally
+
+    --- local
+    +++ server
+    @@ -1 +1,2 @@
+    +kind: ConfigMap
+
+
+─ code · 1 newer ───────────────────────────────────────────────
+  recorded: up-1
+  latest:   up-2
+
+  + 2026-01-02T00:00:00Z  up-2
+
+  (run 'runos apps pull <yaml> --code --force' to refresh local source)
+Deploying demo...
+Preparing deployment...
+Wrote .dockerignore: <DIR>/.dockerignore
+Creating archive...
+Archive size: 128 bytes
+Uploading archive...
+Upload complete.
+
+Deployment initiated:
+  Job ID: job-1
+  App ID: ab123
+Recorded synthesized resourceRequirementClassId="app.sl1.beff" in <DIR>/runos.yaml
+== stderr ==
+Note: the server has fields your local yaml doesn't.
+
+  WILL be cleared by this deploy (omit-equals-clear):
+    - healthCheckPath ("/healthz")
+
+  Preserved server-side (no action needed):
+    - env ("runos.k1.ab123.config.env")
+    - overrides (1 entry)
+    - resourceRequirementClassId ("app.sl1.beff")
+    - secretEnv (".runos.k1.ab123.env")
+    - secretFiles (1 entry)
+
+  To keep the cleared fields, cancel and run:
+    runos apps pull <DIR>/runos.yaml --force
+  which merges server state into your local yaml first.
+
+Warning: server has changes your local yaml doesn't reflect, but --force was passed.
+         Deploy will reconcile the server to match the local yaml.
+
+
+Warning: 1 newer deploy(s) on the server since last pull, but --force was passed.
+WARNING: this deploy will REMOVE the following custom domain(s) attached to the app:
+  - old.example.com
+
+Removal also drops any provider-managed DNS record (Cloudflare, etc.).
+To keep these domains, cancel and add them back to runos.yaml's `domain:` or
+`servicePortMappings[].domains[]` before redeploying.
+
+--force passed; proceeding without prompt.
+
+Warning: 1 env key(s) on the server were missing from <DIR>/.runos.k1.ab123.env and got merged back into the local file:
+  DATABASE_URL
+
+`runos deploy` is additive: it pulls server env vars down into local but never pushes deletions up.
+If you intended to remove these from the server, run `runos apps sync` (NOT another deploy);
+the replace-all env-vars push is the only way the CLI deletes server-side env vars.
+
+Warning: 1 env key(s) on the server were missing from <DIR>/runos.k1.ab123.config.env and got merged back into the local file:
+  FEATURE_X
+
+`runos deploy` is additive: it pulls server env vars down into local but never pushes deletions up.
+If you intended to remove these from the server, run `runos apps sync` (NOT another deploy);
+the replace-all env-vars push is the only way the CLI deletes server-side env vars.
+== files ==
+-- runos.yaml
+app: demo
+deployType: cli
+id: ab123
+cid: k1
+aid: acc1
+secretEnv: .runos.k1.ab123.env
+env: runos.k1.ab123.config.env
+resourceRequirementClassId: app.sl1.beff
+servicePortMappings:
+    - port: 3000
+      standardHttps: true
+requires:
+    db:
+        id: pg1
+        type: postgresql
+-- .runos.k1.ab123.env
+API_TOKEN="local-token"
+DATABASE_URL="postgres://db"
+-- runos.k1.ab123.config.env
+FEATURE_X="on"
+LOG_LEVEL="debug"
+-- .runos.k1.ab123.source-version
+up-3

@@ -1,0 +1,292 @@
+package cmd
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// worldAppID is the app every deploy-state world test deploys.
+const worldAppID = "ab123"
+
+// Route kinds of stateWorld. Each request the fake sees is recorded under
+// one kind, so a test can count or forbid a route by name.
+const (
+	routeApp           = "app"
+	routeEnvVars       = "env-vars"
+	routeSecretEnvVars = "secret-env-vars"
+	routeSecretEnvKeys = "secret-env-keys"
+	routeSecretFiles   = "secret-files"
+	routeOverrides     = "overrides"
+	routeRequires      = "requires"
+	routeDependencies  = "dependencies"
+	routeCliArchives   = "cli-archives"
+	routeNetworkAccess = "network-access"
+	routeDomains       = "account-domains"
+	routeDeployState   = "deploy-state"
+	routePrepare       = "prepare"
+	routeUpload        = "upload"
+	routeJobs          = "jobs"
+	routeAppsList      = "apps-list"
+	routeOther         = "other"
+)
+
+// perReaderRoutes are the reads that deploy-state replaces (story 490).
+// A key holding only the deploy action is refused on every one of them.
+var perReaderRoutes = []string{
+	routeApp, routeEnvVars, routeSecretFiles, routeOverrides, routeRequires,
+	routeDependencies, routeCliArchives, routeNetworkAccess, routeDomains,
+}
+
+// stateWorld is one app's server state, served two ways: by the
+// per-reader routes and by GET .../deploy-state (contract D). Both are
+// built from the same members, so a test can serve one state through
+// either path and compare what the CLI prints.
+type stateWorld struct {
+	t *testing.T
+
+	app           map[string]any
+	envVars       map[string]string
+	secretEnvVars map[string]string
+	secretKeys    []string
+	injectedKeys  []string
+	secretFiles   []map[string]any
+	overrides     []map[string]any
+	requires      map[string]any
+	dependencies  []map[string]any
+	cliArchives   map[string]any
+	networkAccess []map[string]any
+	// accountDomains is the account-wide GET /:aid/domains list; it can
+	// hold other apps' rows. appDomains is deploy-state's `domains`.
+	accountDomains []map[string]any
+	appDomains     []map[string]any
+	capabilities   map[string]any
+
+	// status answers a route kind with this status instead of its body.
+	// -1 closes the connection. stateStatus does the same for
+	// deploy-state; 0 serves the body.
+	status      map[string]int
+	stateStatus int
+
+	mu    sync.Mutex
+	kinds []string
+}
+
+// newStateWorld returns the world the golden tests use: one CLI app with
+// a linked database, plain and secret env, a secret file, an override, a
+// custom domain, a public endpoint and two archives. Another app's
+// domain sits in the same account.
+func newStateWorld(t *testing.T) *stateWorld {
+	return &stateWorld{
+		t: t,
+		app: map[string]any{
+			"id": worldAppID, "osid": "app-" + worldAppID, "name": "demo", "deployType": "cli",
+			"replicas":                   1,
+			"resourceRequirementClassId": "app.sl1.beff",
+			"healthCheckPath":            "/healthz",
+			"servicePortMappings": []any{
+				map[string]any{"port": 3000, "standardHttps": true},
+			},
+		},
+		envVars:       map[string]string{"LOG_LEVEL": "info", "FEATURE_X": "on"},
+		secretEnvVars: map[string]string{"API_TOKEN": "server-token", "DATABASE_URL": "postgres://db"},
+		secretKeys:    []string{"API_TOKEN"},
+		injectedKeys:  []string{"DATABASE_URL"},
+		secretFiles: []map[string]any{
+			{"filename": "cert.pem", "mountPath": "/etc/certs", "md5": "0cc175b9c0f1b6a831c399e269772661"},
+		},
+		overrides: []map[string]any{
+			{"id": "ov1", "name": "patch", "enabled": true, "data": "a2luZDogQ29uZmlnTWFwCg=="},
+		},
+		requires: map[string]any{
+			"db": map[string]any{"id": "pg1", "type": "postgresql", "env": map[string]string{"DATABASE_URL": "uri"}},
+		},
+		dependencies: []map[string]any{{"type": "postgresql", "id": "pg1", "name": "db"}},
+		cliArchives: map[string]any{
+			"cid": "k1", "appId": worldAppID, "appName": "demo",
+			"archives": []any{
+				map[string]any{"cliUploadId": "up-1", "pushTime": "2026-01-01T00:00:00Z", "buildStatus": "success"},
+				map[string]any{"cliUploadId": "up-2", "pushTime": "2026-01-02T00:00:00Z", "buildStatus": "success"},
+			},
+			"currentCliUploadId": "up-2",
+		},
+		networkAccess: []map[string]any{
+			{"type": "IN_CLUSTER_3000", "name": "in-cluster", "link": "http://app-ab123.app-ab123.svc.cluster.local:3000"},
+			{"type": "RUNOS_PUBLIC_3000", "name": "public", "link": "https://demo.example.com"},
+		},
+		accountDomains: []map[string]any{
+			{"id": "d1", "fqdn": "old.example.com", "targetIngressUrl": "http://app-ab123.app-ab123.svc.cluster.local:3000"},
+			{"id": "d2", "fqdn": "other-app.example.org", "targetIngressUrl": "http://app-zz999.app-zz999.svc.cluster.local:3000"},
+		},
+		appDomains: []map[string]any{
+			{"fqdn": "old.example.com", "port": 3000, "proxied": false, "dnsStatus": "active"},
+		},
+		capabilities: map[string]any{"decideOnly": false, "envPreserved": false},
+		status:       map[string]int{},
+	}
+}
+
+// deployStateBody is contract D for this world: eleven members, each the
+// INNER value of the per-reader route.
+func (w *stateWorld) deployStateBody() []byte {
+	m := map[string]any{
+		"app":           w.app,
+		"envVars":       w.envVars,
+		"secretEnvKeys": map[string]any{"keys": w.secretKeys, "platformInjectedKeys": w.injectedKeys},
+		"secretFiles":   w.secretFiles,
+		"overrides":     w.overrides,
+		"requires":      w.requires,
+		"dependencies":  w.dependencies,
+		"cliArchives":   w.cliArchives,
+		"networkAccess": w.networkAccess,
+		"domains":       w.appDomains,
+		"capabilities":  w.capabilities,
+	}
+	b, err := json.Marshal(m)
+	if err != nil {
+		w.t.Fatalf("marshal deploy-state: %v", err)
+	}
+	return b
+}
+
+// kindOf names the route of an API path.
+func kindOf(p string) string {
+	appBase := "/acc1/k1/apps/" + worldAppID
+	switch {
+	case p == "/acc1/domains":
+		return routeDomains
+	case p == "/upload":
+		return routeUpload
+	case strings.HasPrefix(p, "/jobs/"):
+		return routeJobs
+	case isPrepareRoute(p):
+		return routePrepare
+	case p == "/acc1/k1/apps":
+		return routeAppsList
+	case p == appBase:
+		return routeApp
+	}
+	if !strings.HasPrefix(p, appBase+"/") {
+		return routeOther
+	}
+	switch strings.TrimPrefix(p, appBase+"/") {
+	case "env-vars":
+		return routeEnvVars
+	case "secret-env-vars":
+		return routeSecretEnvVars
+	case "secret-env-keys":
+		return routeSecretEnvKeys
+	case "secret-files":
+		return routeSecretFiles
+	case "overrides":
+		return routeOverrides
+	case "requires":
+		return routeRequires
+	case "dependencies":
+		return routeDependencies
+	case "cli-archives":
+		return routeCliArchives
+	case "networkAccess", "network-access":
+		return routeNetworkAccess
+	case "deploy-state":
+		return routeDeployState
+	}
+	return routeOther
+}
+
+func (w *stateWorld) count(kind string) int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	n := 0
+	for _, k := range w.kinds {
+		if k == kind {
+			n++
+		}
+	}
+	return n
+}
+
+// refusePerReaders answers every per-reader route with status.
+func (w *stateWorld) refusePerReaders(status int) {
+	for _, k := range perReaderRoutes {
+		w.status[k] = status
+	}
+}
+
+func (w *stateWorld) serve() *httptest.Server {
+	srv := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		kind := kindOf(r.URL.Path)
+		w.mu.Lock()
+		w.kinds = append(w.kinds, kind)
+		w.mu.Unlock()
+		rw.Header().Set("Content-Type", "application/json")
+
+		status := w.status[kind]
+		if kind == routeDeployState {
+			status = w.stateStatus
+		}
+		if status == -1 {
+			closeConn(rw)
+			return
+		}
+		if status != 0 && status != http.StatusOK {
+			rw.WriteHeader(status)
+			rw.Write([]byte(`{"error":"refused by the fake"}`))
+			return
+		}
+
+		write := func(v any) {
+			if err := json.NewEncoder(rw).Encode(v); err != nil {
+				w.t.Errorf("encode %s: %v", kind, err)
+			}
+		}
+		switch kind {
+		case routeApp:
+			write(w.app)
+		case routeEnvVars:
+			write(map[string]any{"envVars": w.envVars})
+		case routeSecretEnvVars:
+			write(map[string]any{"envVars": w.secretEnvVars})
+		case routeSecretFiles:
+			write(map[string]any{"files": w.secretFiles})
+		case routeOverrides:
+			write(map[string]any{"overrides": w.overrides})
+		case routeRequires:
+			write(w.requires)
+		case routeDependencies:
+			write(map[string]any{"dependencies": w.dependencies})
+		case routeCliArchives:
+			write(w.cliArchives)
+		case routeNetworkAccess:
+			write(w.networkAccess)
+		case routeDomains:
+			write(map[string]any{"domains": w.accountDomains})
+		case routeDeployState:
+			rw.Write(w.deployStateBody())
+		case routePrepare:
+			io.Copy(io.Discard, r.Body)
+			write(map[string]any{
+				"jobId": "job-1", "appId": worldAppID, "osid": "app-" + worldAppID,
+				"uploadUrl": "/upload", "token": "upload-tok", "expiresAt": "2099-01-01T00:00:00Z",
+				"cliUploadId": "up-3",
+			})
+		case routeUpload:
+			rw.WriteHeader(http.StatusOK)
+		case routeJobs:
+			if strings.HasSuffix(r.URL.Path, "/workitems") {
+				write(map[string]any{"workItems": []any{}})
+				return
+			}
+			write(map[string]any{"id": "job-1", "status": "completed"})
+		default:
+			rw.WriteHeader(http.StatusNotFound)
+			rw.Write([]byte(`{"error":"no such route in the fake"}`))
+		}
+	}))
+	w.t.Cleanup(srv.Close)
+	return srv
+}
