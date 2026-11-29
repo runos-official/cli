@@ -958,11 +958,12 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 
 	report := &apps.DiffReport{
 		CID: cid, AppID: serverState.ID, AppName: serverState.App,
-		YAML:        yamlDiff,
-		SecretEnv:   secretEnvDiff,
-		Env:         envDiff,
-		SecretFiles: secretFilesDiff,
-		Overrides:   overridesDiff,
+		YAML:                 yamlDiff,
+		SecretEnv:            secretEnvDiff,
+		Env:                  envDiff,
+		SecretFiles:          secretFilesDiff,
+		Overrides:            overridesDiff,
+		SecretValuesCompared: true, // pull reads secret values itself above
 	}
 
 	if report.NeedsForceToOverwrite() && !force {

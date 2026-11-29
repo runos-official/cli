@@ -55,6 +55,7 @@ func TestDriftSummaryLine(t *testing.T) {
 			YAML: apps.SectionDiff{Status: apps.StatusInSync}, SecretEnv: apps.SectionDiff{Status: apps.StatusInSync},
 			Env: apps.SectionDiff{Status: apps.StatusInSync}, SecretFiles: apps.SecretFilesDiff{Status: apps.StatusInSync},
 			Overrides: apps.OverridesDiff{Status: apps.StatusInSync}, Code: code,
+			SecretValuesCompared: true,
 		}
 	}
 	anchored := func(local string) *apps.CodeVersionStatus {

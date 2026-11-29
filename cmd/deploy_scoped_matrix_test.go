@@ -118,7 +118,9 @@ func isBroadPrepareRoute(path string) bool {
 // isOutsideApplyDeployContract matches every read S5 names as
 // outside the published apps.deploy contract: drift (cli-archives,
 // app detail, env, secret files, overrides), the domain-removal gate,
-// and syncAppState's dependency/env fetch.
+// and syncAppState's dependency/env fetch. The secret value read is
+// not listed: the story 489 guard tries it in every mode (contract G),
+// and a refusal there selects names-only mode.
 func isOutsideApplyDeployContract(path string) bool {
 	switch {
 	case strings.Contains(path, "/cli-archives"):
@@ -127,9 +129,7 @@ func isOutsideApplyDeployContract(path string) bool {
 		return true
 	case strings.Contains(path, "/dependencies"):
 		return true
-	case strings.Contains(path, "/env-vars"):
-		return true
-	case strings.Contains(path, "/secret-env-vars"):
+	case strings.Contains(path, "/env-vars") && !strings.HasSuffix(path, "/secret-env-vars"):
 		return true
 	case strings.Contains(path, "/networkAccess"):
 		return true
@@ -138,7 +138,8 @@ func isOutsideApplyDeployContract(path string) bool {
 	// A bare app-detail GET, e.g. /acc1/k1/apps/ab123 -- but NOT the
 	// prepare/deploy/upload POSTs this test also issues against paths
 	// that start the same way.
-	case strings.HasPrefix(path, "/acc1/k1/apps/") && !strings.Contains(path, "prepare-cli-deployment") && !strings.HasSuffix(path, "/deploy") && !strings.Contains(path, "/upload"):
+	case strings.HasPrefix(path, "/acc1/k1/apps/") && !strings.Contains(path, "prepare-cli-deployment") && !strings.HasSuffix(path, "/deploy") && !strings.Contains(path, "/upload") &&
+		!strings.HasSuffix(path, "/deploy-state") && !strings.HasSuffix(path, "/secret-env-vars"):
 		return true
 	default:
 		return false
@@ -230,6 +231,12 @@ func scopedFixtureServer(t *testing.T, appID string) (*httptest.Server, *deployR
 			w.Write([]byte(`{"jobId":"job-1","appId":"` + appID + `","uploadUrl":"/upload","token":"upload-tok","expiresAt":"2099-01-01T00:00:00Z"}`))
 		case r.URL.Path == "/upload":
 			w.WriteHeader(http.StatusOK)
+		// Story 489: the secret-deletion guard tries the value read (a
+		// deploy-only key is refused) and then reads key names.
+		case strings.HasSuffix(r.URL.Path, "/apps/"+appID+"/secret-env-vars"):
+			w.WriteHeader(http.StatusForbidden)
+		case strings.HasSuffix(r.URL.Path, "/apps/"+appID+"/deploy-state"):
+			w.Write([]byte(`{"secretEnvKeys":{"keys":[],"platformInjectedKeys":[]},"capabilities":{"decideOnly":false,"envPreserved":false}}`))
 		default:
 			t.Errorf("scoped deploy made an unexpected request to %s", r.URL.Path)
 			http.NotFound(w, r)
@@ -277,6 +284,18 @@ func TestRunDeploy_ScopedSuccessRowUsesOnlyTheAppScopedRouteAndUpload(t *testing
 	}
 	if log.any(isOutsideApplyDeployContract) {
 		t.Errorf("scoped deploy must never read outside the apps.deploy contract; saw %v", log.paths)
+	}
+	// Story 489 guard: one value try, then one deploy-state read.
+	for _, suffix := range []string{"/secret-env-vars", "/deploy-state"} {
+		n := 0
+		for _, p := range log.paths {
+			if strings.HasSuffix(p, suffix) {
+				n++
+			}
+		}
+		if n != 1 {
+			t.Errorf("%s requests = %d, want 1; saw %v", suffix, n, log.paths)
+		}
 	}
 }
 
