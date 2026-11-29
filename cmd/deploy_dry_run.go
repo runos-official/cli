@@ -18,8 +18,13 @@ Dry run:
   change and whether this credential may make each change. It sends the
   same request as a real deploy, marked decideOnly. It uploads nothing,
   creates no archive, changes nothing on the server and writes no local
-  file. It prints every change with its kind, target and decision, each
-  refused change with the permission it needs, and the overall decision.
+  file. It prints every change the server detects with its kind, target
+  and decision. Env vars, secret env vars, secret files and build args
+  are listed apart, as set by the request, whenever runos.yaml carries
+  them: the server does not compare their values. It then prints each
+  refused change with the permission it needs and, for a missing
+  permission, where it is granted, and the overall decision. A refused
+  domain name or an unsupported change is not lifted by any grant.
   --json prints the server's answer unchanged.
 
   A dry run needs an app id (id: in runos.yaml): a new app cannot be

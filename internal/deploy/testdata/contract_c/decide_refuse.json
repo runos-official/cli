@@ -1,9 +1,36 @@
 {
   "decision": "refuse",
   "changes": [
-    {"kind": "config", "target": "replicas", "change": "update", "permission": "apps.deploy", "decision": "permit"},
-    {"kind": "service.link", "target": "cache", "change": "add", "permission": "apps.services.link", "decision": "refuse", "code": "authz.permission_required"},
-    {"kind": "service.create", "target": "queue", "change": "add", "permission": "apps.services.create", "decision": "refuse", "code": "authz.permission_required"}
+    {
+      "kind": "config",
+      "target": "replicas",
+      "change": "update",
+      "permission": "apps.deploy",
+      "decision": "permit"
+    },
+    {
+      "kind": "service.link",
+      "target": "cache",
+      "change": "add",
+      "permission": "apps.services.link",
+      "decision": "refuse",
+      "code": "authz.permission_required"
+    },
+    {
+      "kind": "service.create",
+      "target": "queue",
+      "change": "add",
+      "permission": "apps.services.create",
+      "decision": "refuse",
+      "code": "authz.permission_required"
+    },
+    {
+      "kind": "config",
+      "target": "customEnvVars",
+      "change": "update",
+      "permission": "apps.deploy",
+      "decision": "permit"
+    }
   ],
   "notes": [
     "The agent capability was not checked.",

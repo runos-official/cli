@@ -10,31 +10,44 @@ import (
 	"testing"
 )
 
-// The CLI's label table holds exactly the four permissions of contract
-// A, each with its Console label (ruling on question 453: one table in
-// the CLI, with a test against the contract).
+// The CLI's label table holds exactly the four labelled permissions of
+// contract A, each with its Console label, and its app-scope set holds
+// every app-scoped id of contract A (ruling on question 453: one table
+// in the CLI, with a test against the contract).
 func TestPermissionLabelsMatchContractA(t *testing.T) {
 	var contract []struct {
 		Label  string `json:"label"`
 		Action string `json:"action"`
+		Scope  string `json:"scope"`
 	}
 	if err := json.Unmarshal(contractC(t, "contract_a_actions.json"), &contract); err != nil {
 		t.Fatal(err)
 	}
-	var want, got []string
+	var wantLabelled, gotLabelled, wantApp, gotApp []string
 	for _, row := range contract {
-		want = append(want, row.Action)
+		if row.Scope == "app" {
+			wantApp = append(wantApp, row.Action)
+		}
+		if row.Label == "" {
+			continue
+		}
+		wantLabelled = append(wantLabelled, row.Action)
 		if label := PermissionLabel(row.Action); label != row.Label {
 			t.Errorf("PermissionLabel(%q) = %q, want %q", row.Action, label, row.Label)
 		}
 	}
 	for action := range permissionLabels {
-		got = append(got, action)
+		gotLabelled = append(gotLabelled, action)
 	}
-	sort.Strings(want)
-	sort.Strings(got)
-	if strings.Join(got, ",") != strings.Join(want, ",") {
-		t.Errorf("label table action ids = %v, want contract A's %v", got, want)
+	for action := range appScopedActions {
+		gotApp = append(gotApp, action)
+	}
+	for _, pair := range [][2][]string{{gotLabelled, wantLabelled}, {gotApp, wantApp}} {
+		sort.Strings(pair[0])
+		sort.Strings(pair[1])
+		if strings.Join(pair[0], ",") != strings.Join(pair[1], ",") {
+			t.Errorf("table action ids = %v, want contract A's %v", pair[0], pair[1])
+		}
 	}
 }
 
@@ -71,6 +84,59 @@ func TestWriteRefusedChangesNamesEveryRefusal(t *testing.T) {
 	}
 }
 
+// Finding 1864: the app-grant line prints only for an authorization
+// refusal of an app-scoped permission. A refusal that no grant lifts
+// says so, and a permission of another scope is not sent to the app.
+func TestWriteRefusedChangesGuidanceFollowsCodeAndScope(t *testing.T) {
+	domainUnavailable := Change{Kind: "domain", Target: "shop.example.com", Change: "add", Permission: "apps.domains.manage", Decision: "refuse", Code: "deploy.domain_unavailable"}
+	domainInUse := Change{Kind: "domain", Target: "www.example.com", Change: "add", Permission: "apps.domains.manage", Decision: "refuse", Code: "deploy.domain_in_use"}
+	domainInvalid := Change{Kind: "domain", Target: "bad..name", Change: "add", Permission: "apps.domains.manage", Decision: "refuse", Code: "deploy.domain_invalid"}
+	unsupported := Change{Kind: "service.reconfigure", Target: "db", Change: "update", Permission: "services.postgresql.update", Decision: "refuse", Code: "deploy.change_unsupported"}
+	link := Change{Kind: "service.link", Target: "cache", Change: "add", Permission: "apps.services.link", Decision: "refuse", Code: "authz.permission_required"}
+	provision := Change{Kind: "buildConfig.provision", Target: "buildConfig", Change: "add", Permission: "clusters.ensureDeploymentReady.create", Decision: "refuse", Code: "authz.permission_required"}
+
+	const appGrant = "runos access grants create"
+	const otherScope = "not on the app"
+	rows := []struct {
+		name               string
+		changes            []Change
+		wantAppGrant       bool
+		wantOtherScope     bool
+		wantInLine, absent []string
+	}{
+		{"domain only (unavailable)", []Change{domainUnavailable}, false, false, []string{"shop.example.com", "no permission changes that"}, nil},
+		{"domain in use and invalid", []Change{domainInUse, domainInvalid}, false, false, []string{"already attached", "not a valid domain name"}, nil},
+		{"unsupported change", []Change{unsupported}, false, false, []string{"services.postgresql.update", "no permission changes that"}, nil},
+		{"mixed: domain and an authorization refusal", []Change{domainUnavailable, link}, true, false, []string{"shop.example.com", "cache", `"Link services"`}, nil},
+		{"authorization refusal outside the app scope", []Change{provision}, false, true, []string{"clusters.ensureDeploymentReady.create"}, nil},
+		{"both scopes", []Change{link, provision}, true, true, nil, nil},
+	}
+	for _, row := range rows {
+		t.Run(row.name, func(t *testing.T) {
+			var b bytes.Buffer
+			WriteRefusedChanges(&b, row.changes)
+			out := b.String()
+			if got := strings.Contains(out, appGrant); got != row.wantAppGrant {
+				t.Errorf("app grant line printed = %v, want %v:\n%s", got, row.wantAppGrant, out)
+			}
+			if got := strings.Contains(out, otherScope); got != row.wantOtherScope {
+				t.Errorf("other-scope line printed = %v, want %v:\n%s", got, row.wantOtherScope, out)
+			}
+			for _, want := range row.wantInLine {
+				if !strings.Contains(out, want) {
+					t.Errorf("output lacks %q:\n%s", want, out)
+				}
+			}
+			// The real deploy's 403 text uses the same renderer.
+			body, _ := json.Marshal(map[string]any{"error": "refused", "code": ChangesRefusedCode, "changes": row.changes})
+			err := ExplainAppPrepareRefusal(&APIError{StatusCode: http.StatusForbidden, Body: body})
+			if got := strings.Contains(err.Error(), appGrant); got != row.wantAppGrant {
+				t.Errorf("403 text: app grant line printed = %v, want %v:\n%s", got, row.wantAppGrant, err)
+			}
+		})
+	}
+}
+
 func TestWriteRefusedChangesUnknownActionPrintsTheIDAlone(t *testing.T) {
 	var b bytes.Buffer
 	WriteRefusedChanges(&b, []Change{{Kind: "service.reconfigure", Target: "db", Change: "update",
@@ -95,6 +161,20 @@ func TestWriteChangePlanListsEveryChangeAndNote(t *testing.T) {
 		if !strings.Contains(out, want) {
 			t.Errorf("the plan lacks %q:\n%s", want, out)
 		}
+	}
+	// Finding 1865: a request-set field is listed apart from the changes.
+	changes, requestSet, ok := strings.Cut(out, requestSetHeading)
+	if !ok {
+		t.Fatalf("the plan has no request-set section:\n%s", out)
+	}
+	if strings.Contains(changes, "customEnvVars") {
+		t.Errorf("customEnvVars is listed as a detected change:\n%s", out)
+	}
+	if !strings.Contains(requestSet, "customEnvVars") {
+		t.Errorf("customEnvVars is missing from the request-set section:\n%s", out)
+	}
+	if !strings.Contains(changes, "replicas") {
+		t.Errorf("a field that differs (replicas) is not under Changes:\n%s", out)
 	}
 	if !strings.HasSuffix(strings.TrimSpace(out), "Decision: refuse") {
 		t.Errorf("the decision is not the last line:\n%s", out)

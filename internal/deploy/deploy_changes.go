@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -35,20 +36,43 @@ var permissionLabels = map[string]string{
 	"apps.services.create": "Create dependent services",
 }
 
+// appScopedActions holds every app-scoped action id of contract A. Only
+// these are granted on the app's grant; every other permission a change
+// can need (a service's own action, a cluster action) has its own scope.
+var appScopedActions = map[string]bool{
+	"apps.deploy":          true,
+	"apps.domains.manage":  true,
+	"apps.services.link":   true,
+	"apps.services.create": true,
+	"apps.clusterDomain":   true,
+}
+
 // PermissionLabel returns the Console label of an action id, or "" for
 // an action that contract A does not name.
 func PermissionLabel(action string) string {
 	return permissionLabels[action]
 }
 
-// grantHint is the one line that says how a refused permission is
-// granted.
-const grantHint = "An account administrator grants a permission by adding it to this credential's grant on the app: in the Console grant editor, or with `runos access grants create --action <action id>`."
+// permissionRequiredCode is the refusal a grant can lift (contract B).
+const permissionRequiredCode = "authz.permission_required"
+
+// refusalNotes explains the contract B refusals that no grant lifts.
+var refusalNotes = map[string]string{
+	"deploy.domain_in_use":      "the name is already attached to another app in this account; no permission changes that",
+	"deploy.domain_unavailable": "the name is not available; no permission changes that",
+	"deploy.domain_invalid":     "the name is not a valid domain name; correct it in runos.yaml",
+	"deploy.change_unsupported": "this server cannot apply this change for this credential; no permission changes that",
+}
+
+// appGrantHint says how an app-scoped permission is granted.
+const appGrantHint = "An account administrator grants an app permission by adding it to this credential's grant on the app: in the Console grant editor, or with `runos access grants create --action <action id>`."
 
 // WriteRefusedChanges writes every refused change in changes, each with
 // the Console label and the action id of its permission and the
-// refusal code, then the line on how a permission is granted. It
-// writes nothing when no change is refused.
+// refusal code, plus what the code means when no grant lifts it. Then,
+// only for authz.permission_required refusals, how the permission is
+// granted: on the app's grant for an app-scoped id, on its own scope
+// otherwise. It writes nothing when no change is refused.
 func WriteRefusedChanges(w io.Writer, changes []Change) {
 	var refused []Change
 	for _, c := range changes {
@@ -60,6 +84,8 @@ func WriteRefusedChanges(w io.Writer, changes []Change) {
 		return
 	}
 	fmt.Fprintln(w, "Refused changes:")
+	appGrant := false
+	var otherScope []string
 	for _, c := range refused {
 		permission := c.Permission
 		if label := PermissionLabel(c.Permission); label != "" {
@@ -69,21 +95,71 @@ func WriteRefusedChanges(w io.Writer, changes []Change) {
 		if code == "" {
 			code = "no code given"
 		}
-		fmt.Fprintf(w, "  - %s %s (%s): permission %s, refused: %s\n", c.Kind, c.Target, c.Change, permission, code)
+		line := fmt.Sprintf("  - %s %s (%s): permission %s, refused: %s", c.Kind, c.Target, c.Change, permission, code)
+		if note := refusalNotes[c.Code]; note != "" {
+			line += "; " + note
+		}
+		fmt.Fprintln(w, line)
+		if c.Code != permissionRequiredCode {
+			continue
+		}
+		if appScopedActions[c.Permission] {
+			appGrant = true
+		} else if !slices.Contains(otherScope, c.Permission) {
+			otherScope = append(otherScope, c.Permission)
+		}
 	}
-	fmt.Fprintln(w, grantHint)
+	if appGrant {
+		fmt.Fprintln(w, appGrantHint)
+	}
+	if len(otherScope) > 0 {
+		fmt.Fprintf(w, "%s is granted on its own scope (the cluster or the service), not on the app's grant.\n", strings.Join(otherScope, ", "))
+	}
 }
 
-// WriteDecision writes a dry run's answer as text: one line per change,
-// the refused changes (WriteRefusedChanges), each note on its own line,
-// then the decision.
+// requestSetTargets are the config fields that the server lists
+// whenever the request carries them, changed or not, because their
+// current values live in the cluster (FPL646 decision 4274).
+var requestSetTargets = map[string]bool{
+	"customEnvVars":       true,
+	"customSecretEnvVars": true,
+	"secretFiles":         true,
+	"buildArgs":           true,
+}
+
+// requestSetHeading introduces the fields the request sets.
+const requestSetHeading = "Set by this request (listed whenever runos.yaml carries them, changed or not):"
+
+// isRequestSet reports whether c is a request-set field, not a detected
+// change.
+func isRequestSet(c Change) bool {
+	return c.Kind == "config" && c.Change == "update" && requestSetTargets[c.Target]
+}
+
+// WriteDecision writes a dry run's answer as text: one line per detected
+// change, then the fields the request sets, the refused changes
+// (WriteRefusedChanges), each note on its own line, and the decision.
 func WriteDecision(w io.Writer, d *DeployDecision) {
-	if len(d.Changes) == 0 {
+	var detected, requestSet []Change
+	for _, c := range d.Changes {
+		if isRequestSet(c) {
+			requestSet = append(requestSet, c)
+		} else {
+			detected = append(detected, c)
+		}
+	}
+	if len(detected) == 0 {
 		fmt.Fprintln(w, "Changes: none")
 	} else {
 		fmt.Fprintln(w, "Changes:")
-		for _, c := range d.Changes {
+		for _, c := range detected {
 			fmt.Fprintf(w, "  %-20s %-30s %-7s %s\n", c.Kind, c.Target, c.Change, c.Decision)
+		}
+	}
+	if len(requestSet) > 0 {
+		fmt.Fprintln(w, requestSetHeading)
+		for _, c := range requestSet {
+			fmt.Fprintf(w, "  %-20s %-30s %-7s %s\n", c.Kind, c.Target, "set", c.Decision)
 		}
 	}
 	WriteRefusedChanges(w, d.Changes)

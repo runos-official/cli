@@ -3,20 +3,24 @@ package cmd
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"sort"
 
 	"github.com/runos-official/cli/internal/deploy"
+	"github.com/runos-official/cli/internal/envfile"
 )
 
 // deployLocalFiles is where runos deploy reads and writes the local env
 // files and runos.yaml that build the preparation body. A real deploy
-// reads and writes the disk. A dry run keeps every write in memory and
-// reads its own writes back, so it runs the same code, builds the same
-// body, and leaves the directory as it found it.
+// reads and writes the disk. A dry run keeps every write in memory, as
+// the bytes the disk would hold, and reads its own writes back, so it
+// runs the same code, builds the same body, and leaves the directory as
+// it found it. A dry-run write that the disk would refuse is refused
+// too, so both modes reach the same validation outcome.
 type deployLocalFiles struct {
-	// memory holds the env files a dry run wrote, by path; nil for a
-	// real deploy.
-	memory map[string]map[string]string
+	// memory holds the files a dry run wrote, by path; nil for a real
+	// deploy.
+	memory map[string][]byte
 }
 
 // diskFiles reads and writes the disk (a real deploy).
@@ -24,7 +28,7 @@ func diskFiles() *deployLocalFiles { return &deployLocalFiles{} }
 
 // memoryFiles reads the disk and keeps every write in memory (a dry run).
 func memoryFiles() *deployLocalFiles {
-	return &deployLocalFiles{memory: map[string]map[string]string{}}
+	return &deployLocalFiles{memory: map[string][]byte{}}
 }
 
 // exists is deploy.FileExists over this store.
@@ -35,15 +39,22 @@ func (f *deployLocalFiles) exists(path string) (bool, error) {
 	return deploy.DiskFileExists(path)
 }
 
+// readFileCapped is deploy.ReadFileCapped over this store.
+func (f *deployLocalFiles) readFileCapped(path string, limit int64) ([]byte, error) {
+	if data, ok := f.memory[path]; ok {
+		if int64(len(data)) > limit {
+			data = data[:limit]
+		}
+		return append([]byte(nil), data...), nil
+	}
+	return deploy.DiskReadFileCapped(path, limit)
+}
+
 // loadEnv reads an env file as deploy.LoadEnvFile does: nil, nil for an
 // empty path or an absent file.
 func (f *deployLocalFiles) loadEnv(path string) (map[string]string, error) {
-	if vars, ok := f.memory[path]; ok {
-		out := make(map[string]string, len(vars))
-		for k, v := range vars {
-			out[k] = v
-		}
-		return out, nil
+	if data, ok := f.memory[path]; ok {
+		return envfile.Parse(data), nil
 	}
 	return deploy.LoadEnvFile(path)
 }
@@ -56,21 +67,57 @@ func (f *deployLocalFiles) saveEnv(path string, vars map[string]string) error {
 	if path == "" {
 		return fmt.Errorf("env file path is required")
 	}
-	kept := make(map[string]string, len(vars))
-	for k, v := range vars {
-		kept[k] = v
+	if err := checkWritable(path); err != nil {
+		return fmt.Errorf("failed to write %s: %w", filepath.Base(path), err)
 	}
-	f.memory[path] = kept
+	f.memory[path] = envfile.Format(vars)
 	return nil
 }
 
-// saveConfig writes runos.yaml. A dry run writes nothing: the config in
-// memory is the state it builds the body from.
+// saveConfig writes runos.yaml.
 func (f *deployLocalFiles) saveConfig(path string, c *deploy.DeployConfig) error {
-	if f.memory != nil {
+	if f.memory == nil {
+		return deploy.SaveConfig(path, c)
+	}
+	data, err := deploy.MarshalConfig(c)
+	if err != nil {
+		return err
+	}
+	if err := checkWritable(path); err != nil {
+		return fmt.Errorf("failed to write config: %w", err)
+	}
+	f.memory[path] = data
+	return nil
+}
+
+// checkWritable refuses, without writing, a file write that the disk
+// would refuse: a missing parent directory, a parent that is not a
+// directory, a path that is a directory, or an existing file that may
+// not be opened for writing. Opening an existing file without
+// O_TRUNC changes neither its bytes nor its times.
+func checkWritable(path string) error {
+	parent, err := os.Stat(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	if !parent.IsDir() {
+		return fmt.Errorf("%s is not a directory", filepath.Dir(path))
+	}
+	info, err := os.Stat(path)
+	if os.IsNotExist(err) {
 		return nil
 	}
-	return deploy.SaveConfig(path, c)
+	if err != nil {
+		return err
+	}
+	if info.IsDir() {
+		return fmt.Errorf("%s is a directory", path)
+	}
+	w, err := os.OpenFile(path, os.O_WRONLY, 0)
+	if err != nil {
+		return err
+	}
+	return w.Close()
 }
 
 // resolveEnvFiles is deploy.ResolveEnvFiles over this store.

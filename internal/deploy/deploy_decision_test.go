@@ -118,8 +118,8 @@ func TestDecideExistingAppDeploymentReturnsTheServerDecision(t *testing.T) {
 	if got.Decision != "refuse" {
 		t.Errorf("Decision = %q, want refuse", got.Decision)
 	}
-	if len(got.Changes) != 3 || got.Changes[1].Kind != "service.link" || got.Changes[2].Permission != "apps.services.create" || got.Changes[1].Code != "authz.permission_required" {
-		t.Errorf("Changes = %+v, want the fixture's three changes", got.Changes)
+	if len(got.Changes) != 4 || got.Changes[1].Kind != "service.link" || got.Changes[2].Permission != "apps.services.create" || got.Changes[1].Code != "authz.permission_required" {
+		t.Errorf("Changes = %+v, want the fixture's four changes", got.Changes)
 	}
 	if len(got.Notes) != 3 {
 		t.Errorf("Notes = %v, want the fixture's three notes", got.Notes)

@@ -187,7 +187,7 @@ func buildDeployBody(files *deployLocalFiles, preDeploy *deployStatePhase, deplo
 	// First-deploy users still need apps_secret-files_update because
 	// the orchestration step is update-only. Regression target: I10-K
 	// CLI half (wire-side flip).
-	if err := deployConfig.LoadSecretFileContents(configDir); err != nil {
+	if err := deployConfig.LoadSecretFileContentsWith(files.readFileCapped, configDir); err != nil {
 		return nil, fmt.Errorf("failed to load secret file contents: %w", err)
 	}
 
