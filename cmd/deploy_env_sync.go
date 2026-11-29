@@ -34,8 +34,10 @@ type syncResult struct {
 
 // syncAppState syncs dependencies and env vars from the deployed app state.
 // It updates the config and env file in place. Returns a result for summary printing.
-// src is the deploy-state phase the reads come from (story 490).
-func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, configPath, cid string) (*syncResult, error) {
+// src is the deploy-state phase the reads come from (story 490). ids says
+// how a stored dependency id meets a requires entry of the same alias and
+// type (mergeRequireIDs).
+func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, configPath, cid string, ids requireIDPolicy) (*syncResult, error) {
 	if deployConfig.ID == "" {
 		return nil, nil
 	}
@@ -52,20 +54,11 @@ func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, conf
 		if !isAPINotFound(err) {
 			// Finding 1447: same fail-open shape as the other
 			// preflight-read warnings, so it gets the same hint.
-			fmt.Fprintf(os.Stderr, "Warning: failed to fetch dependencies: %v\n", hintScopedModeOn401Or403(err))
+			fmt.Fprintf(os.Stderr, "Warning: failed to fetch dependencies: %v\n", err)
 		}
 	} else {
 		result.deps = deps
-		if deps != nil && deployConfig.Requires != nil {
-			for _, dep := range deps {
-				if req, ok := deployConfig.Requires[dep.Name]; ok {
-					if req.Type == dep.Type {
-						req.ID = dep.ID
-						deployConfig.Requires[dep.Name] = req
-					}
-				}
-			}
-		}
+		mergeRequireIDs(deployConfig.Requires, deps, ids)
 	}
 
 	// Fetch and sync env vars from both sources. Each side merges
@@ -83,7 +76,7 @@ func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, conf
 	// Plain side. Same 404 suppression (I3-D).
 	if envVars, err := src.plainEnvVars(deployConfig.ID); err != nil {
 		if !isAPINotFound(err) {
-			fmt.Fprintf(os.Stderr, "Warning: failed to fetch env vars: %v\n", hintScopedModeOn401Or403(err))
+			fmt.Fprintf(os.Stderr, "Warning: failed to fetch env vars: %v\n", err)
 		}
 	} else {
 		result.envVars = envVars
@@ -107,6 +100,37 @@ func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, conf
 	}
 
 	return result, nil
+}
+
+// requireIDPolicy says what a stored dependency id does to a requires
+// entry of the same alias and type.
+type requireIDPolicy int
+
+const (
+	// keepYAMLIDs fills only an entry with no id. runos deploy uses it in
+	// both of its syncs: runos.yaml is the source of truth for requires
+	// (FPL646 ruling S5), so an id the yaml names reaches the preparation
+	// and Conductor decides the link change (finding 1848).
+	keepYAMLIDs requireIDPolicy = iota
+	// refreshYAMLIDs writes every stored id over the yaml's. runos deploy
+	// sync uses it: that command exists to pull the deployed ids down.
+	refreshYAMLIDs
+)
+
+// mergeRequireIDs copies stored dependency ids into requires entries of
+// the same alias and type, under policy.
+func mergeRequireIDs(requires map[string]deploy.ServiceRequirement, deps []deploy.AppDependency, policy requireIDPolicy) {
+	for _, dep := range deps {
+		req, ok := requires[dep.Name]
+		if !ok || req.Type != dep.Type {
+			continue
+		}
+		if req.ID != "" && policy == keepYAMLIDs {
+			continue
+		}
+		req.ID = dep.ID
+		requires[dep.Name] = req
+	}
 }
 
 // mergeServerEnvIntoLocalFile reconciles one server-side env-var map with

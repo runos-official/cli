@@ -63,6 +63,12 @@ func isStaticJobsTool(toolName string) bool {
 	return toolName == "jobs_follow"
 }
 
+// jobsFollowArgs is the runos argv the jobs_follow tool runs. It carries
+// no mode argument: the follow command picks its route from the job.
+func jobsFollowArgs(jobID string) []string {
+	return []string{"follow", jobID}
+}
+
 // handleJobsCommand dispatches the jobs_follow tool to a runos
 // subprocess. Mirrors handleAppsCommand: 10-minute timeout, stdout +
 // stderr capture, lockstep with the CLI binary already running the MCP
@@ -78,7 +84,7 @@ func (s *Server) handleJobsCommand(toolName string, args map[string]any) (string
 		return "", fmt.Errorf("%s: job_id is required", toolName)
 	}
 
-	cmdArgs := []string{"follow", jobID}
+	cmdArgs := jobsFollowArgs(jobID)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()

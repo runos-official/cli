@@ -269,12 +269,11 @@ func TestAlternateEntryPoint_DirectTypedDispatch(t *testing.T) {
 // way to prove this entry point without mocking away the one thing
 // that makes it a DIFFERENT entry point: the process boundary.
 //
-// jobs_follow's default mode (no --scoped) calls
-// jobs.FollowJobWithServiceToWriter, whose loop calls GetStatus once
-// and returns immediately on any non-2xx (internal/jobs/follow.go):
-// GetWorkItems, the second call a successful follow would make, is
-// never reached, so "exactly one request" holds for the denial case
-// this test drives, independent of how many calls a full follow makes.
+// jobs_follow runs `runos follow`, which reads the job's progress
+// first (story 491). This recorder refuses that read with a 403, which
+// leaves the general follow to decide once; its 403 is final. So the
+// row expects exactly two business requests: the progress read, then
+// the general job read, and nothing after the general refusal.
 func TestAlternateEntryPoint_StaticSubprocessTool(t *testing.T) {
 	binPath := buildRunosBinaryForTest(t)
 
@@ -312,7 +311,10 @@ func TestAlternateEntryPoint_StaticSubprocessTool(t *testing.T) {
 			business = append(business, r)
 		}
 	}
-	assertDenialFinal(t, business, "/jobs/"+jobID, runErr, string(out), "jobs.access_denied")
+	if len(business) == 0 || business[0].path != "/jobs/"+jobID+"/deployment-progress" {
+		t.Fatalf("the first business request must be the progress read: %+v", business)
+	}
+	assertDenialFinal(t, business[1:], "/jobs/"+jobID, runErr, string(out), "jobs.access_denied")
 }
 
 // buildRunosBinaryForTest compiles the actual runos binary (this

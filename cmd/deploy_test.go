@@ -186,7 +186,7 @@ func TestSyncAppState_LocalMissingServerHas_FlagsKeysServerHasButLocalDoesNot(t 
 		App:       "smoke",
 		SecretEnv: ".smoke.env",
 	}
-	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3")
+	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3", keepYAMLIDs)
 	if err != nil {
 		t.Fatalf("syncAppState: %v", err)
 	}
@@ -214,7 +214,7 @@ func TestSyncAppState_LocalMissingServerHas_EmptyWhenLocalEnvFileAbsent(t *testi
 	svc := deploy.NewService(srv.URL, "tok", "mycluster3", "myacct")
 
 	cfg := &deploy.DeployConfig{ID: "app03", App: "smoke", SecretEnv: ".smoke.env"}
-	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3")
+	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3", keepYAMLIDs)
 	if err != nil {
 		t.Fatalf("syncAppState: %v", err)
 	}
@@ -259,7 +259,7 @@ func TestSyncAppState_Suppresses404WarningsOnFirstDeploy(t *testing.T) {
 
 	svc := deploy.NewService(srv.URL, "tok", "mycluster3", "myacct")
 	cfg := &deploy.DeployConfig{ID: "app03", App: "smoke", SecretEnv: ".smoke.env"}
-	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3")
+	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "mycluster3", keepYAMLIDs)
 	if err != nil {
 		t.Fatalf("syncAppState should not propagate 404: %v", err)
 	}

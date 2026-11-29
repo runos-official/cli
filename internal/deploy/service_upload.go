@@ -9,46 +9,44 @@ import (
 	"time"
 )
 
-// PrepareExistingAppDeployment calls the app-scoped CLI-deployment
-// preparation endpoint (story 337, FPL428; handbook article
+// PrepareExistingAppDeployment calls the CLI-deployment preparation
+// route of one existing app (story 337, FPL428; handbook article
 // conductor-api/apps-management/post-apps-prepare-cli-deployment):
 // POST /:aid/:cid/apps/:id/prepare-cli-deployment. Same runos.yaml-shaped
 // request body and PrepareResponse shape as the broad, cluster-scoped
-// PrepareDeployment, but bound to an EXISTING app in the path: it can
-// never create a new app, link a service that isn't already a
-// dependency of this one, or provision cluster-wide build credentials.
+// PrepareDeployment, but bound to an EXISTING app in the path: it never
+// creates an app and never provisions cluster-wide build configuration.
+// Which changes it may apply is the server's decision for the calling
+// credential.
 //
-// The CLI calls this route whenever the local config already names an
-// app (deployConfig.ID != ""), never the broad route, and never falls
-// back from a refusal on this route to the broad one (story 346, D1/D4:
-// a scoped denial -- including a 503 while the agent-side stage-recheck
-// capability is still closed -- is final). The broad PrepareDeployment
-// stays reachable only for the one case this route structurally cannot
-// serve: minting a brand-new app.
+// runos deploy calls this route whenever the local config names an app
+// (deployConfig.ID != ""), and never falls back from a refusal on this
+// route to the broad one (story 491, ruling S2). The broad
+// PrepareDeployment serves only a deploy that names no app.
 func (s *Service) PrepareExistingAppDeployment(appID string, config *DeployConfig) (*PrepareResponse, error) {
 	reqURL := fmt.Sprintf("%s/%s/%s/apps/%s/prepare-cli-deployment", s.baseURL, url.PathEscape(s.aid), url.PathEscape(s.cid), url.PathEscape(appID))
 	return s.postPrepareDeployment(reqURL, config)
 }
 
-// ExplainAppScopedPrepareRefusal recognizes the app-scoped preparation
-// route's documented refusal shapes (handbook article
-// conductor-api/apps-management/post-apps-prepare-cli-deployment,
-// "992") and appends an actionable hint instead of leaving the caller
-// with only a bare API error (story 346, S2; findings 1352, 1408).
-// Scoped mode never retries this refusal through the broad route: it
-// is final either way, with or without a hint.
+// ExplainAppPrepareRefusal recognizes the documented refusal shapes of
+// an app's own preparation route (handbook article
+// conductor-api/apps-management/post-apps-prepare-cli-deployment, "992")
+// and appends an actionable hint after the server's own text, instead of
+// leaving the caller with only a bare API error (findings 1352, 1408).
+// The refusal is final either way: runos deploy never retries it through
+// the broad route.
 //
-// Finding 1408 (repeat of 1352): the first cut of this function
-// recognized three 403 `authz.*` codes and left every other status,
-// including the 400 the route answers when the cluster's build
+// The hints state only what the refusal code says. Which changes a
+// credential may make (link, create, resize) is the server's decision
+// and can differ per credential, so no hint states a rule about a kind
+// of credential.
+//
+// Finding 1408: the route answers 400 with no machine-readable code both
+// when runos.yaml has a malformed field and when the cluster's build
 // configuration (the `buildkit` ConfigMap/Secret) has never been
-// provisioned, unexplained. Handbook 992 names no machine-readable
-// code for that 400 (it shares the status with plain yaml-validation
-// failures), so this function cannot assert which one occurred; it
-// names both possibilities and the admin command that resolves the
-// provisioning one, rather than mislabeling a generic validation
-// error.
-func ExplainAppScopedPrepareRefusal(err error) error {
+// provisioned. This function cannot tell which one occurred, so it names
+// both and the admin command that resolves the provisioning one.
+func ExplainAppPrepareRefusal(err error) error {
 	var apiErr *APIError
 	if !errors.As(err, &apiErr) {
 		return err
@@ -59,11 +57,11 @@ func ExplainAppScopedPrepareRefusal(err error) error {
 	_ = json.Unmarshal(apiErr.Body, &body)
 	switch {
 	case apiErr.StatusCode == 400 && body.Code == "":
-		return fmt.Errorf("%w (either runos.yaml has a malformed field, or this cluster's build configuration was never provisioned -- an app-scoped deploy grant never auto-provisions it; an account administrator must run `runos clusters configure-for-deployment` or `runos clusters ensure-deployment-ready` first)", err)
+		return fmt.Errorf("%w (either runos.yaml has a malformed field, or this cluster's build configuration was never provisioned -- redeploying an existing app never provisions it; an account administrator must run `runos clusters configure-for-deployment` or `runos clusters ensure-deployment-ready` first)", err)
 	case body.Code == "authz.cannot_provision", body.Code == "authz.not_a_dependency":
-		return fmt.Errorf("%w (an app-scoped deploy grant can only redeploy an already-linked service; link or create it with a credential that holds broader authority, then add its id to runos.yaml's requires block)", err)
+		return fmt.Errorf("%w (this credential may not create or link that service for this app; create or link it with a credential that may, then add its id to runos.yaml's requires block)", err)
 	case body.Code == "authz.cannot_reconfigure":
-		return fmt.Errorf("%w (an app-scoped deploy grant cannot resize or reconfigure an existing linked service's class or config; make that change with a credential that holds broader authority)", err)
+		return fmt.Errorf("%w (this credential may not resize or reconfigure a linked service's class or config; make that change with a credential that may)", err)
 	case body.Code == "authz.conflicting_target":
 		return fmt.Errorf("%w (the request named a different account, cluster or app than the one this credential is deploying)", err)
 	default:

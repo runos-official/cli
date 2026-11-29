@@ -88,7 +88,7 @@ func preDeployDriftCheck(src apps.DiffSource, aid, cid, configPath string, force
 		}
 		// Finding 1447: same fail-open shape as the domain-removal
 		// gate's warning (cmd/deploy.go), so it gets the same hint.
-		fmt.Fprintf(os.Stderr, "Warning: pre-deploy drift check failed: %v\n", hintScopedModeOn401Or403(err))
+		fmt.Fprintf(os.Stderr, "Warning: pre-deploy drift check failed: %v\n", err)
 		fmt.Fprintf(os.Stderr, "Proceeding with deploy. Run 'runos apps diff %s' manually to verify.\n", configPath)
 		return nil
 	}

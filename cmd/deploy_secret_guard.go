@@ -19,7 +19,7 @@ import (
 // unless the server reports capabilities.envPreserved.
 //
 // It reuses the pre-deploy sync's read when there was one, and reads
-// otherwise (declared scoped mode skips the sync). secretFile names the
+// itself when the sync made no secret read. secretFile names the
 // local secret file in the refusal.
 func guardSecretDeletion(src *deployStatePhase, preDeploySync *syncResult, deployConfig *deploy.DeployConfig, secretFile string) error {
 	if deployConfig.ID == "" {

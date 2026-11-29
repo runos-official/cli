@@ -3,7 +3,6 @@ package jobs
 import (
 	"bytes"
 	"context"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -12,13 +11,9 @@ import (
 	"time"
 )
 
-// pathLog is the follow half of story 346 criterion 6's dispatch
-// matrix (the prepare/upload/VCS half lives in
-// internal/deploy/dispatch_matrix_test.go): it proves that following a
-// deploy job through the sanitized progress endpoint never reaches a
-// general job, work-item, raw-log, or account/cluster job-list route,
-// and that a scoped refusal from the progress endpoint is final, with
-// zero such legacy requests, no retry.
+// pathLog records the paths a follow test server saw, so a test can
+// prove which follow route served the job and that a final refusal
+// reached no general job, work-item, raw-log or job-list route.
 type pathLog struct {
 	mu    sync.Mutex
 	paths []string
@@ -71,12 +66,12 @@ func isLegacyJobRoute(path string) bool {
 	return false
 }
 
-// TestFollowDeploymentProgressToWriterResult_UsesProgressEndpointOnly
-// covers the "capability open" half of criterion 6: once admitted, a
-// deploy-only credential follows its own job through the job-only
-// endpoint alone, and the request log contains no broad preparation,
-// job, or log request.
-func TestFollowDeploymentProgressToWriterResult_UsesProgressEndpointOnly(t *testing.T) {
+// TestFollowJobProgressFirst_UsesProgressEndpointOnly: once the first
+// progress read admits the caller, a deploy-only credential follows its
+// own job through the progress endpoint alone, and the request log
+// contains no general job, work-item or log request. The refusal rows
+// live in TestFollowJobProgressFirst_Table.
+func TestFollowJobProgressFirst_UsesProgressEndpointOnly(t *testing.T) {
 	log := &pathLog{}
 	calls := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -102,9 +97,9 @@ func TestFollowDeploymentProgressToWriterResult_UsesProgressEndpointOnly(t *test
 	svc := &Service{baseURL: srv.URL, httpClient: srv.Client(), token: "t"}
 	ctx := context.Background()
 	var out bytes.Buffer
-	_, err := FollowDeploymentProgressToWriterResult(ctx, svc, testJobID, &out)
+	_, err := FollowJobProgressFirst(ctx, svc, testJobID, &out)
 	if err != nil {
-		t.Fatalf("FollowDeploymentProgressToWriterResult: %v", err)
+		t.Fatalf("FollowJobProgressFirst: %v", err)
 	}
 	if calls < 2 {
 		t.Fatalf("expected at least 2 progress polls to observe the running->completed transition, got %d", calls)
@@ -114,61 +109,6 @@ func TestFollowDeploymentProgressToWriterResult_UsesProgressEndpointOnly(t *test
 	}
 	if !strings.Contains(out.String(), "completed") {
 		t.Errorf("output %q missing terminal completed state", out.String())
-	}
-}
-
-// TestFollowDeploymentProgressToWriterResult_ScopedRefusalIsFinal
-// covers the "capability closed" half of criterion 6: EVERY refusal
-// from the progress endpoint -- 404 included -- is final in scoped
-// mode, with exactly one request and zero legacy fallback requests.
-// Story 346 S4 deliberately drops the old general-route's "404 is the
-// one documented ambiguous status" exception: that exception existed
-// only because the CLI used to have to guess whether a job was
-// scoped. Scoped mode is now DECLARED by the caller, so a 404 here
-// means exactly what it says (not found / no scoped binding) and gets
-// no more benefit of the doubt than a 403 or a 503. The 404 row is
-// the one a reintroduced fallback (the deleted FollowAnyJobToWriterResult
-// mechanism) would silently pass by retrying through the general
-// route instead of surfacing this refusal.
-func TestFollowDeploymentProgressToWriterResult_ScopedRefusalIsFinal(t *testing.T) {
-	cases := []struct {
-		name   string
-		status int
-	}{
-		{"404 not found / no scoped binding", http.StatusNotFound},
-		{"403 forbidden", http.StatusForbidden},
-		{"503 stage-recheck capability still closed", http.StatusServiceUnavailable},
-	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			log := &pathLog{}
-			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				log.record(r.URL.Path)
-				w.WriteHeader(tc.status)
-				w.Write([]byte(`{"error":"refused"}`))
-			}))
-			t.Cleanup(srv.Close)
-
-			svc := &Service{baseURL: srv.URL, httpClient: srv.Client(), token: "t"}
-			var out bytes.Buffer
-			_, err := FollowDeploymentProgressToWriterResult(context.Background(), svc, testJobID, &out)
-			if err == nil {
-				t.Fatal("expected a refusal error, got nil")
-			}
-			var progressErr *ProgressError
-			if !errors.As(err, &progressErr) {
-				t.Fatalf("error = %v, want a *ProgressError", err)
-			}
-			if progressErr.StatusCode != tc.status {
-				t.Errorf("status = %d, want %d", progressErr.StatusCode, tc.status)
-			}
-			if got := len(log.paths); got != 1 {
-				t.Errorf("request count = %d, want exactly 1 (no retry, no fallback)", got)
-			}
-			if log.any(isLegacyJobRoute) {
-				t.Errorf("a scoped refusal must never fall back to a legacy route; paths = %v", log.paths)
-			}
-		})
 	}
 }
 
