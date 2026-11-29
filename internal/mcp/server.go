@@ -267,8 +267,9 @@ type Server struct {
 	// cannot bootstrap cannot open the gate either (review 2 item 2).
 	bootstrapFailed bool
 	// bootstrapErr is the last bootstrap failure, repeated in that warning
-	// so the caller sees WHY the instructions are missing.
-	bootstrapErr string
+	// so the caller sees WHY the instructions are missing. It stays an
+	// error so the warning can tell a 403 from an expired sign-in.
+	bootstrapErr error
 	// topicsRead is the set of distinct topic keys the LLM has consumed via
 	// mcp_topics_search or mcp_topics_show during this session. Used to gate
 	// non-topic tools on the read server until minTopicsRead is reached.
@@ -564,7 +565,7 @@ func (s *Server) recordTopicsRead(toolName string, args map[string]any, result s
 
 func (s *Server) handleDeploy(args map[string]any) (string, error) {
 	// Get the runos executable path (same binary that's running this MCP server)
-	execPath, err := os.Executable()
+	execPath, err := runosExecutable()
 	if err != nil {
 		return "", fmt.Errorf("failed to find runos executable: %w", err)
 	}
