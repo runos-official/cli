@@ -399,7 +399,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	//
 	// Error return here is reserved for actual I/O failures (file write
 	// errors); divergence between local and server is no longer an error.
-	preDeploySync, syncErr := syncAppState(preDeploy, deployConfig, configPath, cid)
+	preDeploySync, syncErr := syncAppState(preDeploy, deployConfig, configPath, cid, keepYAMLIDs)
 	if syncErr != nil {
 		fmt.Fprintf(os.Stderr, "Warning: pre-deploy sync failed: %v\n", syncErr)
 	}
@@ -781,7 +781,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// here would race the server-side write. Users who want the
 	// server-applied defaults (clusterDomainId, requires.config,
 	// requires.env) on disk should run apps_pull.
-	if _, err := syncAppState(postDeploy, deployConfig, configPath, cid); err != nil {
+	if _, err := syncAppState(postDeploy, deployConfig, configPath, cid, keepYAMLIDs); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: post-deploy sync failed: %v\n", err)
 	}
 

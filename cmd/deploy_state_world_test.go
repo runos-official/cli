@@ -89,6 +89,8 @@ type stateWorld struct {
 	mu    sync.Mutex
 	kinds []string
 	paths []string
+	// prepareBodies holds the body of every preparation request.
+	prepareBodies []string
 }
 
 // newStateWorld returns the world the golden tests use: one CLI app with
@@ -340,7 +342,10 @@ func (w *stateWorld) serve() *httptest.Server {
 		case routeDeployState:
 			rw.Write(w.deployStateBody())
 		case routePrepare:
-			io.Copy(io.Discard, r.Body)
+			body, _ := io.ReadAll(r.Body)
+			w.mu.Lock()
+			w.prepareBodies = append(w.prepareBodies, string(body))
+			w.mu.Unlock()
 			write(map[string]any{
 				"jobId": "job-1", "appId": worldAppID, "osid": "app-" + worldAppID,
 				"uploadUrl": "/upload", "token": "upload-tok", "expiresAt": "2099-01-01T00:00:00Z",
