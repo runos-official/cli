@@ -61,6 +61,9 @@ func TestRunDeploy_AppFlagRefusesNonVCSAppInDefaultMode(t *testing.T) {
 		switch r.URL.Path {
 		case "/acc1/k1/apps/" + appID:
 			w.Write([]byte(`{"id":"` + appID + `","deployType":"cli"}`))
+		case "/acc1/k1/apps/" + appID + "/deploy-state":
+			// An older server: the app read falls back to GET /apps/:id.
+			http.NotFound(w, r)
 		default:
 			t.Errorf("unexpected request to %s", r.URL.Path)
 			http.NotFound(w, r)

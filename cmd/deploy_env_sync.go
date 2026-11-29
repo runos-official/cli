@@ -34,7 +34,8 @@ type syncResult struct {
 
 // syncAppState syncs dependencies and env vars from the deployed app state.
 // It updates the config and env file in place. Returns a result for summary printing.
-func syncAppState(svc *deploy.Service, deployConfig *deploy.DeployConfig, configPath, cid string) (*syncResult, error) {
+// src is the deploy-state phase the reads come from (story 490).
+func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, configPath, cid string) (*syncResult, error) {
 	if deployConfig.ID == "" {
 		return nil, nil
 	}
@@ -46,7 +47,7 @@ func syncAppState(svc *deploy.Service, deployConfig *deploy.DeployConfig, config
 	// (the AppDocument hasn't been minted yet); the upcoming
 	// PrepareDeployment will create it, so the empty result is correct
 	// and the warning was just noise (I3-D).
-	deps, err := svc.GetAppDependencies(deployConfig.ID)
+	deps, err := src.dependencies(deployConfig.ID)
 	if err != nil {
 		if !isAPINotFound(err) {
 			// Finding 1447: same fail-open shape as the other
@@ -75,12 +76,12 @@ func syncAppState(svc *deploy.Service, deployConfig *deploy.DeployConfig, config
 	envPaths, _ := deploy.ResolveEnvFiles(configDir, deployConfig, cid)
 
 	// Secret side: cmd/deploy_secret_sync.go.
-	if err := syncSecretEnv(svc, deployConfig, configDir, envPaths.Secret, cid, result); err != nil {
+	if err := syncSecretEnv(src, deployConfig, configDir, envPaths.Secret, cid, result); err != nil {
 		return result, err
 	}
 
 	// Plain side. Same 404 suppression (I3-D).
-	if envVars, err := svc.GetAppEnvVars(deployConfig.ID); err != nil {
+	if envVars, err := src.plainEnvVars(deployConfig.ID); err != nil {
 		if !isAPINotFound(err) {
 			fmt.Fprintf(os.Stderr, "Warning: failed to fetch env vars: %v\n", hintScopedModeOn401Or403(err))
 		}

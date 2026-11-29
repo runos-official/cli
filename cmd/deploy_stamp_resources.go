@@ -23,11 +23,11 @@ import (
 // syncAppState path deliberately does NOT call this so a user who
 // omits RRC on purpose has the prepare endpoint reapply that omission
 // rather than silently round-tripping a synthesized value.
-func stampSynthesizedResources(svc *deploy.Service, c *deploy.DeployConfig, configPath string, humanOut io.Writer) {
+func stampSynthesizedResources(src *deployStatePhase, c *deploy.DeployConfig, configPath string, humanOut io.Writer) {
 	if c == nil || c.ID == "" || hasResourceFields(c) {
 		return
 	}
-	app, err := svc.GetApp(c.ID)
+	app, err := src.appShow(c.ID)
 	if err != nil {
 		// First-deploy fire-and-forget: the AppDocument hasn't
 		// settled yet and a 404 here just means the synthesis hasn't

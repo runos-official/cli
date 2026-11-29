@@ -34,12 +34,21 @@ type secretNamesFake struct {
 	prepareBodys []string
 }
 
-// namesOnlyState builds a contract D deploy-state body with only the two
-// members story 489 reads. capabilities is raw JSON ("" leaves the
-// member out entirely).
+// namesOnlyState builds a contract D deploy-state body for an app with
+// these secret key names and no other state. capabilities is raw JSON
+// ("" leaves the member out entirely).
 func namesOnlyState(keys, platformInjected []string, capabilities string) string {
 	m := map[string]any{
+		"app":           map[string]any{"id": "ab123", "name": "demo", "deployType": "cli", "replicas": 1},
+		"envVars":       map[string]string{},
 		"secretEnvKeys": map[string]any{"keys": keys, "platformInjectedKeys": platformInjected},
+		"secretFiles":   []any{},
+		"overrides":     []any{},
+		"requires":      map[string]any{},
+		"dependencies":  []any{},
+		"cliArchives":   map[string]any{"archives": []any{}},
+		"networkAccess": []any{},
+		"domains":       []any{},
 	}
 	if capabilities != "" {
 		m["capabilities"] = json.RawMessage(capabilities)
@@ -112,6 +121,11 @@ func (f *secretNamesFake) serve(appID string) *httptest.Server {
 			case -1:
 				closeConn(w)
 			case 0, http.StatusOK:
+				if f.stateBody == "" {
+					// No body set: an older server without the route.
+					http.NotFound(w, r)
+					return
+				}
 				w.Write([]byte(f.stateBody))
 			default:
 				w.WriteHeader(f.stateStatus)

@@ -21,7 +21,7 @@ import (
 // It reuses the pre-deploy sync's read when there was one, and reads
 // otherwise (declared scoped mode skips the sync). secretFile names the
 // local secret file in the refusal.
-func guardSecretDeletion(svc *deploy.Service, preDeploySync *syncResult, deployConfig *deploy.DeployConfig, secretFile string) error {
+func guardSecretDeletion(src *deployStatePhase, preDeploySync *syncResult, deployConfig *deploy.DeployConfig, secretFile string) error {
 	if deployConfig.ID == "" {
 		return nil
 	}
@@ -30,7 +30,7 @@ func guardSecretDeletion(svc *deploy.Service, preDeploySync *syncResult, deployC
 	if preDeploySync != nil && preDeploySync.secretReadDone {
 		read, readErr = preDeploySync.secretRead, preDeploySync.secretReadErr
 	} else {
-		read, readErr = deploy.ReadSecretEnv(svc, deployConfig.ID)
+		read, readErr = src.ReadSecretEnv(deployConfig.ID)
 	}
 	refuse, keys, reason := secretDeletionRisk(read, readErr, deployConfig.CustomSecretEnvVars)
 	if !refuse {

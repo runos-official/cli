@@ -10,8 +10,8 @@ import (
 )
 
 // syncSecretEnv is the secret side of syncAppState. It reads the app's
-// secret env with deploy.ReadSecretEnv and records the outcome on
-// result for the pre-deploy secret guard.
+// secret env through the phase (deploy.ReadSecretEnv, once per phase)
+// and records the outcome on result for the pre-deploy secret guard.
 //
 //   - Values read: server-only keys, with their values, merge into the
 //     local secret file (local wins), as before story 489.
@@ -25,8 +25,8 @@ import (
 //
 // secretPath is the resolved local secret file ("" when the yaml names
 // none). The returned error is reserved for a failed file write.
-func syncSecretEnv(svc *deploy.Service, deployConfig *deploy.DeployConfig, configDir, secretPath, cid string, result *syncResult) error {
-	read, err := deploy.ReadSecretEnv(svc, deployConfig.ID)
+func syncSecretEnv(src *deployStatePhase, deployConfig *deploy.DeployConfig, configDir, secretPath, cid string, result *syncResult) error {
+	read, err := src.ReadSecretEnv(deployConfig.ID)
 	result.secretRead, result.secretReadErr, result.secretReadDone = read, err, true
 	if err != nil {
 		if !isAPINotFound(err) {

@@ -207,6 +207,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 			return fmt.Errorf("cluster ID required when using --app: pass --cid or set default with 'runos config set cid <cluster-id>'")
 		}
 		svc := deploy.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
+		stateReader := newDeployStateReader(svc, cfg.GetAPIURL(), token)
 		// Finding 1434 (repeat of 1327/1329): acceptance criterion 6's
 		// DEFAULT MODE clause is "exactly the behaviour before this
 		// story", so the pre-story app-detail read and its two local
@@ -216,7 +217,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		// outside the apps.deploy contract -- the VCS deploy endpoint
 		// still validates the target server-side either way.
 		if !scopedMode {
-			app, err := svc.GetApp(flagApp)
+			app, err := stateReader.phase().appShow(flagApp)
 			if err != nil {
 				// Finding 1447 (repeat of 1435): this read is outside
 				// the minimal deploy grant and this refusal is
@@ -236,7 +237,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		// CI mode: no yaml on disk, so we don't auto-derive configPath here.
 		// Conductor falls back to whatever the AppDocument has stored
 		// (typically set by an earlier laptop deploy that DID send it).
-		return runDeployVCS(svc, flagApp, flagSha, "", flagAllowDirty, flagFollow, flagYes, jsonOutput, scopedMode, buildArgsCli)
+		return runDeployVCS(svc, stateReader, flagApp, flagSha, "", flagAllowDirty, flagFollow, flagYes, jsonOutput, scopedMode, buildArgsCli)
 	}
 
 	// Load deploy config
@@ -298,6 +299,11 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	}
 
 	svc := deploy.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
+	// Story 490: every read of the app's state before the preparation
+	// comes from one deploy-state answer (preDeploy); the reads after the
+	// upload or the follow take a second one (postDeploy).
+	stateReader := newDeployStateReader(svc, cfg.GetAPIURL(), token)
+	preDeploy := stateReader.phase()
 
 	// Scoped mode S1/S2 (story 346): refuse locally, with zero
 	// requests, for every shape the app-scoped routes structurally
@@ -325,7 +331,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// already required an explicit DeployType, so deployType is never
 	// "" here when scopedMode is true.
 	if deployType == "" && deployConfig.ID != "" {
-		if app, err := svc.GetApp(deployConfig.ID); err == nil && app != nil {
+		if app, err := preDeploy.appShow(deployConfig.ID); err == nil && app != nil {
 			deployType = app.DeployType
 		}
 	}
@@ -333,7 +339,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	if deployType == "vcs" {
 		cmd.SilenceUsage = true
 		configPathForServer := resolveVcsConfigPath(deployConfig, configPath)
-		return runDeployVCS(svc, deployConfig.ID, flagSha, configPathForServer, flagAllowDirty, flagFollow, flagYes, jsonOutput, scopedMode, buildArgsCli)
+		return runDeployVCS(svc, stateReader, deployConfig.ID, flagSha, configPathForServer, flagAllowDirty, flagFollow, flagYes, jsonOutput, scopedMode, buildArgsCli)
 	}
 
 	// CLI-deploy guard: the VCS-only flags must not silently no-op here.
@@ -382,11 +388,10 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// (port:, domain:, standardHttps:) that the server has migrated away from.
 	force, _ := cmd.Flags().GetBool("force")
 	hasLegacy := deploy.HasLegacyFields(deployConfig)
-	// Scoped mode S5 (story 346): none of the three pre-deploy gates
-	// below, nor the pre-deploy sync that follows them, are part of the
-	// published apps.deploy contract (articles 992, 993) -- they read
-	// app detail, dependencies, env vars and account-wide domains, any
-	// of which a minimal scoped grant may not hold. The one stderr
+	// Scoped mode S5 (story 346): the three pre-deploy gates below and
+	// the pre-deploy sync that follows them are skipped. Since story 490
+	// they read deploy-state, which apps.deploy authorises; story 491
+	// retires scoped mode and this skip with it. The one stderr
 	// notice printed when scopedMode was resolved above already told
 	// the caller these are skipped; a second deploy from the same
 	// checkout (finding 1390's exact repro) now succeeds, since the
@@ -394,7 +399,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// the reads skipped here.
 	var preDeploySync *syncResult
 	if !scopedMode {
-		if err := preDeployDriftCheck(cfg, token, cid, configPath, force, hasLegacy, jsonOutput); err != nil {
+		if err := preDeployDriftCheck(preDeploy, cfg.AccountID, cid, configPath, force, hasLegacy, jsonOutput); err != nil {
 			// We've already printed the diff + reconcile/migrate hints to
 			// stdout (or stderr under --json). Cobra's default behaviour is
 			// to dump command usage on any returned error, which here is
@@ -406,7 +411,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		// Code drift gate: did anyone deploy via console / CI between this
 		// directory's last pull (or last deploy) and now? If so, refuse so
 		// the user can pull-and-rebase before overwriting upstream code.
-		if err := preDeployCodeDriftCheck(cfg, token, cid, configPath, force, jsonOutput); err != nil {
+		if err := preDeployCodeDriftCheck(preDeploy, cid, configPath, force, jsonOutput); err != nil {
 			cmd.SilenceUsage = true
 			cmd.SilenceErrors = true
 			return hintScopedModeOn401Or403(err)
@@ -417,7 +422,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		// remove the mapping (along with any provider-managed DNS record).
 		// Prompt the user before proceeding. Auto-skipped when stdin is
 		// not a terminal (CI), --yes is set, or --force is set.
-		if err := preDeployDomainRemovalGate(svc, deployConfig, force, flagYes); err != nil {
+		if err := preDeployDomainRemovalGate(preDeploy, deployConfig, force, flagYes); err != nil {
 			cmd.SilenceUsage = true
 			cmd.SilenceErrors = true
 			return hintScopedModeOn401Or403(err)
@@ -442,7 +447,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		// Error return here is reserved for actual I/O failures (file write
 		// errors); divergence between local and server is no longer an error.
 		var syncErr error
-		preDeploySync, syncErr = syncAppState(svc, deployConfig, configPath, cid)
+		preDeploySync, syncErr = syncAppState(preDeploy, deployConfig, configPath, cid)
 		if syncErr != nil {
 			fmt.Fprintf(os.Stderr, "Warning: pre-deploy sync failed: %v\n", syncErr)
 		}
@@ -544,7 +549,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 
 	// Secret-deletion guard (story 489): the deploy body's secret map is
 	// final here, and nothing destructive has run yet.
-	if err := guardSecretDeletion(svc, preDeploySync, deployConfig, filepath.Base(envPaths.Secret)); err != nil {
+	if err := guardSecretDeletion(preDeploy, preDeploySync, deployConfig, filepath.Base(envPaths.Secret)); err != nil {
 		return err
 	}
 
@@ -691,6 +696,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	}
 
 	progress("Upload complete.\n")
+	postDeploy := stateReader.phase()
 
 	// Record the upload anchor and the archive fingerprint so the next
 	// deploy, pull and apps diff can compare against this deploy. The
@@ -818,13 +824,13 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 			// app-detail-read authority this needs, and the plan
 			// reserves this tail for the credential shapes that keep
 			// their full, pre-existing authority.
-			stampSynthesizedResources(svc, deployConfig, configPath, humanOut)
+			stampSynthesizedResources(postDeploy, deployConfig, configPath, humanOut)
 
 			appID := prepResp.AppID
 			if appID == "" {
 				appID = prepResp.OSID
 			}
-			networkAccess, err := svc.GetNetworkAccess(appID)
+			networkAccess, err := postDeploy.networkAccess(appID)
 			if err == nil {
 				for _, access := range networkAccess {
 					if strings.HasPrefix(access.Type, "RUNOS_PUBLIC") {
@@ -854,7 +860,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// same minimal-grant reason as the tail above -- GetAppSecretEnvVars
 	// is the widest of the reads this sync performs.
 	if !viaScopedProgress {
-		if _, err := syncAppState(svc, deployConfig, configPath, cid); err != nil {
+		if _, err := syncAppState(postDeploy, deployConfig, configPath, cid); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: post-deploy sync failed: %v\n", err)
 		}
 	}
@@ -873,7 +879,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// the env / requires sync ordering identical to before. Story 346
 	// S5: also skipped in scoped mode, fire-and-forget or not.
 	if !flagFollow && !scopedMode {
-		stampSynthesizedResources(svc, deployConfig, configPath, humanOut)
+		stampSynthesizedResources(postDeploy, deployConfig, configPath, humanOut)
 	}
 
 	// Last thing printed: any local-env vs server-env warnings, ordered
@@ -1224,196 +1230,6 @@ func sourceVersionFromPrepare(resp *deploy.PrepareResponse) string {
 	return resp.JobID
 }
 
-// preDeployCodeDriftCheck refuses to deploy when the server has had
-// CLI deploys after the cliUploadID recorded in the per-app sidecar
-// file. The sidecar is written by `apps pull --code` and by every
-// successful deploy, so its presence means "this directory was based
-// on archive X". If newer archives exist on the server, deploying
-// would overwrite whatever those archives shipped (most likely a
-// teammate's deploy or a console-side push) with this directory's
-// source.
-//
-// No sidecar = no baseline = skip silently. The check costs one API
-// call (ListCliArchives). Pass force=true to bypass.
-//
-// This gate is fail-closed: if the archive listing API errors, we
-// refuse the deploy. The deploy itself does NOT recheck for upstream
-// archives, so a fail-open here would silently let through the very
-// thing this gate exists to prevent (overwriting a teammate's deploy).
-// Pass --force to deploy anyway when the API is genuinely unavailable.
-func preDeployCodeDriftCheck(cfg *config.Config, token, cid, configPath string, force, jsonOutput bool) error {
-	// Issue 86: under --json the drift refusal report must not pollute
-	// stdout (CI consumers pipe stdout into jq). Redirect os.Stdout to
-	// os.Stderr for the duration so every existing fmt.Print* call here
-	// lands on stderr; the JSON error envelope still goes to stdout via
-	// the runDeploy defer'd emitJSONError path.
-	if jsonOutput {
-		origStdout := os.Stdout
-		os.Stdout = os.Stderr
-		defer func() { os.Stdout = origStdout }()
-	}
-	localApp, err := apps.LoadLocalApp(configPath)
-	if err != nil || localApp.ID == "" {
-		// Yaml unparseable or fresh: same fail-open behaviour as
-		// preDeployDriftCheck (no baseline to compare against).
-		return nil
-	}
-
-	appsSvc := apps.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
-	status, err := apps.ComputeCodeVersionStatus(appsSvc, cid, localApp.ID, filepath.Dir(configPath))
-	if err != nil {
-		if force {
-			// Finding 1447: --force makes this branch fail-open, the
-			// same shape as the other warning-only preflight reads.
-			fmt.Fprintf(os.Stderr, "Warning: pre-deploy code drift check failed: %v\n", hintScopedModeOn401Or403(err))
-			fmt.Fprintln(os.Stderr, "--force was passed, proceeding with deploy.")
-			return nil
-		}
-		return fmt.Errorf("pre-deploy code drift check failed: %w (pass --force to deploy without checking)", err)
-	}
-	if status == nil {
-		// No baseline (config-only pull or pre-sidecar yaml).
-		return nil
-	}
-	if !status.RecordedFound {
-		// The recorded source version isn't in the server's archive
-		// list. This is the easiest way to bypass the drift gate (hand
-		// edit `.source-version` to garbage and the gate goes silent),
-		// so refuse the deploy and require explicit `--force` consent.
-		// Pre-fix: silently skipped, which made the gate trivially
-		// circumventable.
-		if force {
-			fmt.Fprintf(os.Stderr, "Warning: recorded source version %s isn't in the server's archive list; --force passed, deploying anyway.\n", status.Recorded)
-			return nil
-		}
-		fmt.Printf("\n%s: recorded source version %s isn't in the server's archive list (purged or never persisted).\n", localApp.App, status.Recorded)
-		fmt.Println("This usually means the local .source-version file was hand-edited or the archive was deleted server-side.")
-		fmt.Printf("Inspect:       runos apps list-previous-uploads %s\n", configPath)
-		fmt.Printf("Reconcile:     runos apps pull %s --code --force\n", configPath)
-		fmt.Printf("Deploy anyway: runos deploy --force\n")
-		return fmt.Errorf("recorded source version not on server; pass --force to deploy local source as a new archive")
-	}
-	if !status.IsStale() {
-		return nil
-	}
-
-	if force {
-		fmt.Fprintf(os.Stderr, "Warning: %d newer deploy(s) on the server since last pull, but --force was passed.\n", status.NewerCount)
-		return nil
-	}
-
-	fmt.Printf("\n%s, %d newer deploy(s) on the server since this directory was last refreshed (cliUploadID %s):\n", localApp.App, status.NewerCount, status.Recorded)
-	for _, a := range status.NewerArchives {
-		fmt.Printf("  %s  %s\n", a.PushTime, a.CliUploadID)
-	}
-	fmt.Println()
-	fmt.Println("Deploying now would replace whatever those deploys shipped with the source in this directory.")
-	fmt.Printf("Reconcile:     runos apps pull %s --code --force\n", configPath)
-	fmt.Printf("Inspect:       runos apps list-previous-uploads %s\n", configPath)
-	fmt.Printf("Deploy anyway: runos deploy --force\n")
-	return fmt.Errorf("upstream code drift detected; pass --force to deploy anyway")
-}
-
-func runDeploySync(cmd *cobra.Command, args []string) error {
-	// Load CLI config
-	cfg, err := config.Load()
-	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
-	}
-
-	// Get auth token (RUNOS_API_KEY env var, falling back to Firebase ID token).
-	token, err := auth.ResolveToken(cfg)
-	if err != nil {
-		return fmt.Errorf("authentication required: run 'runos login' or set RUNOS_API_KEY (%w)", err)
-	}
-
-	// Get cluster ID
-	cid, _ := cmd.Flags().GetString("cid")
-	if cid == "" {
-		cid = cfg.GetDefaultClusterID()
-	}
-	if cid == "" {
-		return fmt.Errorf("cluster ID required: use --cid flag or set default with 'runos config set cid <cluster-id>'")
-	}
-
-	// Get account ID (env var takes precedence so CI runs without a config file).
-	aid := cfg.GetAccountID()
-	if aid == "" {
-		return fmt.Errorf("account ID not set: run 'runos login' or set RUNOS_ACCOUNT_ID")
-	}
-	cfg.AccountID = aid
-
-	// Load deploy config
-	configPath, _ := cmd.Flags().GetString("config")
-	if !filepath.IsAbs(configPath) {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return fmt.Errorf("failed to get current directory: %w", err)
-		}
-		configPath = filepath.Join(cwd, configPath)
-	}
-
-	deployConfig, err := deploy.LoadConfig(configPath)
-	if err != nil {
-		return err
-	}
-
-	// Cross-check yaml's cid against flag/config cid before overwriting
-	// deployConfig.CID below. Same I18-B fix as runDeploy: refuse on
-	// mismatch instead of silently overwriting.
-	cid, err = deploy.ReconcileCID(cid, deployConfig.CID)
-	if err != nil {
-		cmd.SilenceUsage = true
-		return err
-	}
-
-	// Validate AID
-	if err := deploy.ValidateAID(deployConfig.AID, cfg.AccountID); err != nil {
-		return err
-	}
-
-	// Create deploy service
-	svc := deploy.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
-
-	// Find the app by name and set core IDs
-	fmt.Printf("Looking up app '%s' on cluster %s...\n", deployConfig.App, cid)
-	app, err := svc.FindAppByName(deployConfig.App)
-	if err != nil {
-		return fmt.Errorf("failed to find app: %w", err)
-	}
-	if app == nil {
-		return fmt.Errorf("app '%s' not found on cluster %s. Run 'runos deploy' first", deployConfig.App, cid)
-	}
-
-	deployConfig.ID = app.ID
-	deployConfig.CID = cid
-	deployConfig.AID = cfg.AccountID
-
-	// Sync dependencies and env vars
-	fmt.Println("Syncing app state...")
-	result, err := syncAppState(svc, deployConfig, configPath, cid)
-	if err != nil {
-		return err
-	}
-
-	// Print summary
-	fmt.Printf("\nConfig file updated:\n")
-	fmt.Printf("  App ID: %s\n", deployConfig.ID)
-	fmt.Printf("  Cluster: %s\n", deployConfig.CID)
-	fmt.Printf("  Account: %s\n", deployConfig.AID)
-	if result != nil && len(result.deps) > 0 {
-		fmt.Println("  Dependencies:")
-		for _, dep := range result.deps {
-			fmt.Printf("    %s (%s): %s\n", dep.Name, dep.Type, dep.ID)
-		}
-	}
-	if result != nil && len(result.envVars) > 0 {
-		fmt.Printf("  Env vars: %d synced to %s\n", len(result.envVars), deployConfig.Env)
-	}
-
-	return nil
-}
-
 // deployRequiresEnvCollisions adapts deploy.DeployConfig.Requires (a
 // map keyed by alias of deploy.ServiceRequirement) into the
 // apps.ServiceRequirement shape FindServerInjectedEnvCollisions
@@ -1429,106 +1245,6 @@ func deployRequiresEnvCollisions(cfg *deploy.DeployConfig, localEnv map[string]s
 		adapted[alias] = apps.ServiceRequirement{Env: r.Env}
 	}
 	return apps.FindServerInjectedEnvCollisions(localEnv, adapted)
-}
-
-// preDeployDomainRemovalGate fetches the per-app custom-domain list,
-// diffs against the local yaml's declared fqdns, and surfaces a
-// destructive-removal warning when any server-side domain is about to
-// be removed by this deploy.
-//
-// I2-4e regression target (TEST_LOG.md): conductor's reconciler treats
-// omit as delete (consistent with omit-equals-clear elsewhere), so
-// dropping a `domain:` line or a `servicePortMappings[].domains[]`
-// entry silently removes the mapping AND its DNS record on next
-// deploy. The previous CLI gave no warning.
-//
-// I2-4e' refinement: the WARNING block ALWAYS prints when a removal is
-// detected, regardless of `--force` / `--yes` / non-tty. Only the
-// interactive y/N prompt is conditional. Earlier the gate auto-
-// skipped entirely under `--force`, but the upstream drift gate
-// already funnels users to `--force` for any local-vs-server
-// divergence, so the warning never surfaced in practice. Now the
-// destructive-action signal is in the build log no matter how the
-// deploy was invoked.
-//
-// Skip semantics for the prompt:
-//   - --force: warning prints, proceeds without prompt
-//   - --yes: warning prints, proceeds without prompt
-//   - stdin not a TTY (CI, piped input): warning prints, proceeds
-//   - otherwise: warning prints, prompts y/N, anything other than
-//     y/yes aborts
-//
-// Best-effort fetch: a failure to call GetAppCustomDomains warns and
-// proceeds. Refusing the deploy because a read endpoint hiccupped
-// would be worse than the prior status quo (no warning at all).
-//
-// Returns nil to proceed; a non-nil error aborts the deploy (only
-// possible when the interactive prompt is reached and the user answers
-// no).
-func preDeployDomainRemovalGate(svc *deploy.Service, c *deploy.DeployConfig, force, skipPrompt bool) error {
-	if c == nil || c.ID == "" {
-		return nil
-	}
-	serverDomains, err := svc.GetAppCustomDomains(c.ID)
-	if err != nil {
-		// Finding 1435: a 401/403 here has the same "which flag fixes
-		// this" problem as the code-drift gate's fail-closed refusal,
-		// even though this gate itself is fail-open (a warning, not a
-		// hard stop) -- the credential still can't make this read.
-		fmt.Fprintf(os.Stderr, "Warning: domain-removal gate skipped (fetch failed: %v)\n", hintScopedModeOn401Or403(err))
-		return nil
-	}
-	if len(serverDomains) == 0 {
-		return nil
-	}
-	local := make(map[string]struct{})
-	for _, fqdn := range deploy.LocalDomainFqdns(c) {
-		local[fqdn] = struct{}{}
-	}
-	var removals []string
-	for _, fqdn := range serverDomains {
-		if _, kept := local[fqdn]; !kept {
-			removals = append(removals, fqdn)
-		}
-	}
-	if len(removals) == 0 {
-		return nil
-	}
-
-	// Always surface the warning. Skipping the prompt does not skip
-	// the destructive-action signal (I2-4e' fix).
-	fmt.Fprintln(os.Stderr, "WARNING: this deploy will REMOVE the following custom domain(s) attached to the app:")
-	for _, fqdn := range removals {
-		fmt.Fprintf(os.Stderr, "  - %s\n", fqdn)
-	}
-	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, "Removal also drops any provider-managed DNS record (Cloudflare, etc.).")
-	fmt.Fprintln(os.Stderr, "To keep these domains, cancel and add them back to runos.yaml's `domain:` or")
-	fmt.Fprintln(os.Stderr, "`servicePortMappings[].domains[]` before redeploying.")
-
-	if force || skipPrompt {
-		fmt.Fprintln(os.Stderr)
-		switch {
-		case force:
-			fmt.Fprintln(os.Stderr, "--force passed; proceeding without prompt.")
-		case skipPrompt:
-			fmt.Fprintln(os.Stderr, "--yes passed; proceeding without prompt.")
-		}
-		return nil
-	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		fmt.Fprintln(os.Stderr)
-		fmt.Fprintln(os.Stderr, "stdin is not a terminal (CI / piped input); proceeding without prompt.")
-		return nil
-	}
-	ok, err := confirm("\nProceed with removal? [y/N] ")
-	if err != nil {
-		return fmt.Errorf("read confirmation: %w", err)
-	}
-	if !ok {
-		return fmt.Errorf("deploy cancelled to preserve custom domain(s)")
-	}
-	return nil
 }
 
 // confirmDeploy prints summary on stderr and prompts the user to confirm.

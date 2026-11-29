@@ -165,7 +165,7 @@ func (s *CodeVersionStatus) HasBaseline() bool {
 // Errors only surface for transport failures or unreadable sidecars;
 // callers that want the gate to fail open should treat errors as a
 // reason to skip rather than abort.
-func ComputeCodeVersionStatus(svc *Service, cid, appID, appDir string) (*CodeVersionStatus, error) {
+func ComputeCodeVersionStatus(svc CliArchiveLister, cid, appID, appDir string) (*CodeVersionStatus, error) {
 	recorded, err := ReadSourceVersion(appDir, cid, appID)
 	if err != nil {
 		return nil, fmt.Errorf("read source version: %w", err)

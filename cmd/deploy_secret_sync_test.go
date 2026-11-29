@@ -73,7 +73,7 @@ func TestSyncAppState_NamesOnlyWritesNothing(t *testing.T) {
 			var res *syncResult
 			var syncErr error
 			stderr := captureStderr(t, func() {
-				res, syncErr = syncAppState(svc, cfg, yamlPath, "k1")
+				res, syncErr = syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "k1")
 			})
 			if syncErr != nil {
 				t.Fatalf("syncAppState: %v", syncErr)
@@ -138,7 +138,7 @@ func TestSyncAppState_ValueReadErrorIsAnError(t *testing.T) {
 			}
 			svc := deploy.NewService(srv.URL, "tok", "k1", "acc1")
 			stderr := captureStderr(t, func() {
-				_, _ = syncAppState(svc, cfg, yamlPath, "k1")
+				_, _ = syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "k1")
 			})
 			if !strings.Contains(stderr, "Error:") {
 				t.Errorf("sync did not report the failed read as an error:\n%s", stderr)
@@ -157,7 +157,8 @@ func TestSyncAppState_ValueReadErrorIsAnError(t *testing.T) {
 
 // TestSyncAppState_ValueReadAllowedMergesAsToday is story 489 criterion
 // 4 for the env sync: a credential that can read values gets today's
-// merge, and no deploy-state request is made.
+// merge. Since story 490 the sync's other reads come from one
+// deploy-state request (here an older server's 404), never a second.
 func TestSyncAppState_ValueReadAllowedMergesAsToday(t *testing.T) {
 	fake := &secretNamesFake{t: t, valueStatus: http.StatusOK, values: map[string]string{"API_TOKEN": "server-value", "LOCAL_ONLY": "server-other"}}
 	srv := fake.serve("ab123")
@@ -167,7 +168,7 @@ func TestSyncAppState_ValueReadAllowedMergesAsToday(t *testing.T) {
 		t.Fatalf("load config: %v", err)
 	}
 	svc := deploy.NewService(srv.URL, "tok", "k1", "acc1")
-	res, err := syncAppState(svc, cfg, yamlPath, "k1")
+	res, err := syncAppState(testStatePhase(svc, srv.URL), cfg, yamlPath, "k1")
 	if err != nil {
 		t.Fatalf("syncAppState: %v", err)
 	}
@@ -181,8 +182,8 @@ func TestSyncAppState_ValueReadAllowedMergesAsToday(t *testing.T) {
 	if len(res.secretLocalMissingServerHas) != 1 || res.secretLocalMissingServerHas[0] != "API_TOKEN" {
 		t.Errorf("secretLocalMissingServerHas = %v, want [API_TOKEN]", res.secretLocalMissingServerHas)
 	}
-	if n := fake.count(func(p string) bool { return strings.HasSuffix(p, "/deploy-state") }); n != 0 {
-		t.Errorf("deploy-state requested %d times on the value path; want 0", n)
+	if n := fake.count(func(p string) bool { return strings.HasSuffix(p, "/deploy-state") }); n != 1 {
+		t.Errorf("deploy-state requested %d times; want 1", n)
 	}
 }
 
