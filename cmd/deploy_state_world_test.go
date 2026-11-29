@@ -8,6 +8,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/runos-official/cli/internal/config"
+	"github.com/runos-official/cli/internal/deploy"
 )
 
 // worldAppID is the app every deploy-state world test deploys.
@@ -32,6 +35,7 @@ const (
 	routeUpload        = "upload"
 	routeJobs          = "jobs"
 	routeAppsList      = "apps-list"
+	routeVCSDeploy     = "vcs-deploy"
 	routeOther         = "other"
 )
 
@@ -194,8 +198,17 @@ func kindOf(p string) string {
 		return routeNetworkAccess
 	case "deploy-state":
 		return routeDeployState
+	case "deploy":
+		return routeVCSDeploy
 	}
 	return routeOther
+}
+
+// order returns the route kinds in the order the fake saw them.
+func (w *stateWorld) order() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]string(nil), w.kinds...)
 }
 
 func (w *stateWorld) count(kind string) int {
@@ -276,6 +289,10 @@ func (w *stateWorld) serve() *httptest.Server {
 			})
 		case routeUpload:
 			rw.WriteHeader(http.StatusOK)
+		case routeVCSDeploy:
+			io.Copy(io.Discard, r.Body)
+			rw.WriteHeader(http.StatusAccepted)
+			write(map[string]any{"jobId": "job-1"})
 		case routeJobs:
 			if strings.HasSuffix(r.URL.Path, "/workitems") {
 				write(map[string]any{"workItems": []any{}})
@@ -289,4 +306,28 @@ func (w *stateWorld) serve() *httptest.Server {
 	}))
 	w.t.Cleanup(srv.Close)
 	return srv
+}
+
+// testStatePhase is a fresh deploy-state phase over svc's server, for a
+// unit test of one gate or of the env sync.
+func testStatePhase(svc *deploy.Service, apiURL string) *deployStatePhase {
+	return newDeployStateReader(svc, apiURL, "tok").phase()
+}
+
+// testConfigPhase builds the phase from a CLI config as runDeploy does.
+func testConfigPhase(cfg *config.Config, token, cid string) *deployStatePhase {
+	svc := deploy.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
+	return newDeployStateReader(svc, cfg.GetAPIURL(), token).phase()
+}
+
+// olderServerDeployState answers 404 on deploy-state, as a Conductor
+// without the route does, and reports whether it answered. A fake that
+// models only the per-reader routes calls it first, so its test runs the
+// gate through the 404 fallback.
+func olderServerDeployState(w http.ResponseWriter, r *http.Request) bool {
+	if !strings.HasSuffix(r.URL.Path, "/deploy-state") {
+		return false
+	}
+	http.NotFound(w, r)
+	return true
 }

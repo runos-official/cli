@@ -20,7 +20,7 @@ import (
 // Caller is responsible for loading localApp via LoadLocalApp and
 // confirming id/cid/aid are populated. Returns errors for context
 // mismatches and HTTP/parse failures.
-func BuildDiffReport(svc *Service, localApp *PulledApp, yamlPath, expectedAID, expectedCID string) (*DiffReport, error) {
+func BuildDiffReport(svc DiffSource, localApp *PulledApp, yamlPath, expectedAID, expectedCID string) (*DiffReport, error) {
 	if localApp.AID != expectedAID {
 		return nil, fmt.Errorf("yaml is for account %q but you're logged in as %q", localApp.AID, expectedAID)
 	}
@@ -32,7 +32,7 @@ func BuildDiffReport(svc *Service, localApp *PulledApp, yamlPath, expectedAID, e
 	if err != nil {
 		return nil, fmt.Errorf("fetch app: %w", err)
 	}
-	secretRead, err := svc.readSecretEnv(localApp.ID)
+	secretRead, err := svc.ReadSecretEnv(localApp.ID)
 	if err != nil {
 		return nil, fmt.Errorf("fetch secret env vars: %w", err)
 	}

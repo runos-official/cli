@@ -1,5 +1,16 @@
 # Changelog
 
+## v1.26.0
+
+### Changed
+
+- `runos deploy` now reads the app's state with one `GET /:aid/:cid/apps/:id/deploy-state` request before the deploy and one after it, instead of up to a dozen separate reads. That one answer feeds the drift report, the code-drift check, the domain-removal confirmation, the dependency and env sync, the resource-class stamp and the "App available at" line; `runos deploy sync` reads it too. A credential that holds only the deploy permission on the app can now run every one of these checks. The domain-removal confirmation now reads only this app's domains, never the account-wide domain list. What a person sees is unchanged. Against a server without that route (404), the CLI uses the separate reads as before and says so once on stderr. Any other refusal of the route is final: no separate read is tried, and each check behaves as it does today when its read fails (the drift and domain checks warn, the code-drift check refuses unless `--force`).
+
+### Security
+
+- `runos apps diff`, the `runos deploy` drift check and the env sync of `runos deploy` and `runos deploy sync` now work for a credential that may not read secret values, such as a deploy key. When the server refuses the secret value read, the CLI compares secret key names only, from the app's deploy state. Such a run never prints or writes a secret value. The drift output says that secret values were not compared, never reports them as in sync, and names the secret keys that are only on the server or only in the local file. `--json` carries `secretValuesCompared: false` and the new `secretEnv` statuses `keys_match` and `names_unavailable`. The env sync then writes nothing into the local secret file and names the server keys that the file lacks. A credential that may read secret values sees no change. A server error on either read is reported as an error. The CLI never reads an error as "no secrets on the server".
+- `runos deploy` now refuses, before it prepares the deployment, a deploy that could delete secret env vars that the credential cannot read back. This applies when the credential may not read secret values, the server does not report that a deploy keeps omitted env vars, and the server holds a user-set secret key that the local secret file lacks. It also applies when the server cannot give the key names, or when the secret read fails with a server or network error. The refusal names the keys (never their values) and exits non-zero. No flag overrides it. Add the named keys to the local secret file, or deploy with a credential that may read secret values. Until the server keeps omitted env vars, a deploy key cannot deploy an app that has secret keys that are only on the server.
+
 ## v1.25.0
 
 ### Added
@@ -56,8 +67,6 @@
 
 ### Security
 
-- `runos apps diff`, the `runos deploy` drift check and the env sync of `runos deploy` and `runos deploy sync` now work for a credential that may not read secret values, such as a deploy key. When the server refuses the secret value read, the CLI compares secret key names only, from the app's deploy state. Such a run never prints or writes a secret value. The drift output says that secret values were not compared, never reports them as in sync, and names the secret keys that are only on the server or only in the local file. `--json` carries `secretValuesCompared: false` and the new `secretEnv` statuses `keys_match` and `names_unavailable`. The env sync then writes nothing into the local secret file and names the server keys that the file lacks. A credential that may read secret values sees no change. A server error on either read is reported as an error. The CLI never reads an error as "no secrets on the server".
-- `runos deploy` now refuses, before it prepares the deployment, a deploy that could delete secret env vars that the credential cannot read back. This applies when the credential may not read secret values, the server does not report that a deploy keeps omitted env vars, and the server holds a user-set secret key that the local secret file lacks. It also applies when the server cannot give the key names, or when the secret read fails with a server or network error. The refusal names the keys (never their values) and exits non-zero. No flag overrides it. Add the named keys to the local secret file, or deploy with a credential that may read secret values. Until the server keeps omitted env vars, a deploy key cannot deploy an app that has secret keys that are only on the server.
 - The CLI builds with Go 1.26.11 instead of Go 1.26.10. Go 1.26.11 fixes GO-2026-6859, a race in net/http that can crash an HTTP/1 server, which govulncheck reported as reachable from this code. The toolchain line in go.mod selects the new version.
 
 ## v1.24.4

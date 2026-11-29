@@ -110,22 +110,32 @@ func (s *Service) GetAppCustomDomains(appID string) ([]string, error) {
 		return nil, err
 	}
 	osid := "app-" + appID
+	var fqdns []string
+	for _, d := range domains {
+		if targetIngressMatchesOSID(d.TargetIngressURL, osid) {
+			fqdns = append(fqdns, d.Fqdn)
+		}
+	}
+	return uniqueFqdns(fqdns), nil
+}
+
+// uniqueFqdns drops empty and repeated names and keeps the first order.
+// The domain-removal gate reads the app's names through it from either
+// source: the account list or deploy-state's domains.
+func uniqueFqdns(fqdns []string) []string {
 	seen := make(map[string]struct{})
 	var out []string
-	for _, d := range domains {
-		if d.Fqdn == "" {
+	for _, f := range fqdns {
+		if f == "" {
 			continue
 		}
-		if !targetIngressMatchesOSID(d.TargetIngressURL, osid) {
+		if _, ok := seen[f]; ok {
 			continue
 		}
-		if _, ok := seen[d.Fqdn]; ok {
-			continue
-		}
-		seen[d.Fqdn] = struct{}{}
-		out = append(out, d.Fqdn)
+		seen[f] = struct{}{}
+		out = append(out, f)
 	}
-	return out, nil
+	return out
 }
 
 // targetIngressMatchesOSID reports whether a domain's

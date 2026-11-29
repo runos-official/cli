@@ -43,11 +43,16 @@ func (s *Service) GetNetworkAccess(appID string) ([]NetworkAccess, error) {
 		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, string(body))
 	}
 
+	return decodeNetworkAccess(body)
+}
+
+// decodeNetworkAccess decodes the network-access list: the body of GET
+// .../networkAccess and deploy-state's networkAccess member alike.
+func decodeNetworkAccess(body []byte) ([]NetworkAccess, error) {
 	var result []NetworkAccess
 	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
-
 	return result, nil
 }
 
@@ -96,6 +101,12 @@ func (s *Service) GetApp(appID string) (*AppShow, error) {
 		return nil, &APIError{StatusCode: resp.StatusCode, Body: body}
 	}
 
+	return decodeAppShow(body)
+}
+
+// decodeAppShow decodes the app details: the body of GET /apps/:id and
+// deploy-state's app member alike.
+func decodeAppShow(body []byte) (*AppShow, error) {
 	var result AppShow
 	if err := json.Unmarshal(body, &result); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
@@ -243,6 +254,12 @@ func (s *Service) GetAppDependencies(appID string) ([]AppDependency, error) {
 		return nil, &APIError{StatusCode: resp.StatusCode, Body: body}
 	}
 
+	return decodeAppDependencies(body)
+}
+
+// decodeAppDependencies decodes the dependency list: the body of GET
+// .../dependencies and deploy-state's dependencies member alike.
+func decodeAppDependencies(body []byte) ([]AppDependency, error) {
 	// I27-AG: conductor 17.7.0's envelope-everywhere migration wrapped
 	// `apps/:id/dependencies` in `{dependencies: [...]}` (sibling of the
 	// I27-AA / I27-T list-endpoint sweep). Pre-fix the decoder rejected
@@ -257,6 +274,5 @@ func (s *Service) GetAppDependencies(appID string) ([]AppDependency, error) {
 	if err := json.Unmarshal(body, &deps); err != nil {
 		return nil, fmt.Errorf("failed to parse response: %w", err)
 	}
-
 	return deps, nil
 }

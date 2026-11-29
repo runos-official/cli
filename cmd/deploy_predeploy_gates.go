@@ -6,7 +6,6 @@ import (
 	"path/filepath"
 
 	"github.com/runos-official/cli/internal/apps"
-	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/deploy"
 	"golang.org/x/term"
 )
@@ -21,14 +20,14 @@ import (
 // source.
 //
 // No sidecar = no baseline = skip silently. The check costs one API
-// call (ListCliArchives). Pass force=true to bypass.
+// read (the archive list, from src). Pass force=true to bypass.
 //
 // This gate is fail-closed: if the archive listing API errors, we
 // refuse the deploy. The deploy itself does NOT recheck for upstream
 // archives, so a fail-open here would silently let through the very
 // thing this gate exists to prevent (overwriting a teammate's deploy).
 // Pass --force to deploy anyway when the API is genuinely unavailable.
-func preDeployCodeDriftCheck(cfg *config.Config, token, cid, configPath string, force, jsonOutput bool) error {
+func preDeployCodeDriftCheck(src apps.CliArchiveLister, cid, configPath string, force, jsonOutput bool) error {
 	// Issue 86: under --json the drift refusal report must not pollute
 	// stdout (CI consumers pipe stdout into jq). Redirect os.Stdout to
 	// os.Stderr for the duration so every existing fmt.Print* call here
@@ -46,8 +45,7 @@ func preDeployCodeDriftCheck(cfg *config.Config, token, cid, configPath string, 
 		return nil
 	}
 
-	appsSvc := apps.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
-	status, err := apps.ComputeCodeVersionStatus(appsSvc, cid, localApp.ID, filepath.Dir(configPath))
+	status, err := apps.ComputeCodeVersionStatus(src, cid, localApp.ID, filepath.Dir(configPath))
 	if err != nil {
 		if force {
 			// Finding 1447: --force makes this branch fail-open, the
@@ -101,10 +99,12 @@ func preDeployCodeDriftCheck(cfg *config.Config, token, cid, configPath string, 
 	return fmt.Errorf("upstream code drift detected; pass --force to deploy anyway")
 }
 
-// preDeployDomainRemovalGate fetches the per-app custom-domain list,
-// diffs against the local yaml's declared fqdns, and surfaces a
-// destructive-removal warning when any server-side domain is about to
-// be removed by this deploy.
+// preDeployDomainRemovalGate reads this app's custom-domain names from
+// deploy-state's domains, diffs them against the local yaml's declared
+// fqdns, and surfaces a destructive-removal warning when any server-side
+// domain is about to be removed by this deploy. Story 490: the gate
+// makes no account-wide read and applies no client filter; only the 404
+// fallback reads the account list and filters it.
 //
 // I2-4e regression target (TEST_LOG.md): conductor's reconciler treats
 // omit as delete (consistent with omit-equals-clear elsewhere), so
@@ -128,18 +128,18 @@ func preDeployCodeDriftCheck(cfg *config.Config, token, cid, configPath string, 
 //   - otherwise: warning prints, prompts y/N, anything other than
 //     y/yes aborts
 //
-// Best-effort fetch: a failure to call GetAppCustomDomains warns and
+// Best-effort fetch: a failure to read the names warns and
 // proceeds. Refusing the deploy because a read endpoint hiccupped
 // would be worse than the prior status quo (no warning at all).
 //
 // Returns nil to proceed; a non-nil error aborts the deploy (only
 // possible when the interactive prompt is reached and the user answers
 // no).
-func preDeployDomainRemovalGate(svc *deploy.Service, c *deploy.DeployConfig, force, skipPrompt bool) error {
+func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, force, skipPrompt bool) error {
 	if c == nil || c.ID == "" {
 		return nil
 	}
-	serverDomains, err := svc.GetAppCustomDomains(c.ID)
+	serverDomains, err := src.appDomainFqdns(c.ID)
 	if err != nil {
 		// Finding 1435: a 401/403 here has the same "which flag fixes
 		// this" problem as the code-drift gate's fail-closed refusal,

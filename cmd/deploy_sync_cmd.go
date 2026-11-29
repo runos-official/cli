@@ -88,7 +88,7 @@ func runDeploySync(cmd *cobra.Command, args []string) error {
 
 	// Sync dependencies and env vars
 	fmt.Println("Syncing app state...")
-	result, err := syncAppState(svc, deployConfig, configPath, cid)
+	result, err := syncAppState(newDeployStateReader(svc, cfg.GetAPIURL(), token).phase(), deployConfig, configPath, cid)
 	if err != nil {
 		return err
 	}
