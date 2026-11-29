@@ -53,7 +53,18 @@ func apiErrorEnvelope(cmdDef manifest.Command, statusCode int, body []byte) erro
 	envelope := dynacmd.BuildAPIErrorEnvelope(apiErr)
 	encoded, err := json.MarshalIndent(envelope, "", "  ")
 	if err != nil {
-		return fmt.Errorf("API error (%d): %s", statusCode, string(body))
+		return &apiStatusError{statusCode: statusCode, text: fmt.Sprintf("API error (%d): %s", statusCode, string(body))}
 	}
-	return errors.New(string(encoded))
+	return &apiStatusError{statusCode: statusCode, text: string(encoded)}
 }
+
+// apiStatusError is a non-2xx Conductor answer as an MCP tool error. Its
+// text is what the caller reads. The status stays readable so the
+// bootstrap gate can tell an authorisation refusal from an expired
+// sign-in without parsing the text back.
+type apiStatusError struct {
+	statusCode int
+	text       string
+}
+
+func (e *apiStatusError) Error() string { return e.text }

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -216,7 +215,7 @@ func isStaticAppsTool(toolName string) bool {
 // same executable currently running the MCP server, so behaviour stays
 // in lockstep with the CLI.
 func (s *Server) handleAppsCommand(toolName string, args map[string]any) (string, error) {
-	execPath, err := os.Executable()
+	execPath, err := runosExecutable()
 	if err != nil {
 		return "", fmt.Errorf("failed to find runos executable: %w", err)
 	}

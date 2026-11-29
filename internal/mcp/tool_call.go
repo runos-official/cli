@@ -62,7 +62,7 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 			// is broken, and refusing every later call teaches it nothing
 			// (review 2 item 2).
 			s.bootstrapFailed = true
-			s.bootstrapErr = err.Error()
+			s.bootstrapErr = err
 			return &Response{
 				JSONRPC: "2.0",
 				ID:      req.ID,
@@ -74,7 +74,7 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 		}
 		s.bootstrapped = true
 		s.bootstrapFailed = false
-		s.bootstrapErr = ""
+		s.bootstrapErr = nil
 		s.topicKeys = topicKeysFromBootstrap(result)
 		// Bootstrap returns the instructions every session must follow,
 		// which is documentation. Counting it toward the read-at-least-N

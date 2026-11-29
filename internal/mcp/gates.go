@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/runos-official/cli/internal/dynacmd"
@@ -58,12 +60,30 @@ func isGateExemptTool(toolName string) bool {
 // because then no call the caller can make opens the gate and the whole
 // server is dead. The work goes through and the answer says the
 // instructions were never read. Regression target: review 2 item 2.
-func bootstrapGateWarning(bootstrapErr string) string {
-	warning := "[runos-mcp warning] mcp_bootstrap failed on this server, so its instructions were never read and this call ran without them"
-	if bootstrapErr != "" {
-		warning += ". The bootstrap error was: " + bootstrapErr
+//
+// A 403 gets its own text. Conductor refused this credential the docs
+// read, so a new sign-in or a second bootstrap cannot help, and saying
+// so sent a deploy key's agent round a loop it could not leave (story
+// 542). Only an administrator's grant changes the answer.
+func bootstrapGateWarning(bootstrapErr error) string {
+	errText := ""
+	if bootstrapErr != nil {
+		errText = ". The bootstrap error was: " + bootstrapErr.Error()
 	}
-	return warning + ". Fix that (an expired sign-in needs `runos login`), then call mcp_bootstrap again.\n\n"
+	if bootstrapRefusedForAuthorisation(bootstrapErr) {
+		return "[runos-mcp warning] mcp_bootstrap was refused: this credential is not authorised to read the RunOS MCP instructions, so this call ran without them" +
+			errText + ". An account administrator can grant this credential read access to the RunOS MCP docs.\n\n"
+	}
+	return "[runos-mcp warning] mcp_bootstrap failed on this server, so its instructions were never read and this call ran without them" +
+		errText + ". Fix that (an expired sign-in needs `runos login`), then call mcp_bootstrap again.\n\n"
+}
+
+// bootstrapRefusedForAuthorisation reports whether a bootstrap failure is
+// Conductor's 403. A 401 (expired or missing sign-in), a 5xx and a
+// transport failure are not: each of those can clear on a retry.
+func bootstrapRefusedForAuthorisation(err error) bool {
+	var statusErr *apiStatusError
+	return errors.As(err, &statusErr) && statusErr.statusCode == http.StatusForbidden
 }
 
 // bootstrapRequired reports whether a server category refuses tool calls

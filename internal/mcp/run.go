@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"strconv"
 	"time"
@@ -95,7 +94,7 @@ func isStaticRunTool(toolName string) bool {
 // the conductor's hard cap so a near-cap run still finishes inside
 // the subprocess window.
 func (s *Server) handleRun(args map[string]any) (string, error) {
-	execPath, err := os.Executable()
+	execPath, err := runosExecutable()
 	if err != nil {
 		return "", fmt.Errorf("failed to find runos executable: %w", err)
 	}

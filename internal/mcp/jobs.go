@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"time"
 )
@@ -74,7 +73,7 @@ func jobsFollowArgs(jobID string) []string {
 // stderr capture, lockstep with the CLI binary already running the MCP
 // server.
 func (s *Server) handleJobsCommand(toolName string, args map[string]any) (string, error) {
-	execPath, err := os.Executable()
+	execPath, err := runosExecutable()
 	if err != nil {
 		return "", fmt.Errorf("failed to find runos executable: %w", err)
 	}
