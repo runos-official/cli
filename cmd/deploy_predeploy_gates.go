@@ -50,7 +50,7 @@ func preDeployCodeDriftCheck(src apps.CliArchiveLister, cid, configPath string, 
 		if force {
 			// Finding 1447: --force makes this branch fail-open, the
 			// same shape as the other warning-only preflight reads.
-			fmt.Fprintf(os.Stderr, "Warning: pre-deploy code drift check failed: %v\n", hintScopedModeOn401Or403(err))
+			fmt.Fprintf(os.Stderr, "Warning: pre-deploy code drift check failed: %v\n", err)
 			fmt.Fprintln(os.Stderr, "--force was passed, proceeding with deploy.")
 			return nil
 		}
@@ -145,7 +145,7 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, f
 		// this" problem as the code-drift gate's fail-closed refusal,
 		// even though this gate itself is fail-open (a warning, not a
 		// hard stop) -- the credential still can't make this read.
-		fmt.Fprintf(os.Stderr, "Warning: domain-removal gate skipped (fetch failed: %v)\n", hintScopedModeOn401Or403(err))
+		fmt.Fprintf(os.Stderr, "Warning: domain-removal gate skipped (fetch failed: %v)\n", err)
 		return nil
 	}
 	if len(serverDomains) == 0 {

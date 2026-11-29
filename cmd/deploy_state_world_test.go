@@ -34,6 +34,7 @@ const (
 	routePrepare       = "prepare"
 	routeUpload        = "upload"
 	routeJobs          = "jobs"
+	routeProgress      = "deployment-progress"
 	routeAppsList      = "apps-list"
 	routeVCSDeploy     = "vcs-deploy"
 	routeOther         = "other"
@@ -76,8 +77,18 @@ type stateWorld struct {
 	status      map[string]int
 	stateStatus int
 
+	// progress is the status of each GET /jobs/job-1/deployment-progress
+	// read in order; the last entry repeats. Empty answers 404, as for a
+	// job a person started. A 200 answers "running" until the last entry,
+	// which answers "completed".
+	progress []int
+	// jobStatus answers the general GET /jobs/job-1 read; 0 serves it.
+	jobStatus     int
+	progressReads int
+
 	mu    sync.Mutex
 	kinds []string
+	paths []string
 }
 
 // newStateWorld returns the world the golden tests use: one CLI app with
@@ -165,6 +176,8 @@ func kindOf(p string) string {
 		return routeDomains
 	case p == "/upload":
 		return routeUpload
+	case strings.HasPrefix(p, "/jobs/") && strings.HasSuffix(p, "/deployment-progress"):
+		return routeProgress
 	case strings.HasPrefix(p, "/jobs/"):
 		return routeJobs
 	case isPrepareRoute(p):
@@ -204,11 +217,40 @@ func kindOf(p string) string {
 	return routeOther
 }
 
+// jobIDOf returns the job id segment of a /jobs/<id>/... path.
+func jobIDOf(p string) string {
+	id, _, _ := strings.Cut(strings.TrimPrefix(p, "/jobs/"), "/")
+	return id
+}
+
+// nextProgressStatus returns the status of the next progress read, and
+// whether it is the last planned read.
+func (w *stateWorld) nextProgressStatus() (int, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if len(w.progress) == 0 {
+		return http.StatusNotFound, true
+	}
+	i := w.progressReads
+	if i >= len(w.progress) {
+		i = len(w.progress) - 1
+	}
+	w.progressReads++
+	return w.progress[i], i == len(w.progress)-1
+}
+
 // order returns the route kinds in the order the fake saw them.
 func (w *stateWorld) order() []string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	return append([]string(nil), w.kinds...)
+}
+
+// requests returns "METHOD path" for every request, in order.
+func (w *stateWorld) requests() []string {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return append([]string(nil), w.paths...)
 }
 
 func (w *stateWorld) count(kind string) int {
@@ -235,12 +277,29 @@ func (w *stateWorld) serve() *httptest.Server {
 		kind := kindOf(r.URL.Path)
 		w.mu.Lock()
 		w.kinds = append(w.kinds, kind)
+		w.paths = append(w.paths, r.Method+" "+r.URL.Path)
 		w.mu.Unlock()
 		rw.Header().Set("Content-Type", "application/json")
 
 		status := w.status[kind]
-		if kind == routeDeployState {
+		switch kind {
+		case routeDeployState:
 			status = w.stateStatus
+		case routeProgress:
+			var last bool
+			status, last = w.nextProgressStatus()
+			if status == http.StatusOK {
+				state := "running"
+				if last {
+					state = "completed"
+				}
+				rw.Write([]byte(`{"version":"runos.deployment-progress.v1","jobId":"` + jobIDOf(r.URL.Path) + `","appId":"` + worldAppID + `","state":"` + state + `","stages":[]}`))
+				return
+			}
+		case routeJobs:
+			if !strings.HasSuffix(r.URL.Path, "/workitems") {
+				status = w.jobStatus
+			}
 		}
 		if status == -1 {
 			closeConn(rw)
@@ -298,7 +357,7 @@ func (w *stateWorld) serve() *httptest.Server {
 				write(map[string]any{"workItems": []any{}})
 				return
 			}
-			write(map[string]any{"id": "job-1", "status": "completed"})
+			write(map[string]any{"id": jobIDOf(r.URL.Path), "status": "completed"})
 		default:
 			rw.WriteHeader(http.StatusNotFound)
 			rw.Write([]byte(`{"error":"no such route in the fake"}`))

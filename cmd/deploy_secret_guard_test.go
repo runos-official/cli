@@ -19,7 +19,7 @@ const guardAppID = "ab123"
 func runGuardDeploy(t *testing.T, fake *secretNamesFake, localSecret map[string]string, extraFlags map[string]string) (error, string) {
 	t.Helper()
 	srv := fake.serve(guardAppID)
-	setupScopedDeployEnv(t, srv.URL)
+	setupDeployTestEnv(t, srv.URL)
 	yamlPath := writeDeployFixture(t, "app: demo\nid: "+guardAppID+"\ndeployType: cli\nport: 3000\n")
 	if localSecret != nil {
 		var b strings.Builder
@@ -61,7 +61,7 @@ func runGuardDeploy(t *testing.T, fake *secretNamesFake, localSecret map[string]
 }
 
 // TestRunDeploy_SecretDeletionGuard covers story 489 criterion 6 rows
-// (a) to (f), plus the scoped-mode rows: the guard is chosen by the
+// (a) to (f), plus rows with the retired --scoped flag: the guard is chosen by the
 // server's answers, never by a flag, and refuses before any
 // preparation request.
 func TestRunDeploy_SecretDeletionGuard(t *testing.T) {
@@ -153,19 +153,19 @@ func TestRunDeploy_SecretDeletionGuard(t *testing.T) {
 			wantRefuse: true,
 		},
 		{
-			name:        "scoped a: same refusal in declared scoped mode",
+			name:        "retired flag a: same refusal with --scoped passed",
 			valueStatus: http.StatusForbidden, stateBody: userKeyState(`{"envPreserved":false}`),
 			flags:      map[string]string{"scoped": "true"},
 			wantRefuse: true, wantInErr: []string{"API_TOKEN"},
 		},
 		{
-			name:        "scoped e: deploy-state 404 in declared scoped mode",
+			name:        "retired flag e: deploy-state 404 with --scoped passed",
 			valueStatus: http.StatusForbidden, stateStatus: http.StatusNotFound,
 			flags:      map[string]string{"scoped": "true"},
 			wantRefuse: true,
 		},
 		{
-			name:        "scoped b: envPreserved true in declared scoped mode",
+			name:        "retired flag b: envPreserved true with --scoped passed",
 			valueStatus: http.StatusForbidden, stateBody: userKeyState(`{"envPreserved":true}`),
 			flags: map[string]string{"scoped": "true"},
 		},

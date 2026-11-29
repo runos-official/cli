@@ -286,7 +286,7 @@ func TestDeployState_VCSAppPath(t *testing.T) {
 	w.app["deployType"] = "vcs"
 	w.refusePerReaders(http.StatusForbidden)
 	srv := w.serve()
-	setupScopedDeployEnv(t, srv.URL)
+	setupDeployTestEnv(t, srv.URL)
 	c := newDeployTestCmd()
 	for k, v := range map[string]string{
 		"app": worldAppID, "cid": "k1", "sha": strings.Repeat("a", 40), "follow": "true", "yes": "true",

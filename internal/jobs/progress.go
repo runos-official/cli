@@ -60,15 +60,11 @@ func (p *DeploymentProgress) IsTerminal() bool {
 }
 
 // ProgressError is returned by GetDeploymentProgress for a non-2xx
-// response. Callers branch on StatusCode: a 404 covers every refusal
-// the endpoint intentionally cannot distinguish (missing job, no
-// scoped binding, lineage mismatch, credential mismatch, unresolved
-// app -- see the endpoint article's Refusals section), so it is safe
-// for a caller to treat it as "not a scoped deploy job" and fall back
-// to a differently-authorized read. A 403/503 is a definitive refusal
-// of the credential that DOES own this job (revoked, expired, or the
-// agent-side stage-recheck capability still closed) and must never be
-// retried through a broader route (story 346, D4).
+// response. FollowJobProgressFirst branches on StatusCode: on the first
+// read a 404 (every target the endpoint hides: a missing job, a job the
+// credential did not start, a lineage mismatch, an unresolved app) or a
+// 403 (a current permit denied) leaves the general follow to decide;
+// every other status, and every refusal after the first read, is final.
 type ProgressError struct {
 	StatusCode int
 	Body       []byte

@@ -76,7 +76,7 @@ func (r goldenRun) String() string {
 func runWorldDeploy(t *testing.T, w *stateWorld, sc goldenScenario) goldenRun {
 	t.Helper()
 	srv := w.serve()
-	setupScopedDeployEnv(t, srv.URL)
+	setupDeployTestEnv(t, srv.URL)
 	yamlPath := writeWorldTree(t)
 	dir := filepath.Dir(yamlPath)
 

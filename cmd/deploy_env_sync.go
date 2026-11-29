@@ -52,7 +52,7 @@ func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, conf
 		if !isAPINotFound(err) {
 			// Finding 1447: same fail-open shape as the other
 			// preflight-read warnings, so it gets the same hint.
-			fmt.Fprintf(os.Stderr, "Warning: failed to fetch dependencies: %v\n", hintScopedModeOn401Or403(err))
+			fmt.Fprintf(os.Stderr, "Warning: failed to fetch dependencies: %v\n", err)
 		}
 	} else {
 		result.deps = deps
@@ -83,7 +83,7 @@ func syncAppState(src *deployStatePhase, deployConfig *deploy.DeployConfig, conf
 	// Plain side. Same 404 suppression (I3-D).
 	if envVars, err := src.plainEnvVars(deployConfig.ID); err != nil {
 		if !isAPINotFound(err) {
-			fmt.Fprintf(os.Stderr, "Warning: failed to fetch env vars: %v\n", hintScopedModeOn401Or403(err))
+			fmt.Fprintf(os.Stderr, "Warning: failed to fetch env vars: %v\n", err)
 		}
 	} else {
 		result.envVars = envVars
