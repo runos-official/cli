@@ -153,6 +153,7 @@ func TestReleaseCheckWithoutVersionRunsTheCodeGatesOnly(t *testing.T) {
 		{"dev target values", []string{"RUNOS_RELEASE_INTEGRATION_BRANCH=dev", "RUNOS_RELEASE_RECORD_BRANCH=deployed"}, []string{"", "--check"}},
 		{"objective target values", []string{"RUNOS_RELEASE_INTEGRATION_BRANCH=fm/obj-112-one-deploy", "RUNOS_RELEASE_RECORD_BRANCH=deployed-rc/obj-112"}, []string{"", "--check"}},
 		{"no branch variables, --check alone", nil, []string{"--check"}},
+		{"no branch variables, --check then empty version", nil, []string{"--check", ""}},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {
@@ -197,15 +198,27 @@ func TestReleaseCheckWithoutVersionFailsOnAFailingGate(t *testing.T) {
 	}
 }
 
-// Guards: these refusals held before the code-gates mode and must still hold.
+// Every row must end in a refusal before any code gate runs. A row that names a
+// version must reach the versioned path: the stub gh refuses its sign-in check, so
+// "gh is not authenticated" proves the preflight ran. No argument may be dropped or
+// ignored: a dropped one turns a release run into a code-gates-only exit 0, and an
+// ignored typo of --check turns a check into a real release.
 func TestReleaseRefusalsThatTheCodeGatesModeKeeps(t *testing.T) {
 	rows := []struct {
 		name, script, wantOut string
 		args                  []string
 	}{
 		{"empty version without --check", "release.sh", "usage:", []string{""}},
+		{"no arguments", "release.sh", "usage:", nil},
 		{"malformed version with --check", "release.sh", "VERSION must look like", []string{"1.2", "--check"}},
+		{"malformed version after --check", "release.sh", "VERSION must look like", []string{"--check", "not-a-version"}},
 		{"versioned check refuses at the preflight", "release.sh", "gh is not authenticated", []string{"v9.9.9-rc.1", "--check"}},
+		{"version after --check takes the versioned path", "release.sh", "gh is not authenticated", []string{"--check", "v9.9.9-rc.1"}},
+		{"versioned release reaches the preflight", "release.sh", "gh is not authenticated", []string{"v9.9.9-rc.1"}},
+		{"misspelt --check is not ignored", "release.sh", "usage:", []string{"v9.9.9-rc.1", "--chek"}},
+		{"extra argument after a versioned check", "release.sh", "usage:", []string{"v9.9.9-rc.1", "--check", "extra"}},
+		{"extra argument after a no-version check", "release.sh", "usage:", []string{"", "--check", "extra"}},
+		{"two versions", "release.sh", "usage:", []string{"v9.9.9-rc.1", "v9.9.9-rc.2"}},
 		{"final-check refuses an empty version", "record_ref.sh", "must look like", []string{"final-check", "", "dev", "dev", "deployed"}},
 	}
 	for _, row := range rows {

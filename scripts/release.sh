@@ -139,15 +139,28 @@ run_code_gates() {
 }
 
 # ---- args ------------------------------------------------------------------
-VERSION="${1:-}"
+# At most one version and one --check, in either order. Any other argument is a
+# usage error: a dropped or ignored argument changes which run happens (a version
+# after --check became a code-gates-only run; a misspelt --check became a release).
+USAGE="usage: scripts/release.sh vX.Y.Z [--check]"
+VERSION=""
+VERSION_SEEN="false"
 CHECK_ONLY="false"
-[[ "${2:-}" == "--check" || "${1:-}" == "--check" ]] && CHECK_ONLY="true"
-[[ "$VERSION" == "--check" ]] && VERSION=""
+for arg in "$@"; do
+  if [[ "$arg" == "--check" && "$CHECK_ONLY" == "false" ]]; then
+    CHECK_ONLY="true"
+  elif [[ "$VERSION_SEEN" == "false" ]]; then
+    VERSION="$arg"
+    VERSION_SEEN="true"
+  else
+    die "$USAGE (unexpected argument '$arg')"
+  fi
+done
 
 # No version is valid only with --check: the objective baseline runs the Gate chain
 # step that way, on a detached commit with no release behind it. It gets the code
 # gates alone. Without --check, no version stays a usage error.
-[[ -n "$VERSION" || "$CHECK_ONLY" == "true" ]] || die "usage: scripts/release.sh vX.Y.Z [--check]"
+[[ -n "$VERSION" || "$CHECK_ONLY" == "true" ]] || die "$USAGE"
 [[ -z "$VERSION" || "$VERSION" =~ ^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$ ]] || \
   die "VERSION must look like v1.7.0 (got '$VERSION')"
 
