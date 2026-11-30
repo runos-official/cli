@@ -165,6 +165,14 @@ var rootCmd = &cobra.Command{
 			return err
 		}
 
+		// FCR 1577: refuse a plain http API URL on a remote host before any call can send the
+		// credential to it. LoadLocal, because Load can reach the CDN. A missing config checks
+		// RUNOS_API_URL alone; the CDN bootstrap below writes https URLs.
+		localCfg, _ := config.LoadLocal()
+		if err := config.CheckAPIURLTransport(localCfg); err != nil {
+			return err
+		}
+
 		if !config.Exists() {
 			if _, err := config.InitFromRemote(); err != nil {
 				return fmt.Errorf("failed to initialize config: %w\nRun 'runos config env <environment>' to set up manually", err)

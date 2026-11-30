@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"net/url"
 	"os"
 	"strings"
 )
@@ -9,7 +10,7 @@ import (
 // GetAPIURL returns the selected API URL and warns about an insecure scheme.
 func (c *Config) GetAPIURL() string {
 	u := c.GetAPIURLQuiet()
-	if u != "" && !strings.HasPrefix(u, "https://") && !strings.HasPrefix(u, "http://localhost") {
+	if u != "" && ValidateTransportURL(u) != nil {
 		fmt.Fprintf(os.Stderr, "Warning: API URL uses non-HTTPS scheme: %s\n", u)
 	}
 	return u
@@ -21,4 +22,47 @@ func (c *Config) GetAPIURLQuiet() string {
 		return envURL
 	}
 	return c.ConductorURL
+}
+
+/*
+ValidateTransportURL accepts a URL that the CLI may send a credential to: https, or plain http on
+a loopback host for a server on this machine (FCR 1577). The CLI sends the account credential to
+the API URL on every call, so plain http to any other host carries it in clear.
+*/
+func ValidateTransportURL(value string) error {
+	u, err := url.Parse(value)
+	if err != nil || u.Scheme == "" || u.Host == "" {
+		return fmt.Errorf("must be a URL with scheme and host, and use https (got %q)", value)
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme == "https" || scheme == "http" && isLoopbackHost(u.Hostname()) {
+		return nil
+	}
+	return fmt.Errorf("must use https (plain http is allowed only on localhost, 127.0.0.1 or ::1); got %q", value)
+}
+
+/*
+CheckAPIURLTransport refuses the selected API URL when it fails ValidateTransportURL. RUNOS_API_URL
+used to bypass every check, so the check runs on the URL in force, whatever its source. The error
+names the source, so the person knows what to change. A nil config checks the environment only.
+*/
+func CheckAPIURLTransport(c *Config) error {
+	source, value := "RUNOS_API_URL", os.Getenv("RUNOS_API_URL")
+	if value == "" && c != nil {
+		source, value = "api-url", c.ConductorURL
+	}
+	if value == "" {
+		return nil
+	}
+	if err := ValidateTransportURL(value); err != nil {
+		return fmt.Errorf("%s %w", source, err)
+	}
+	return nil
+}
+
+// isLoopbackHost reports whether host names this machine. The list is exact on purpose: a name
+// such as localhost.example.com resolves wherever its owner says.
+func isLoopbackHost(host string) bool {
+	host = strings.ToLower(host)
+	return host == "localhost" || host == "127.0.0.1" || host == "::1"
 }

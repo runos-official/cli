@@ -200,6 +200,11 @@ func validateConfigSet(key, value string) error {
 		if u.Scheme != "http" && u.Scheme != "https" {
 			return fmt.Errorf("%s scheme must be http or https (got %q)", key, u.Scheme)
 		}
+		// FCR 1577: plain http only to this machine. A credential or a sign-in to any other host
+		// would travel in clear.
+		if err := config.ValidateTransportURL(value); err != nil {
+			return fmt.Errorf("%s %w", key, err)
+		}
 	case "auth-issuer":
 		return validateAuthIssuer(value)
 	}

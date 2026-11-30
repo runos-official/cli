@@ -17,6 +17,8 @@ func TestAPIURLQuietUsesSameSelectionWithoutWarnings(t *testing.T) {
 		{"empty", "", "", "", false},
 		{"localhost", "http://localhost:1234", "", "http://localhost:1234", false},
 		{"insecure", "http://api.example.com", "", "http://api.example.com", true},
+		{"loopback address", "http://127.0.0.1:1234", "", "http://127.0.0.1:1234", false},
+		{"a name that starts with localhost", "http://localhost.example.com", "", "http://localhost.example.com", true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Setenv("RUNOS_API_URL", tc.env)

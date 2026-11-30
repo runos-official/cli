@@ -46,10 +46,8 @@ func ValidateIssuer(value string) error {
 	if u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" || u.ForceQuery {
 		return fmt.Errorf("the issuer is an origin with no path (got %q)", value)
 	}
-	host := strings.ToLower(u.Hostname())
-	loopback := host == "localhost" || host == "127.0.0.1" || host == "::1"
 	scheme := strings.ToLower(u.Scheme)
-	if scheme != "https" && !(scheme == "http" && loopback) {
+	if scheme != "https" && !(scheme == "http" && isLoopbackHost(u.Hostname())) {
 		return fmt.Errorf("the issuer must use https (http is allowed only on localhost); got %q", value)
 	}
 	return nil

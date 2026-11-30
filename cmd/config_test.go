@@ -144,10 +144,16 @@ func TestValidateConfigSet(t *testing.T) {
 		{"console-url ftp scheme rejected", "console-url", "ftp://example.com", true, "http or https"},
 		{"console-url https passes", "console-url", "https://console.runos.xyz", false, ""},
 		{"console-url http passes (localhost dev)", "console-url", "http://localhost:5177", false, ""},
+		{"console-url http elsewhere rejected", "console-url", "http://console.example.com", true, "https"},
+		{"console-url http on 127.0.0.1 passes", "console-url", "http://127.0.0.1:5177", false, ""},
 
 		{"api-url empty rejected", "api-url", "", true, "must not be empty"},
 		{"api-url malformed scheme rejected", "api-url", "://no-scheme", true, "scheme and host"},
 		{"api-url http passes (localhost dev)", "api-url", "http://localhost:3025", false, ""},
+		{"api-url http on 127.0.0.1 passes", "api-url", "http://127.0.0.1:3025", false, ""},
+		{"api-url http on ::1 passes", "api-url", "http://[::1]:3025", false, ""},
+		{"api-url http elsewhere rejected", "api-url", "http://api.example.com", true, "https"},
+		{"api-url http on a localhost-prefixed name rejected", "api-url", "http://localhost.example.com", true, "https"},
 		{"api-url https passes", "api-url", "https://api.runos.xyz", false, ""},
 
 		// auth-issuer: https, or http on a loopback host for local development,
