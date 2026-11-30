@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
+
+	"github.com/runos-official/cli/internal/securestore"
 )
 
 const (
@@ -314,7 +316,9 @@ func (c *Config) GetAccountID() string {
 	return c.AccountID
 }
 
-// Save writes the config to disk, creating the config directory if needed.
+// Save writes the config to disk, creating the config directory if needed. The file holds the
+// sign-in, so Save replaces it in one rename (FCR 1576): an interrupted write leaves the old file
+// whole, and the mode ends 0600 even when the old file was looser.
 func (c *Config) Save() error {
 	dir, err := Dir()
 	if err != nil {
@@ -335,7 +339,7 @@ func (c *Config) Save() error {
 		return err
 	}
 
-	return os.WriteFile(path, data, 0600)
+	return securestore.WriteFileAtomic(path, data, 0600)
 }
 
 // GetConsoleURL returns the console URL, preferring the CONSOLE_URL environment variable.
