@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/runos-official/cli/internal/auth"
 
@@ -281,5 +282,23 @@ func TestStatusFirebaseSessionKeepsTheUnqualifiedExpiryLine(t *testing.T) {
 	out := statusText(t)
 	if !strings.Contains(out, "Expires:    Never") {
 		t.Errorf("expected the unqualified Expires line for a verified Firebase session, got:\n%s", out)
+	}
+}
+
+/*
+FCR 1578. Conductor bounds a browser sign-in and stamps the end on every response, and probeSession
+reads it. Only the JSON output carried it: the text Session block said "Expires: Never" beside a
+session that ends in hours. The text output must print the end that conductor reported.
+*/
+func TestStatusTextPrintsTheSessionEndConductorReported(t *testing.T) {
+	fakeFirebase(t)
+	writeConfig(t, profileConductor(t, http.StatusOK, `{}`, "2030-01-01T00:00:00Z").URL, "aaaaa", true)
+	out := statusText(t)
+	if strings.Contains(out, "Expires:    Never") {
+		t.Errorf("a session with a known end must not be told it never expires:\n%s", out)
+	}
+	want := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC).Local().Format("2006-01-02 15:04:05")
+	if !strings.Contains(out, "Expires:    "+want) {
+		t.Errorf("expected the Expires line to carry %q, got:\n%s", want, out)
 	}
 }
