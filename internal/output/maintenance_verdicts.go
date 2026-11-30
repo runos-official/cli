@@ -146,7 +146,7 @@ func printVerdictCluster(cluster map[string]any) {
 	fmt.Printf("\nCluster %s (%s)\n", maintenanceValue(labelled["name"]), maintenanceValue(labelled["cid"]))
 
 	facts := omitKeys(labelled, append([]string{"name", "cid", "nodes"}, hiddenVerdictKeys...)...)
-	foldFailure(facts, "nodeRecordsFailure", "nodeRecordsDetail")
+	nodesUnread := foldFailure(facts, "nodeRecordsFailure", "nodeRecordsDetail")
 	if kubernetes, ok := facts["kubernetes"].(map[string]any); ok {
 		foldFailure(kubernetes, "failure", "detail")
 	}
@@ -154,35 +154,56 @@ func printVerdictCluster(cluster map[string]any) {
 
 	nodes := maintenanceNodes(labelled)
 	if len(nodes) == 0 {
-		fmt.Println("\n  This cluster reports no nodes.")
+		// A failed read also sends no rows. Its failure line above
+		// already says why, and "no nodes" would state a fact the
+		// server did not send.
+		if !nodesUnread {
+			fmt.Println("\n  This cluster reports no nodes.")
+		}
 		return
 	}
 	fmt.Println()
 	printMaintenanceNodeTable(nodes, maintenanceVerdictColumns)
-	omit := append(maintenanceDetailOmitKeys(maintenanceVerdictColumns), hiddenVerdictKeys...)
 	for _, node := range nodes {
 		fmt.Printf("\n  Node %s (%s)\n", maintenanceValue(node["name"]), maintenanceValue(node["nid"]))
-		printIndentedObject(markedMap(omitKeys(node, omit...)), "    ")
+		printIndentedObject(markedMap(omitKeys(node, verdictDetailOmitKeys(node)...)), "    ")
 	}
+}
+
+// verdictDetailOmitKeys names the node keys that the detail block
+// leaves to the table. The table clips a cell at maxTextCellWidth, and
+// a server label has no length bound, so a clipped cell also prints in
+// full in the detail block.
+func verdictDetailOmitKeys(node map[string]any) []string {
+	keys := make([]string, 0, len(maintenanceVerdictColumns)+1+len(hiddenVerdictKeys))
+	for _, column := range maintenanceVerdictColumns {
+		cell := maintenanceValue(getNestedValue(node, column.key))
+		if truncateCell(cell, maxTextCellWidth) == cell {
+			keys = append(keys, column.key)
+		}
+	}
+	keys = append(keys, "nid")
+	return append(keys, hiddenVerdictKeys...)
 }
 
 // foldFailure applies the failure rule of the objective plan to one
 // object of a labelled copy. A null failure prints no line. A failure
 // object prints once, as its sentence with its trace id, and the plain
 // detail sentence beside it is dropped because it repeats the failure.
-// The machine reason does not print in the text view.
-func foldFailure(obj map[string]any, failureKey, detailKey string) {
+// The machine reason does not print in the text view. It reports
+// whether the object carried a failure object.
+func foldFailure(obj map[string]any, failureKey, detailKey string) bool {
 	value, present := obj[failureKey]
 	if !present {
-		return
+		return false
 	}
 	if value == nil {
 		delete(obj, failureKey)
-		return
+		return false
 	}
 	failure, ok := value.(map[string]any)
 	if !ok {
-		return
+		return false
 	}
 	text := maintenanceValue(failure["sentence"])
 	if trace := maintenanceValue(failure["traceId"]); trace != absentMarker {
@@ -190,4 +211,5 @@ func foldFailure(obj map[string]any, failureKey, detailKey string) {
 	}
 	obj[failureKey] = text
 	delete(obj, detailKey)
+	return true
 }
