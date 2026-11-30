@@ -55,7 +55,7 @@ func whoamiNotSignedIn() error {
 	// Story 343 / FCR2030, finding 1107: "<pat>" named one credential type
 	// only (an Account API Key reaches this exact message too), and the
 	// example omitted --account-id, which --api-key requires.
-	return fmt.Errorf("%w: run 'runos login' (or 'runos login --api-key <credential> --account-id <id>') or set %s", auth.ErrNotAuthenticated, auth.APIKeyEnvVar)
+	return fmt.Errorf("%w: run 'runos login', or set %s (then 'runos login --api-key --account-id <id>' stores it)", auth.ErrNotAuthenticated, auth.APIKeyEnvVar)
 }
 
 // whoamiReport builds the answer. It names credentials by source only

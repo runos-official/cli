@@ -28,6 +28,8 @@ func init() {
 func runPreauth(cmd *cobra.Command, args []string) error {
 	token, _ := cmd.Flags().GetString("token")
 	deviceID, _ := cmd.Flags().GetString("device-id")
+	// FCR 1573: the token has no other source yet, so say where it went.
+	warnSecretInArgv(cmd.ErrOrStderr(), "--token", "")
 
 	cfg, err := config.Load()
 	if err != nil {

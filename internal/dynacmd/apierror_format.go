@@ -182,7 +182,7 @@ func FormatAuthRefusal(body []byte, credential auth.CredentialKind) string {
 		sb.WriteString("  - is RUNOS_API_URL pointing at the same environment this credential was issued on?\n")
 		sb.WriteString(revocationCheckLine(parsed.Reason))
 	case auth.CredentialStoredKey:
-		sb.WriteString("  - is the credential stored by `runos login --api-key` still current? `runos logout` clears it, or `runos login --api-key <new> --account-id <id>` replaces it\n")
+		sb.WriteString("  - is the credential stored by `runos login --api-key` still current? `runos logout` clears it, or `runos login --api-key --account-id <id>` replaces it with the credential in RUNOS_API_KEY\n")
 		sb.WriteString("  - is RUNOS_API_URL pointing at the same environment this credential was issued on?\n")
 		sb.WriteString(revocationCheckLine(parsed.Reason))
 	default:

@@ -33,9 +33,14 @@ var loginCmd = &cobra.Command{
 	Long: `Opens a browser to authenticate with RunOS using your existing account.
 
 For headless / CI use, pass --api-key to store a credential (a personal
-access token or an account API key) instead of the browser flow:
+access token or an account API key) instead of the browser flow. Put the
+credential in RUNOS_API_KEY, from your secret store, and pass --api-key
+with no value:
 
-  runos login --api-key <credential> --account-id <id>
+  runos login --api-key --account-id <id>
+
+A credential written after --api-key still works, but shell history and
+the process list can record it, so the CLI prints a warning.
 
 --account-id is required with --api-key: it selects the account your
 requests target, with no fallback to any account already in config. A
@@ -53,7 +58,7 @@ precedence over a stored key.`,
 func init() {
 	loginCmd.Flags().BoolP("json", "j", false, "Report the browser sign-in as a stream of JSON events, one per line (device_code, pending, authorized, error)")
 	loginCmd.Flags().Bool("no-browser", false, "Print the sign-in link instead of opening a browser; the caller opens it. Use when a UI shows the device code and opens the link on a click")
-	loginCmd.Flags().String("api-key", "", "Authenticate with a credential (a personal access token or an account API key) instead of the browser flow; pair with --account-id")
+	registerLoginAPIKeyFlag(loginCmd.Flags())
 	loginCmd.Flags().String("account-id", "", "Account ID your requests target (required with --api-key; a credential may be authorized in more than one account, this only sets the default)")
 	// Signing in to another account takes that account's tunnel down, so this command dials the
 	// daemon and has to declare the override like every other command that does.
@@ -84,7 +89,16 @@ func resolveLoginAccountID(flagAID string) (string, error) {
 }
 
 func runLogin(cmd *cobra.Command, args []string) error {
-	if apiKey, _ := cmd.Flags().GetString("api-key"); strings.TrimSpace(apiKey) != "" {
+	flagKey, _ := cmd.Flags().GetString("api-key")
+	apiKey, inArgv, err := resolveLoginAPIKey(flagKey, args, os.Getenv)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(apiKey) != "" {
+		if inArgv {
+			warnSecretInArgv(cmd.ErrOrStderr(), "--api-key",
+				"Put the credential in "+auth.APIKeyEnvVar+" and run 'runos login --api-key --account-id <id>' instead.")
+		}
 		return loginWithAPIKey(cmd, apiKey)
 	}
 	noBrowser, _ := cmd.Flags().GetBool("no-browser")
