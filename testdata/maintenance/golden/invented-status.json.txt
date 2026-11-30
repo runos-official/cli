@@ -1,0 +1,50 @@
+aid        : aid01
+generatedAt: 2026-11-08T22:05:00Z
+
+Cluster cluster-four (cd004)
+  autoUpdateUnits :
+    enabledOutsideRunos: 0
+    masked             : 0
+    unknown            : 1
+  clusterAgent    :
+    agentState         : quarantined-by-a-later-release
+    agentStateDetail   : A state this CLI build has never seen.
+    updateActionAllowed: false
+    updateActionReason : A reason this CLI build has never seen.
+    version            : 1.99.0
+  clusterFactsFrom: live
+  collectedAt     : 2026-11-08T22:04:00Z
+  kubernetes      :
+    currentPatch      : v1.31.6
+    desiredMinor      : v1.31
+    detail            : A sentence this CLI build has never seen.
+    newestPatchInMinor: v1.31.6
+    state             : a-state-this-build-has-never-seen
+
+  NODE         STATUS                          LAST BOOT AGE (S)  REBOOT PENDING AGE (S)  SECURITY UPDATES  LAST SUCCESSFUL RUN   AGENT VERSION  AGENT STATE                        AUTO UPDATE UNITS
+  ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------
+  worker-four  Quarantined by a later release  60                 (not reported)          0                 2026-11-08T02:15:00Z  1.9.0          A label this build has never seen  a-unit-state-this-build-has-never-seen
+
+  Node worker-four (nd001)
+    agentState                 : a-state-this-build-has-never-seen
+    agentStateDetail           : A sentence this CLI build has never seen.
+    autoUpdateUnitStateDetail  : A sentence this CLI build has never seen.
+    collectedAt                : 2026-11-08T22:00:00Z
+    detail                     :
+      heldPackages         : (not reported)
+      newestInstalledKernel: 6.1.0-21-arm64
+      quarantineEvidence   : 1 entry
+        PROBE      RESULT
+        --------------------
+        readiness  refused
+      rebootTriggerPackages: (not reported)
+      runningKernel        : 6.1.0-21-arm64
+      waitingPackages      : (not reported)
+    hostname                   : worker-four
+    isCp                       : false
+    isWorker                   : true
+    nodeMaintenanceStatus      : quarantined
+    nodeMaintenanceStatusDetail: A status word this CLI build has never seen.
+    quarantineReleasesAt       : 2026-11-09T00:00:00Z
+    updateActionAllowed        : false
+    updateActionReason         : A reason this CLI build has never seen.

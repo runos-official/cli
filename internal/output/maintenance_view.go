@@ -59,6 +59,11 @@ func (f *Formatter) formatMaintenanceView(data []byte, _ *manifest.Output) (bool
 		return false, nil
 	}
 
+	if hasMaintenanceVerdicts(envelope, clusters) {
+		printMaintenanceVerdicts(envelope, clusters)
+		return true, nil
+	}
+
 	// The account-level facts, by the server's own field names. Every
 	// key but the cluster array prints, so a field a later release adds
 	// reaches the reader without a CLI change.
@@ -135,11 +140,11 @@ func printMaintenanceCluster(cluster map[string]any) {
 	}
 
 	fmt.Println()
-	printMaintenanceNodeTable(nodes)
+	printMaintenanceNodeTable(nodes, maintenanceNodeColumns)
 	for _, node := range nodes {
 		fmt.Printf("\n  Node %s (%s)\n",
 			maintenanceValue(node["name"]), maintenanceValue(node["nid"]))
-		printIndentedObject(markedMap(omitKeys(node, maintenanceDetailOmitKeys()...)), "    ")
+		printIndentedObject(markedMap(omitKeys(node, maintenanceDetailOmitKeys(maintenanceNodeColumns)...)), "    ")
 	}
 }
 
@@ -154,18 +159,19 @@ func maintenanceNodes(cluster map[string]any) []map[string]any {
 	return nodes
 }
 
-// printMaintenanceNodeTable prints the node rows as one aligned table.
-// A column is sized to its widest cell, and a long cell truncates, the
-// same way the generic array renderer treats a wide value.
-func printMaintenanceNodeTable(nodes []map[string]any) {
+// printMaintenanceNodeTable prints the node rows as one aligned table
+// of the given columns. A column is sized to its widest cell, and a
+// long cell truncates, the same way the generic array renderer treats a
+// wide value.
+func printMaintenanceNodeTable(nodes []map[string]any, columns []maintenanceColumn) {
 	cells := make([][]string, 0, len(nodes))
-	widths := make([]int, len(maintenanceNodeColumns))
-	for i, column := range maintenanceNodeColumns {
+	widths := make([]int, len(columns))
+	for i, column := range columns {
 		widths[i] = len(column.header)
 	}
 	for _, node := range nodes {
-		row := make([]string, len(maintenanceNodeColumns))
-		for i, column := range maintenanceNodeColumns {
+		row := make([]string, len(columns))
+		for i, column := range columns {
 			row[i] = truncateCell(maintenanceValue(getNestedValue(node, column.key)), maxTextCellWidth)
 			if len(row[i]) > widths[i] {
 				widths[i] = len(row[i])
@@ -175,7 +181,7 @@ func printMaintenanceNodeTable(nodes []map[string]any) {
 	}
 
 	header := "  "
-	for i, column := range maintenanceNodeColumns {
+	for i, column := range columns {
 		header += fmt.Sprintf("%-*s  ", widths[i], column.header)
 	}
 	header = strings.TrimRight(header, " ")
@@ -193,10 +199,12 @@ func printMaintenanceNodeTable(nodes []map[string]any) {
 // maintenanceDetailOmitKeys names the node keys the table already
 // shows, plus the identifier in the detail heading. The detail block
 // prints every remaining key, so a field a later release adds shows up
-// without a CLI change and no server fact is ever dropped.
-func maintenanceDetailOmitKeys() []string {
-	keys := make([]string, 0, len(maintenanceNodeColumns)+1)
-	for _, column := range maintenanceNodeColumns {
+// without a CLI change and no server fact is ever dropped. A dotted
+// column key names a field inside a nested object, and that object
+// still prints whole in the detail block.
+func maintenanceDetailOmitKeys(columns []maintenanceColumn) []string {
+	keys := make([]string, 0, len(columns)+1)
+	for _, column := range columns {
 		keys = append(keys, column.key)
 	}
 	return append(keys, "nid")

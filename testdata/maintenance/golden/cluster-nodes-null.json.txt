@@ -1,0 +1,70 @@
+aid        : aid01
+generatedAt: 2026-11-09T00:05:00Z
+
+Cluster cluster-five (ce005)
+  autoUpdateUnits :
+    enabledOutsideRunos: 0
+    masked             : 0
+    unknown            : 0
+  clusterAgent    :
+    agentState         : unknown
+    agentStateDetail   : RunOS cannot read the cluster agent version, because the cluster did not answer.
+    updateActionAllowed: false
+    updateActionReason : The cluster did not answer.
+    version            : (not reported)
+  clusterFactsFrom: none
+  collectedAt     : (not reported)
+  kubernetes      :
+    currentPatch      : (not reported)
+    desiredMinor      : v1.31
+    detail            : The cluster did not answer, so RunOS cannot read its Kubernetes version.
+    newestPatchInMinor: (not reported)
+    state             : unknown
+
+  This cluster reports no nodes.
+
+Cluster cluster-six (cf006)
+  autoUpdateUnits :
+    enabledOutsideRunos: 0
+    masked             : 1
+    unknown            : 0
+  clusterAgent    :
+    agentState         : current
+    agentStateDetail   : The cluster agent runs the newest version RunOS installs.
+    updateActionAllowed: false
+    updateActionReason : The cluster agent is already current.
+    version            : 1.12.3
+  clusterFactsFrom: live
+  collectedAt     : 2026-11-09T00:04:30Z
+  kubernetes      :
+    currentPatch      : v1.31.6
+    desiredMinor      : v1.31
+    detail            : The cluster runs the newest patch inside v1.31.
+    newestPatchInMinor: v1.31.6
+    state             : current
+
+  NODE            STATUS          LAST BOOT AGE (S)  REBOOT PENDING AGE (S)  SECURITY UPDATES  LAST SUCCESSFUL RUN   AGENT VERSION  AGENT STATE  AUTO UPDATE UNITS
+  ----------------------------------------------------------------------------------------------------------------------------------------------------------------
+  healthy-worker  Reboot pending  432000             900                     0                 2026-11-09T02:15:00Z  1.8.7          Current      masked
+
+  Node healthy-worker (nf001)
+    agentState                 : current
+    agentStateDetail           : The node agent runs the newest version RunOS installs.
+    autoUpdateUnitStateDetail  : RunOS masked the automatic update timers on this node, so no package installs by itself.
+    collectedAt                : 2026-11-09T00:04:00Z
+    detail                     :
+      heldPackages         : 1 entry
+        NAME        VERSION
+        ----------------------
+        containerd  1.7.22-1
+      newestInstalledKernel: 6.1.0-21-arm64
+      rebootTriggerPackages: linux-image-arm64
+      runningKernel        : 6.1.0-18-arm64
+      waitingPackages      : (not reported)
+    hostname                   : healthy-worker
+    isCp                       : true
+    isWorker                   : true
+    nodeMaintenanceStatus      : reboot_pending
+    nodeMaintenanceStatusDetail: A reboot is pending, asked for by linux-image-arm64.
+    updateActionAllowed        : false
+    updateActionReason         : The node agent is already current.
