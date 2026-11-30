@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -216,7 +215,7 @@ func isStaticAppsTool(toolName string) bool {
 // same executable currently running the MCP server, so behaviour stays
 // in lockstep with the CLI.
 func (s *Server) handleAppsCommand(toolName string, args map[string]any) (string, error) {
-	execPath, err := os.Executable()
+	execPath, err := runosExecutable()
 	if err != nil {
 		return "", fmt.Errorf("failed to find runos executable: %w", err)
 	}
@@ -392,8 +391,9 @@ func buildAppsSyncArgs(args map[string]any) ([]string, error) {
 }
 
 // buildDeployArgs translates an MCP deploy tool call into a runos argv.
-// Always passes --follow so the AI sees the build/deploy job to
-// completion. Forwards cid (after stripping the "(Cluster Name)" suffix),
+// Passes --follow so the AI sees the build/deploy job to completion,
+// except for dry_run, which maps to --dry-run --json: a dry run starts
+// no job. Forwards cid (after stripping the "(Cluster Name)" suffix),
 // yaml_file (as --config, required for multi-yaml dirs), and force.
 //
 // VCS-deploy flags (sha, app, allow_dirty) flow through to the deploy
@@ -403,6 +403,9 @@ func buildAppsSyncArgs(args map[string]any) ([]string, error) {
 // source of truth for the rule beats two.
 func buildDeployArgs(args map[string]any) []string {
 	out := []string{"deploy", "--follow"}
+	if boolArg(args, "dry_run") {
+		out = []string{"deploy", "--dry-run", "--json"}
+	}
 	if cid, ok := stringArg(args, "cid"); ok {
 		out = append(out, "--cid", extractCID(cid))
 	}

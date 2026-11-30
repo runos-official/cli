@@ -1,0 +1,10 @@
+job 55555555-5555-4555-8555-555555555555: running (build)
+step 1 Build image: running
+  #1 FROM scratch
+  #2 COPY . /app
+step 2 Roll out: pending
+job 55555555-5555-4555-8555-555555555555: completed (build)
+step 1 Build image: completed
+  #3 exporting image
+step 2 Roll out: completed
+  deployment demo rolled out

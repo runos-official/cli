@@ -57,34 +57,11 @@ func progressTerminalErr(p *DeploymentProgress) error {
 	}
 }
 
-// FollowDeploymentProgressToWriterResult polls GET
-// /jobs/:jobId/deployment-progress exclusively until the job reaches a
-// terminal state. It never calls a general job, work-item, raw-log,
-// application-log, or account/cluster job-list endpoint, and it never
-// falls back on ANY error, including the first read -- a 404 included
-// (story 346, acceptance criterion 6, S4: a scoped refusal is final,
-// no fallback, ever). Every native follow entry point (`runos deploy
-// --follow`, VCS deploy `--follow`, `runos follow`, `runos jobs
-// follow`) calls this directly once the caller has DECLARED scoped
-// mode (--scoped or RUNOS_SCOPED=1): the CLI never probes this
-// endpoint to detect scoped-ness on its own behalf. Default mode uses
-// the general job follow (FollowJobWithServiceToWriter and friends)
-// instead, never this function.
-func FollowDeploymentProgressToWriterResult(ctx context.Context, svc *Service, jobID string, w io.Writer) (*DeploymentProgress, error) {
-	first, err := svc.GetDeploymentProgress(jobID)
-	if err != nil {
-		return nil, err
-	}
-	return followProgressFrom(ctx, svc, jobID, w, first)
-}
-
-// followProgressFrom runs the progress poll loop starting from an
-// already-fetched snapshot, so FollowDeploymentProgressToWriterResult
-// doesn't need a second code path for "first read" vs "later poll".
-// Any error from a later poll -- after the first read already
-// admitted the caller -- is returned immediately with no retry: a
-// mid-flight revocation or a stage-recheck refusal is final, never
-// silently retried through a broader route (story 346, S4).
+// followProgressFrom runs the progress poll loop from the snapshot of
+// the first read, which FollowJobProgressFirst already made. Any error
+// from a later poll is returned at once with no retry: a revocation or
+// a stage-recheck refusal after the first read admitted the caller is
+// final, never retried through another route.
 func followProgressFrom(ctx context.Context, svc *Service, jobID string, w io.Writer, first *DeploymentProgress) (*DeploymentProgress, error) {
 	state := NewProgressFollowState()
 	last := first

@@ -1,7 +1,9 @@
 package mcp
 
 import (
+	"errors"
 	"fmt"
+	"net/http"
 	"strings"
 
 	"github.com/runos-official/cli/internal/dynacmd"
@@ -58,12 +60,33 @@ func isGateExemptTool(toolName string) bool {
 // because then no call the caller can make opens the gate and the whole
 // server is dead. The work goes through and the answer says the
 // instructions were never read. Regression target: review 2 item 2.
-func bootstrapGateWarning(bootstrapErr string) string {
-	warning := "[runos-mcp warning] mcp_bootstrap failed on this server, so its instructions were never read and this call ran without them"
-	if bootstrapErr != "" {
-		warning += ". The bootstrap error was: " + bootstrapErr
+//
+// A 403 gets its own text. Conductor refused this credential the docs
+// read, so a new sign-in or a second bootstrap cannot help, and saying
+// so sent a deploy key's agent round a loop it could not leave (story
+// 542). Only an administrator's grant changes the answer. That text is
+// the CLI's own and carries none of the response: a refusal body can hold
+// advice of its own (a `recovery` entry), which would put the sign-in loop
+// back (finding 1944). The mcp_bootstrap result keeps the whole refusal.
+func bootstrapGateWarning(bootstrapErr error) string {
+	if bootstrapRefusedForAuthorisation(bootstrapErr) {
+		return "[runos-mcp warning] mcp_bootstrap was refused with HTTP 403: this credential is not authorised to read the RunOS MCP instructions, so this call ran without them. " +
+			"An account administrator can grant this credential read access to the RunOS MCP docs. The mcp_bootstrap result holds the server's full refusal.\n\n"
 	}
-	return warning + ". Fix that (an expired sign-in needs `runos login`), then call mcp_bootstrap again.\n\n"
+	errText := ""
+	if bootstrapErr != nil {
+		errText = ". The bootstrap error was: " + bootstrapErr.Error()
+	}
+	return "[runos-mcp warning] mcp_bootstrap failed on this server, so its instructions were never read and this call ran without them" +
+		errText + ". Fix that (an expired sign-in needs `runos login`), then call mcp_bootstrap again.\n\n"
+}
+
+// bootstrapRefusedForAuthorisation reports whether a bootstrap failure is
+// Conductor's 403. A 401 (expired or missing sign-in), a 5xx and a
+// transport failure are not: each of those can clear on a retry.
+func bootstrapRefusedForAuthorisation(err error) bool {
+	var statusErr *apiStatusError
+	return errors.As(err, &statusErr) && statusErr.statusCode == http.StatusForbidden
 }
 
 // bootstrapRequired reports whether a server category refuses tool calls

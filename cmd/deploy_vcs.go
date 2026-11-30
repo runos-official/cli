@@ -114,14 +114,7 @@ func resolveVcsConfigPath(cfg *deploy.DeployConfig, configFileAbs string) string
 // Sibling to the CLI-deploy code in deploy.go: the two share the verb name
 // but no downstream logic. runDeployVCS is dispatched from runDeploy when
 // the resolved app's deployType is 'vcs'.
-//
-// scopedMode is runDeploy's resolved --scoped / RUNOS_SCOPED=1
-// declaration (story 346, acceptance criterion 6): it gates the
-// follow primitive (S4) and the post-follow network-access read (S5),
-// the only two steps this function performs that the declared-mode
-// rule touches. runDeploy's own caller-side gate already refuses an
-// unpinned app before either VCS dispatch path reaches here.
-func runDeployVCS(svc *deploy.Service, appID, sha, configPath string, allowDirty, follow, skipPrompt, jsonOutput, scopedMode bool, buildArgsCli []deploy.BuildArgCliEntry) error {
+func runDeployVCS(svc *deploy.Service, stateReader *deployStateReader, appID, sha, configPath string, allowDirty, follow, skipPrompt, jsonOutput bool, buildArgsCli []deploy.BuildArgCliEntry) error {
 	// Under --json, every human-readable line (preamble, configPath note,
 	// "Deployment initiated", follow progress, network-access tail) goes
 	// to stderr so stdout stays pure JSON for `jq` / MCP consumers. The
@@ -234,7 +227,7 @@ func runDeployVCS(svc *deploy.Service, appID, sha, configPath string, allowDirty
 		return err
 	}
 	followCtx, followCancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	jobErr := followDeployJob(followCtx, followSvc, resp.JobID, human, scopedMode)
+	_, jobErr := jobs.FollowJobProgressFirst(followCtx, followSvc, resp.JobID, human)
 	followCancel()
 	if inGitHubActions {
 		fmt.Fprintln(human, "::endgroup::")
@@ -247,26 +240,21 @@ func runDeployVCS(svc *deploy.Service, appID, sha, configPath string, allowDirty
 	}
 	fmt.Fprintln(human, "\nDeployment completed successfully!")
 
-	// Network-access tail (mirror the CLI-deploy success path). Finding
-	// 1356 / story 346 S5: skipped in scoped mode -- a minimal
-	// apps.deploy grant may not hold the authority this read needs, and
-	// the sanitized progress contract carries no public-URL field to
-	// justify it. Default mode keeps today's behaviour unchanged. The
-	// public URL also goes into a `::notice::` so it appears in the
-	// GitHub Actions run summary panel, not just buried in the log.
+	// Network-access tail (mirror the CLI-deploy success path), read
+	// from deploy-state. The public URL also goes into a `::notice::` so
+	// it appears in the GitHub Actions run summary panel, not just
+	// buried in the log.
 	publicURL := ""
-	if !scopedMode {
-		networkAccess, err := svc.GetNetworkAccess(appID)
-		if err == nil {
-			for _, access := range networkAccess {
-				if strings.HasPrefix(access.Type, "RUNOS_PUBLIC") {
-					publicURL = access.Link
-					fmt.Fprintf(human, "\nApp available at: %s\n", access.Link)
-					if inGitHubActions {
-						fmt.Fprintf(human, "::notice::App available at %s\n", access.Link)
-					}
-					break
+	networkAccess, err := stateReader.phase().networkAccess(appID)
+	if err == nil {
+		for _, access := range networkAccess {
+			if strings.HasPrefix(access.Type, "RUNOS_PUBLIC") {
+				publicURL = access.Link
+				fmt.Fprintf(human, "\nApp available at: %s\n", access.Link)
+				if inGitHubActions {
+					fmt.Fprintf(human, "::notice::App available at %s\n", access.Link)
 				}
+				break
 			}
 		}
 	}

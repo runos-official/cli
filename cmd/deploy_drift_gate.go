@@ -7,7 +7,6 @@ import (
 	"os"
 
 	"github.com/runos-official/cli/internal/apps"
-	"github.com/runos-official/cli/internal/config"
 )
 
 // preDeployDriftCheck refuses to deploy when the local yaml has diverged
@@ -24,7 +23,10 @@ import (
 // than real local edits. We surface a tailored "migrate via apps pull"
 // recommendation so the user (and any LLM driving the deploy) picks
 // the migration path instead of `--force`-ing onto the legacy shape.
-func preDeployDriftCheck(cfg *config.Config, token, cid, configPath string, force, hasLegacy, jsonOutput bool) error {
+//
+// src is the server state: runos deploy passes its pre-deploy
+// deploy-state phase (story 490).
+func preDeployDriftCheck(src apps.DiffSource, aid, cid, configPath string, force, hasLegacy, jsonOutput bool) error {
 	// Issue 86: under --json, redirect os.Stdout to os.Stderr so the
 	// drift refusal report (header + reconcile hints + printDiffReport)
 	// doesn't pollute the JSON stdout contract. The JSON error envelope
@@ -62,8 +64,7 @@ func preDeployDriftCheck(cfg *config.Config, token, cid, configPath string, forc
 		return fmt.Errorf("pre-deploy gate: %w", err)
 	}
 
-	appsSvc := apps.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
-	report, err := apps.BuildDiffReport(appsSvc, localApp, configPath, cfg.AccountID, cid)
+	report, err := apps.BuildDiffReport(src, localApp, configPath, aid, cid)
 	if err != nil {
 		// I14-B: a 404 from the drift gate's `GET /apps/:id` means the
 		// app id in the local yaml no longer exists server-side (most
@@ -87,7 +88,7 @@ func preDeployDriftCheck(cfg *config.Config, token, cid, configPath string, forc
 		}
 		// Finding 1447: same fail-open shape as the domain-removal
 		// gate's warning (cmd/deploy.go), so it gets the same hint.
-		fmt.Fprintf(os.Stderr, "Warning: pre-deploy drift check failed: %v\n", hintScopedModeOn401Or403(err))
+		fmt.Fprintf(os.Stderr, "Warning: pre-deploy drift check failed: %v\n", err)
 		fmt.Fprintf(os.Stderr, "Proceeding with deploy. Run 'runos apps diff %s' manually to verify.\n", configPath)
 		return nil
 	}
@@ -99,6 +100,11 @@ func preDeployDriftCheck(cfg *config.Config, token, cid, configPath string, forc
 	// `--redact-secrets` opt-in for users who explicitly want the
 	// values rendered for inspection.
 	report.RedactSecrets()
+	// With no other drift the gate prints no report, so say here that
+	// the secret section was not compared by value (story 489).
+	if !report.SecretValuesCompared && !report.HasDrift() {
+		fmt.Fprintf(os.Stderr, "Note: drift check: %s\n", secretValuesNotComparedSentence)
+	}
 	// emitDeletionWarning surfaces server-only fields that a deploy
 	// might clear. The warning is split into two buckets:
 	//   - clearOnOmit: fields the server WILL wipe because they have

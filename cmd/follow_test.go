@@ -17,7 +17,7 @@ import (
 func newFollowTestCmd() *cobra.Command {
 	c := &cobra.Command{Use: "follow"}
 	c.Flags().BoolP("json", "j", false, "")
-	addScopedModeFlag(c)
+	addRetiredScopedFlag(c)
 	return c
 }
 
@@ -32,13 +32,13 @@ func TestRunFollow_JSONKeySet(t *testing.T) {
 	const jobID = "55555555-5555-4555-8555-555555555555"
 
 	cases := []struct {
-		name    string
-		scoped  bool
-		handler http.HandlerFunc
+		name        string
+		viaProgress bool
+		handler     http.HandlerFunc
 	}{
 		{
-			name:   "scoped mode, deploy job, served by the sanitized progress endpoint",
-			scoped: true,
+			name:        "a key's deploy job, served by the progress endpoint",
+			viaProgress: true,
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				if r.URL.Path == "/jobs/"+jobID+"/deployment-progress" {
@@ -49,8 +49,8 @@ func TestRunFollow_JSONKeySet(t *testing.T) {
 			},
 		},
 		{
-			name:   "default mode, served by the general route",
-			scoped: false,
+			name:        "a person's job: progress answers 404, the general route serves it",
+			viaProgress: false,
 			handler: func(w http.ResponseWriter, r *http.Request) {
 				w.Header().Set("Content-Type", "application/json")
 				switch r.URL.Path {
@@ -81,11 +81,6 @@ func TestRunFollow_JSONKeySet(t *testing.T) {
 			c := newFollowTestCmd()
 			if err := c.Flags().Set("json", "true"); err != nil {
 				t.Fatalf("set json flag: %v", err)
-			}
-			if tc.scoped {
-				if err := c.Flags().Set("scoped", "true"); err != nil {
-					t.Fatalf("set scoped flag: %v", err)
-				}
 			}
 
 			origStdout := os.Stdout
@@ -122,25 +117,22 @@ func TestRunFollow_JSONKeySet(t *testing.T) {
 				t.Errorf("status = %v, want %q", doc["status"], "completed")
 			}
 
-			// Story 346 S4 / default mode: the follow primitive is
-			// chosen by the declared mode alone, never probed for. A
-			// scoped follow must never touch the general job/work-item
-			// route; a default follow must never touch the sanitized
-			// progress route.
+			// Story 491: the progress endpoint is read first. When it
+			// serves the follow, the general route is never read; when
+			// its first read answers 404, the general route serves it.
 			progressPath := "/jobs/" + jobID + "/deployment-progress"
 			legacyPath := "/jobs/" + jobID
-			if tc.scoped {
-				for _, p := range paths {
-					if p == legacyPath || p == legacyPath+"/workitems" {
-						t.Errorf("scoped follow must never hit the general job route; paths = %v", paths)
-					}
+			if len(paths) == 0 || paths[0] != progressPath {
+				t.Errorf("the first request must be the progress read; paths = %v", paths)
+			}
+			general := false
+			for _, p := range paths {
+				if p == legacyPath || p == legacyPath+"/workitems" {
+					general = true
 				}
-			} else {
-				for _, p := range paths {
-					if p == progressPath {
-						t.Errorf("default follow must never hit the sanitized progress route; paths = %v", paths)
-					}
-				}
+			}
+			if general == tc.viaProgress {
+				t.Errorf("general route read = %v, want %v; paths = %v", general, !tc.viaProgress, paths)
 			}
 		})
 	}

@@ -19,7 +19,6 @@ import (
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/deploy"
 	"github.com/runos-official/cli/internal/dynacmd"
-	"github.com/runos-official/cli/internal/envfile"
 	"github.com/runos-official/cli/internal/git"
 	"github.com/runos-official/cli/internal/jobs"
 	"github.com/runos-official/cli/internal/services"
@@ -42,7 +41,8 @@ The runos.yaml file should contain at minimum:
     - port: 8080
       standardHttps: true
 
-Optional fields include dockerfile, resource limits, and service dependencies.`,
+Optional fields include dockerfile, resource limits, and service dependencies.
+` + deployDryRunHelp,
 	RunE: runDeploy,
 }
 
@@ -80,7 +80,8 @@ func init() {
 	// server-side (CLI > yaml precedence). Duplicate keys are a hard
 	// error (no implicit last-wins). Objective 40 / story 60.
 	deployCmd.Flags().StringArray("build-arg", nil, "Docker build arg `KEY=VALUE` (repeatable). Merged server-side with runos.yaml buildArgs:; --build-arg wins on conflicts. Duplicate keys within a single invocation are rejected.")
-	addScopedModeFlag(deployCmd)
+	deployCmd.Flags().Bool("dry-run", false, "ask the server what this deploy would change and whether this credential may; uploads and writes nothing (exit 0 permit, 2 refuse, 1 failure; not for VCS deploy)")
+	addRetiredScopedFlag(deployCmd)
 
 	// Add sync subcommand
 	deploySyncCmd.Flags().StringP("config", "c", "runos.yaml", "path to config file")
@@ -100,19 +101,13 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// text to stderr. I7-G regression target.
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	defer func() {
-		if jsonOutput && rerr != nil {
+		// A refused dry run has already printed the server's answer as
+		// the one JSON document.
+		var refused *dryRunRefusedError
+		if jsonOutput && rerr != nil && !errors.As(rerr, &refused) {
 			rerr = emitJSONError(cmd, rerr)
 		}
 	}()
-	// Declared scoped mode (story 346, acceptance criterion 6; CR 26).
-	// The CLI never infers "scoped" from the credential itself -- the
-	// caller states it, with --scoped or RUNOS_SCOPED=1. Unset: every
-	// behavior below is exactly what shipped before this story. Set:
-	// S1-S6 apply, named at each call site below.
-	scopedMode := scopedModeFromFlags(cmd)
-	if scopedMode {
-		fmt.Fprintln(os.Stderr, "scoped mode (--scoped / RUNOS_SCOPED=1): using the app-scoped deploy and follow routes only; drift, domain-removal, dependency/env sync and resource-class safeguards do not run (story 346 S5)")
-	}
 	// Under --json, route every human-readable progress line to stderr
 	// so stdout stays pure JSON (consumable by `jq` on a CI gate).
 	// Pre-fix the preamble ("Deploying ...", "Preparing deployment...",
@@ -186,6 +181,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	flagAllowDirty, _ := cmd.Flags().GetBool("allow-dirty")
 	flagFollow, _ := cmd.Flags().GetBool("follow")
 	flagYes, _ := cmd.Flags().GetBool("yes")
+	flagDryRun, _ := cmd.Flags().GetBool("dry-run")
 
 	// Parse `--build-arg KEY=VALUE` once, here, before any branch (CI
 	// VCS dispatch, laptop VCS dispatch, CLI deploy). Refuses malformed
@@ -200,6 +196,12 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		return err
 	}
 
+	if flagDryRun {
+		if err := refuseDryRunFlags(flagApp, flagSha, flagAllowDirty, flagFollow); err != nil {
+			return err
+		}
+	}
+
 	if flagApp != "" {
 		// CI mode: --app pins the target, no yaml is consulted, so cid must
 		// come from flag/config — yaml fallback is unavailable here.
@@ -207,36 +209,25 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 			return fmt.Errorf("cluster ID required when using --app: pass --cid or set default with 'runos config set cid <cluster-id>'")
 		}
 		svc := deploy.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
-		// Finding 1434 (repeat of 1327/1329): acceptance criterion 6's
-		// DEFAULT MODE clause is "exactly the behaviour before this
-		// story", so the pre-story app-detail read and its two local
-		// refusals (not found; not VCS-shaped) stay in default mode.
-		// Scoped mode alone skips this read: --app IS the pinned VCS
-		// intent for that caller (S1), and S5 allows skipping reads
-		// outside the apps.deploy contract -- the VCS deploy endpoint
-		// still validates the target server-side either way.
-		if !scopedMode {
-			app, err := svc.GetApp(flagApp)
-			if err != nil {
-				// Finding 1447 (repeat of 1435): this read is outside
-				// the minimal deploy grant and this refusal is
-				// terminal -- no later gate runs -- so it is exactly
-				// where an app-scoped key needs the --scoped hint, not
-				// only the four sites finding 1435 originally named.
-				return fmt.Errorf("failed to look up app %s: %w", flagApp, hintScopedModeOn401Or403(err))
-			}
-			if app == nil {
-				return fmt.Errorf("app %s not found on cluster %s", flagApp, cid)
-			}
-			if app.DeployType != "vcs" {
-				return fmt.Errorf("--app is only valid for VCS-deployed apps; %s has deployType=%q", flagApp, app.DeployType)
-			}
+		stateReader := newDeployStateReader(svc, cfg.GetAPIURL(), token)
+		// Finding 1434: the app read (deploy-state, story 490) and its
+		// two local refusals (not found; not VCS-shaped) run for every
+		// credential, before the VCS deploy request.
+		app, err := stateReader.phase().appShow(flagApp)
+		if err != nil {
+			return fmt.Errorf("failed to look up app %s: %w", flagApp, err)
+		}
+		if app == nil {
+			return fmt.Errorf("app %s not found on cluster %s", flagApp, cid)
+		}
+		if app.DeployType != "vcs" {
+			return fmt.Errorf("--app is only valid for VCS-deployed apps; %s has deployType=%q", flagApp, app.DeployType)
 		}
 		cmd.SilenceUsage = true
 		// CI mode: no yaml on disk, so we don't auto-derive configPath here.
 		// Conductor falls back to whatever the AppDocument has stored
 		// (typically set by an earlier laptop deploy that DID send it).
-		return runDeployVCS(svc, flagApp, flagSha, "", flagAllowDirty, flagFollow, flagYes, jsonOutput, scopedMode, buildArgsCli)
+		return runDeployVCS(svc, stateReader, flagApp, flagSha, "", flagAllowDirty, flagFollow, flagYes, jsonOutput, buildArgsCli)
 	}
 
 	// Load deploy config
@@ -292,48 +283,44 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		return fmt.Errorf("cluster ID required: pass --cid, run 'runos config set cid <cluster-id>', or include cid: in %s", configPath)
 	}
 
+	if flagDryRun {
+		if err := refuseDryRunConfig(deployConfig); err != nil {
+			return err
+		}
+	}
+
 	// Validate AID
 	if err := deploy.ValidateAID(deployConfig.AID, cfg.AccountID); err != nil {
 		return err
 	}
 
 	svc := deploy.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
-
-	// Scoped mode S1/S2 (story 346): refuse locally, with zero
-	// requests, for every shape the app-scoped routes structurally
-	// cannot serve. Placed before the deployType-inference GetApp call
-	// and the FindAppByName lookup below so scoped mode never reaches
-	// either: an empty ID short-circuits the "app already exists?"
-	// check further down, and a non-empty DeployType short-circuits
-	// the inference block immediately below.
-	if scopedMode {
-		if err := validateScopedDeployTarget(deployConfig, configPath); err != nil {
-			return err
-		}
-	}
+	// Story 490: every read of the app's state before the preparation
+	// comes from one deploy-state answer (preDeploy); the reads after the
+	// upload or the follow take a second one (postDeploy).
+	stateReader := newDeployStateReader(svc, cfg.GetAPIURL(), token)
+	preDeploy := stateReader.phase()
 
 	// Laptop VCS path: if the loaded runos.yaml is for a VCS app, branch into
 	// the VCS flow. We trust deployConfig.DeployType when present (set by
 	// `apps pull` or a previous deploy); otherwise fall back to the server.
 	deployType := deployConfig.DeployType
-	// Finding 1434 (repeat of 1327/1329): acceptance criterion 6's
-	// DEFAULT MODE clause is "exactly the behaviour before this
-	// story", so a failed or denied lookup here keeps the pre-story
-	// tolerant form -- deployType stays empty and the deploy proceeds
-	// down the CLI-upload path -- rather than refusing. This block is
-	// unreachable in scoped mode: validateScopedDeployTarget above
-	// already required an explicit DeployType, so deployType is never
-	// "" here when scopedMode is true.
+	// Finding 1434: a failed or denied lookup here keeps the tolerant
+	// form -- deployType stays empty and the deploy proceeds down the
+	// CLI-upload path -- rather than refusing.
 	if deployType == "" && deployConfig.ID != "" {
-		if app, err := svc.GetApp(deployConfig.ID); err == nil && app != nil {
+		if app, err := preDeploy.appShow(deployConfig.ID); err == nil && app != nil {
 			deployType = app.DeployType
 		}
 	}
 
 	if deployType == "vcs" {
+		if flagDryRun {
+			return errNoVCSDryRun
+		}
 		cmd.SilenceUsage = true
 		configPathForServer := resolveVcsConfigPath(deployConfig, configPath)
-		return runDeployVCS(svc, deployConfig.ID, flagSha, configPathForServer, flagAllowDirty, flagFollow, flagYes, jsonOutput, scopedMode, buildArgsCli)
+		return runDeployVCS(svc, stateReader, deployConfig.ID, flagSha, configPathForServer, flagAllowDirty, flagFollow, flagYes, jsonOutput, buildArgsCli)
 	}
 
 	// CLI-deploy guard: the VCS-only flags must not silently no-op here.
@@ -382,197 +369,69 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// (port:, domain:, standardHttps:) that the server has migrated away from.
 	force, _ := cmd.Flags().GetBool("force")
 	hasLegacy := deploy.HasLegacyFields(deployConfig)
-	// Scoped mode S5 (story 346): none of the three pre-deploy gates
-	// below, nor the pre-deploy sync that follows them, are part of the
-	// published apps.deploy contract (articles 992, 993) -- they read
-	// app detail, dependencies, env vars and account-wide domains, any
-	// of which a minimal scoped grant may not hold. The one stderr
-	// notice printed when scopedMode was resolved above already told
-	// the caller these are skipped; a second deploy from the same
-	// checkout (finding 1390's exact repro) now succeeds, since the
-	// cli-archives read preDeployCodeDriftCheck used to make is one of
-	// the reads skipped here.
-	var preDeploySync *syncResult
-	if !scopedMode {
-		if err := preDeployDriftCheck(cfg, token, cid, configPath, force, hasLegacy, jsonOutput); err != nil {
-			// We've already printed the diff + reconcile/migrate hints to
-			// stdout (or stderr under --json). Cobra's default behaviour is
-			// to dump command usage on any returned error, which here is
-			// just visual noise on top of an already-rich refusal output.
-			cmd.SilenceUsage = true
-			cmd.SilenceErrors = true
-			return hintScopedModeOn401Or403(err)
-		}
-		// Code drift gate: did anyone deploy via console / CI between this
-		// directory's last pull (or last deploy) and now? If so, refuse so
-		// the user can pull-and-rebase before overwriting upstream code.
-		if err := preDeployCodeDriftCheck(cfg, token, cid, configPath, force, jsonOutput); err != nil {
-			cmd.SilenceUsage = true
-			cmd.SilenceErrors = true
-			return hintScopedModeOn401Or403(err)
-		}
-		// Domain-removal gate (I2-4e): if the local yaml drops a `domain:`
-		// or `servicePortMappings[].domains[].fqdn` that the server still
-		// has attached to this app, conductor's reconciler will silently
-		// remove the mapping (along with any provider-managed DNS record).
-		// Prompt the user before proceeding. Auto-skipped when stdin is
-		// not a terminal (CI), --yes is set, or --force is set.
-		if err := preDeployDomainRemovalGate(svc, deployConfig, force, flagYes); err != nil {
-			cmd.SilenceUsage = true
-			cmd.SilenceErrors = true
-			return hintScopedModeOn401Or403(err)
-		}
-
-		// Pre-deploy sync: pulls server-side env vars DOWN into the local files
-		// so the deploy body the CLI POSTs reflects whatever the console (or a
-		// teammate) set since the last local refresh. Local-wins merge:
-		//
-		//   - Server-only keys: added to the local file. Captured in
-		//     preDeploySync.{secret,env}LocalMissingServerHas so warnLocalDeletions
-		//     can flag the case-E surprise at end of deploy: the user *deleted*
-		//     a key locally and this pull silently re-added it, so the deploy
-		//     also re-pushed it (deploy never deletes server keys; `runos apps
-		//     sync` is the replace-all verb that does).
-		//   - Same key, different value: local kept verbatim. The deploy that
-		//     follows then pushes the local value, replacing the server's. This
-		//     is the dominant path (every version bump) and is correctly
-		//     silent — the user edited a value, deploy pushed it, no surprise
-		//     to surface.
-		//
-		// Error return here is reserved for actual I/O failures (file write
-		// errors); divergence between local and server is no longer an error.
-		var syncErr error
-		preDeploySync, syncErr = syncAppState(svc, deployConfig, configPath, cid)
-		if syncErr != nil {
-			fmt.Fprintf(os.Stderr, "Warning: pre-deploy sync failed: %v\n", syncErr)
+	// A dry run asks the server only when it reports decideOnly; the
+	// check comes first, before any gate output.
+	if flagDryRun {
+		if err := requireDecideOnly(preDeploy, deployConfig.ID); err != nil {
+			return err
 		}
 	}
-
-	// Surface a one-line nudge for users still on the pre-multi-yaml env
-	// layout (.runos.<cid>.env). The fallback that loaded that file
-	// silently was removed when multi-yaml support landed because two
-	// apps in the same cluster + directory would silently share env vars.
-	deploy.WarnLegacyEnv(configDir, deployConfig, cid)
-
-	// Load env vars from both env files AFTER sync so remote changes are
-	// included. Two parallel sources:
-	//  - secret env file (.runos.{cid}.{id}.env): sensitive, gitignored;
-	//    populates customSecretEnvVars and lands in the K8s Secret.
-	//  - plain env file (runos.{cid}.{id}.config.env): committed to VCS;
-	//    populates customEnvVars and lands in the K8s ConfigMap.
-	envPaths, envConfigChanged := deploy.ResolveEnvFiles(configDir, deployConfig, cid)
-	// Fail loud if the yaml explicitly names an env/secretEnv file that
-	// doesn't exist. preDeploySync ran above, so a fresh checkout whose
-	// file is reconstructable from server state already has it on disk by
-	// now; a path still missing here is an operator typo that would
-	// otherwise ship EMPTY env (e.g. silently disabling an app's IP
-	// allowlist). Auto-derived defaults stay exempt (placeholder written
-	// post-deploy). Checked before SaveConfig so we don't persist on error.
-	if err := deploy.VerifyExplicitEnvFiles(envPaths); err != nil {
+	// The three pre-deploy gates below and the pre-deploy sync run for
+	// every credential: since story 490 they read deploy-state, which
+	// the deploy action authorises (story 491).
+	if err := preDeployDriftCheck(preDeploy, cfg.AccountID, cid, configPath, force, hasLegacy, jsonOutput); err != nil {
+		// We've already printed the diff + reconcile/migrate hints to
+		// stdout (or stderr under --json). Cobra's default behaviour is
+		// to dump command usage on any returned error, which here is
+		// just visual noise on top of an already-rich refusal output.
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
 		return err
 	}
-	if envConfigChanged {
-		if err := deploy.SaveConfig(configPath, deployConfig); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: failed to update config with env paths: %v\n", err)
+	// Code drift gate: did anyone deploy via console / CI between this
+	// directory's last pull (or last deploy) and now? If so, refuse so
+	// the user can pull-and-rebase before overwriting upstream code.
+	if err := preDeployCodeDriftCheck(preDeploy, cid, configPath, force, jsonOutput); err != nil {
+		cmd.SilenceUsage = true
+		cmd.SilenceErrors = true
+		return err
+	}
+	// Domain-removal gate (I2-4e): if the local yaml drops a `domain:`
+	// or `servicePortMappings[].domains[].fqdn` that the server still
+	// has attached to this app, conductor's reconciler will silently
+	// remove the mapping (along with any provider-managed DNS record).
+	// Prompt the user before proceeding. Auto-skipped when stdin is
+	// not a terminal (CI), --yes is set, or --force is set. A dry run
+	// shows no prompt: the server's change list names a domain removal.
+	if !flagDryRun {
+		if err := preDeployDomainRemovalGate(preDeploy, deployConfig, force, flagYes); err != nil {
+			cmd.SilenceUsage = true
+			cmd.SilenceErrors = true
+			return err
 		}
 	}
-	customSecretEnvVars, err := deploy.LoadEnvFile(envPaths.Secret)
-	if err != nil {
-		return fmt.Errorf("failed to load secret env file: %w", err)
-	}
-	if err := envfile.Validate(customSecretEnvVars); err != nil {
-		return fmt.Errorf("%s: %w", filepath.Base(envPaths.Secret), err)
-	}
-	if customSecretEnvVars != nil {
-		deployConfig.CustomSecretEnvVars = customSecretEnvVars
-	}
-	customEnvVars, err := deploy.LoadEnvFile(envPaths.Plain)
-	if err != nil {
-		return fmt.Errorf("failed to load env file: %w", err)
-	}
-	if err := envfile.Validate(customEnvVars); err != nil {
-		return fmt.Errorf("%s: %w", filepath.Base(envPaths.Plain), err)
-	}
-	if customEnvVars != nil {
-		deployConfig.CustomEnvVars = customEnvVars
-	}
 
-	// Pre-flight conflict check. The conductor enforces this server-side
-	// (and refuses the deploy with a 400), but failing fast on the client
-	// keeps the error closer to the user's edit.
-	if conflicts := envKeyConflicts(customSecretEnvVars, customEnvVars); len(conflicts) > 0 {
-		return fmt.Errorf(
-			"env-var keys appear in both %s and %s: %s. "+
-				"Move each key to exactly one file (typically secret values stay in the .env file, plain values move to the .config.env file).",
-			filepath.Base(envPaths.Secret), filepath.Base(envPaths.Plain), strings.Join(conflicts, ", "),
-		)
+	// A dry run builds the same body with every local write kept in
+	// memory, then asks for the decision instead of preparing.
+	files := diskFiles()
+	if flagDryRun {
+		files = memoryFiles()
 	}
-
-	// Plain-side platform-claimed names: hard refusal. A `DATABASE_URL=...`
-	// committed to VCS while the platform also injects one is silently
-	// ignored at runtime (the requires-merge wins) and is the kind of
-	// "looks right, totally wrong" trap that quietly persists in Git
-	// history. The secret-side equivalent is harmless (apps_pull writes
-	// it there and the merge re-runs on every deploy).
-	if collisions := deployRequiresEnvCollisions(deployConfig, customEnvVars); len(collisions) > 0 {
-		names := make([]string, 0, len(collisions))
-		for _, c := range collisions {
-			names = append(names, fmt.Sprintf("%s (claimed by requires.%s.env.%s)", c.EnvVar, c.Alias, c.Field))
-		}
-		return fmt.Errorf(
-			"plain env file %s contains platform-claimed names: %s. "+
-				"These are injected by the platform from the linked service's credentials, "+
-				"so a hand-authored value would be ignored at runtime and committed to VCS by mistake. "+
-				"Remove them from %s (the platform-injected values land in the secret file %s automatically).",
-			filepath.Base(envPaths.Plain), strings.Join(names, ", "),
-			filepath.Base(envPaths.Plain), filepath.Base(envPaths.Secret),
-		)
-	}
-
-	// Detect names in the local secret env file that the platform claims
-	// via requires.<alias>.env (DATABASE_URL, REDIS_HOST, etc.). These
-	// are NOT a problem on the secret side: apps_pull legitimately writes
-	// them so the local file matches the K8s Secret, and they self-sync
-	// across deploys. We track them here only to filter the post-deploy
-	// "got merged back" warning below — for platform-claimed keys, the
-	// re-merge is the design, not a deletion that didn't take effect.
-	// (The plain-side equivalent — committing platform-claimed credentials
-	// to VCS — is a real footgun, but conductor's secret/plain conflict
-	// gate hard-refuses that on push so we don't need a CLI-side warning
-	// for it.)
-	requiresEnvCollisions := deployRequiresEnvCollisions(deployConfig, customSecretEnvVars)
-
-	// Resolve the build context now (cheap, just filepath.Join + os.Stat) so
-	// we can show it in the confirm prompt. Defaults to the yaml's own
-	// directory (configDir); when the yaml lives in a per-app subdirectory
-	// and the source code is at the project root, the user sets
-	// sourceDir: ".." so the tarball walks the right tree.
-	archiveRoot, err := deploy.ResolveArchiveRoot(configDir, deployConfig.SourceDir)
+	body, err := buildDeployBody(files, preDeploy, deployConfig, configPath, cid, buildArgsCli)
 	if err != nil {
-		return fmt.Errorf("invalid sourceDir: %w", err)
+		return err
 	}
-	// I27-Y pre-flight: the dockerfile lives at <archiveRoot>/<dockerfile>
-	// on the build server (BuildKit's --opt filename is relative to the
-	// archive root). A misconfigured field (typo, or path relative to the
-	// yaml's own dir instead of sourceDir) used to silently upload and
-	// fail server-side with `failed to read dockerfile: open <name>: no
-	// such file or directory`. Validate locally before any network call.
-	dockerfileAbs, err := deploy.ResolveDockerfilePath(archiveRoot, deployConfig.Dockerfile)
-	if err != nil {
-		return fmt.Errorf("invalid dockerfile: %w", err)
+	if flagDryRun {
+		return runDeployDryRun(cmd, svc, deployConfig, jsonOutput)
 	}
-	// I27-G: warn when the final stage runs upstream nginx as root, or as
-	// non-root with the stock port-80 config. Non-blocking.
-	if hint := deploy.NginxDockerfileHint(dockerfileAbs); hint != "" {
-		fmt.Fprintln(os.Stderr, hint)
-	}
+	preDeploySync, envPaths := body.preDeploySync, body.envPaths
 
 	// Confirmation gate: shows the user what's about to be deployed and
 	// requires explicit y/yes before any work begins. Auto-skipped when
 	// stdin is not a terminal (CI / piped input) or when --yes is set.
 	// Last chance to catch "ran in the wrong tab" / "wrong cluster" before
 	// we kick off prepare-deployment + tarball + upload.
-	if err := confirmDeploy(buildCLIDeploySummary(deployConfig.App, cid, cfg.AccountID, archiveRoot), flagYes); err != nil {
+	if err := confirmDeploy(buildCLIDeploySummary(deployConfig.App, cid, cfg.AccountID, body.archiveRoot), flagYes); err != nil {
 		cmd.SilenceUsage = true
 		cmd.SilenceErrors = true
 		return err
@@ -580,42 +439,10 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 
 	progress("Deploying %s...\n", deployConfig.App)
 
-	// Load secretFiles[].local file bytes (base64-encoded) into each
-	// entry's Content field so PrepareDeployment's marshal carries the
-	// conductor's expected wire shape `{filename, mountPath, content}`.
-	// Conductor R2 wires the receive + orchestration end-to-end via the
-	// new "Apply user secret files" step (update-only); without this
-	// CLI-side load the wire body has only filename + mountPath and
-	// the conductor's normalizeYaml treats the entries as malformed.
-	// First-deploy users still need apps_secret-files_update because
-	// the orchestration step is update-only. Regression target: I10-K
-	// CLI half (wire-side flip).
-	if err := deployConfig.LoadSecretFileContents(configDir); err != nil {
-		return fmt.Errorf("failed to load secret file contents: %w", err)
-	}
-
-	// Attach the parsed --build-arg list (validated earlier) to the
-	// deploy config so PrepareDeployment marshals it into the request
-	// body under `buildArgsCli`. The yaml's `buildArgs:` map ships in
-	// the same body under `buildArgs`; conductor merges + applies
-	// CLI > yaml precedence server-side. omitempty on BuildArgsCli
-	// keeps argless deploys byte-equivalent to the pre-feature shape.
-	if len(buildArgsCli) > 0 {
-		deployConfig.BuildArgsCli = buildArgsCli
-	}
-
 	// Prepare deployment.
 	progress("Preparing deployment...\n")
-	prepResp, err := prepareDeployment(svc, deployConfig, scopedMode)
+	prepResp, err := prepareDeployment(svc, deployConfig)
 	if err != nil {
-		if !scopedMode {
-			// Finding 1435: this is the one required default-mode
-			// addition in acceptance criterion 6 -- a 401/403 from the
-			// broad preparation route names --scoped as the fix.
-			// Scoped mode already declared itself; its own refusals go
-			// through deploy.ExplainAppScopedPrepareRefusal instead.
-			err = hintScopedModeOn401Or403(err)
-		}
 		return fmt.Errorf("failed to prepare deployment: %w", err)
 	}
 
@@ -666,7 +493,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 
 	// Create tarball
 	progress("Creating archive...\n")
-	tarball, err := deploy.CreateTarball(archiveRoot)
+	tarball, err := createDeployTarball(body.archiveRoot)
 	if err != nil {
 		return fmt.Errorf("failed to create archive: %w", err)
 	}
@@ -685,6 +512,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	}
 
 	progress("Upload complete.\n")
+	postDeploy := stateReader.phase()
 
 	// Record the upload anchor and the archive fingerprint so the next
 	// deploy, pull and apps diff can compare against this deploy. The
@@ -693,15 +521,6 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// works because the archive uploaded); --follow rolls them back when
 	// the build fails.
 	sourceRecord := recordDeploySource(configDir, cid, deployConfig.ID, sourceVersionFromPrepare(prepResp), sourceFingerprint)
-
-	// Finding 1356 / story 346 S5: whether every read beyond the
-	// deploy and follow requests themselves must be skipped. Scoped
-	// mode is declared up front (scopedModeFromFlags above), not
-	// inferred from the follow outcome: a minimal apps.deploy grant
-	// may be all this credential holds, in both fire-and-forget mode
-	// (nothing follows at all) and --follow mode (the strict
-	// progress-only primitive is used, never the general route).
-	viaScopedProgress := scopedMode
 
 	printHumanDeploySummary := func() {
 		fmt.Printf("\nDeployment initiated:\n")
@@ -787,7 +606,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 			return err
 		}
 		followCtx, followCancel := context.WithTimeout(context.Background(), 30*time.Minute)
-		followErr := followDeployJob(followCtx, followSvc, prepResp.JobID, followWriter, scopedMode)
+		_, followErr := jobs.FollowJobProgressFirst(followCtx, followSvc, prepResp.JobID, followWriter)
 		followCancel()
 		if followErr != nil {
 			sourceRecord.rollback()
@@ -798,33 +617,24 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		// Retry any service yaml writes that 404'd at prepare-time
 		// because the conductor's service-create work was still async.
 		// By the time --follow returns success the resources have
-		// settled, so the show endpoint should be 200. Always a no-op
-		// when the app-scoped preparation route was used, since that
-		// route never creates a service inline.
+		// settled, so the show endpoint should be 200.
 		retryDeferredServiceYAMLs(cfg, configDir, cid, freshSvcResult.deferred, humanOut)
 
-		if !viaScopedProgress {
-			// I2-1d: AppDocument is settled now, so it's safe to fetch
-			// the synthesized RRC and stamp it on the local yaml
-			// without racing the deploy job's writes. Finding 1356:
-			// skipped when the sanitized progress endpoint served the
-			// follow -- a minimal apps.deploy grant may not hold the
-			// app-detail-read authority this needs, and the plan
-			// reserves this tail for the credential shapes that keep
-			// their full, pre-existing authority.
-			stampSynthesizedResources(svc, deployConfig, configPath, humanOut)
+		// I2-1d: AppDocument is settled now, so it's safe to fetch the
+		// synthesized RRC and stamp it on the local yaml without racing
+		// the deploy job's writes. Both reads come from deploy-state.
+		stampSynthesizedResources(postDeploy, deployConfig, configPath, humanOut)
 
-			appID := prepResp.AppID
-			if appID == "" {
-				appID = prepResp.OSID
-			}
-			networkAccess, err := svc.GetNetworkAccess(appID)
-			if err == nil {
-				for _, access := range networkAccess {
-					if strings.HasPrefix(access.Type, "RUNOS_PUBLIC") {
-						fmt.Fprintf(humanOut, "\nApp available at: %s\n", access.Link)
-						break
-					}
+		appID := prepResp.AppID
+		if appID == "" {
+			appID = prepResp.OSID
+		}
+		networkAccess, err := postDeploy.networkAccess(appID)
+		if err == nil {
+			for _, access := range networkAccess {
+				if strings.HasPrefix(access.Type, "RUNOS_PUBLIC") {
+					fmt.Fprintf(humanOut, "\nApp available at: %s\n", access.Link)
+					break
 				}
 			}
 		}
@@ -843,14 +653,9 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// conductor PATCH/build orchestration is async and a GET issued
 	// here would race the server-side write. Users who want the
 	// server-applied defaults (clusterDomainId, requires.config,
-	// requires.env) on disk should run apps_pull. Finding 1356: skipped
-	// when the sanitized progress endpoint served the follow, for the
-	// same minimal-grant reason as the tail above -- GetAppSecretEnvVars
-	// is the widest of the reads this sync performs.
-	if !viaScopedProgress {
-		if _, err := syncAppState(svc, deployConfig, configPath, cid); err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: post-deploy sync failed: %v\n", err)
-		}
+	// requires.env) on disk should run apps_pull.
+	if _, err := syncAppState(diskFiles(), postDeploy, deployConfig, configPath, cid, keepYAMLIDs); err != nil {
+		fmt.Fprintf(os.Stderr, "Warning: post-deploy sync failed: %v\n", err)
 	}
 
 	// I2-1d: stamp the synthesised resource class on the local yaml.
@@ -864,10 +669,9 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// the conductor's write before the deploy job touches
 	// the AppDocument); --follow waits for terminal state and runs
 	// later in the success branch instead. This pre-block path keeps
-	// the env / requires sync ordering identical to before. Story 346
-	// S5: also skipped in scoped mode, fire-and-forget or not.
-	if !flagFollow && !scopedMode {
-		stampSynthesizedResources(svc, deployConfig, configPath, humanOut)
+	// the env / requires sync ordering identical to before.
+	if !flagFollow {
+		stampSynthesizedResources(postDeploy, deployConfig, configPath, humanOut)
 	}
 
 	// Last thing printed: any local-env vs server-env warnings, ordered
@@ -884,8 +688,8 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// so warning the user about them is just noise. Reported per-side
 	// because the two files (.runos.{cid}.{id}.env and
 	// runos.{cid}.{id}.config.env) are independent.
-	requiresEnvNames := make(map[string]bool, len(requiresEnvCollisions))
-	for _, c := range requiresEnvCollisions {
+	requiresEnvNames := make(map[string]bool, len(body.requiresEnvCollisions))
+	for _, c := range body.requiresEnvCollisions {
 		requiresEnvNames[c.EnvVar] = true
 	}
 	if preDeploySync != nil {
@@ -896,43 +700,31 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	return nil
 }
 
-// prepareDeployment calls the app-scoped or broad preparation route
+// prepareDeployment calls the preparation route that the target selects
 // and validates the response's target and expiry before returning it.
 //
-// Route selection (story 346, acceptance criterion 6, DECLARED SCOPED
-// MODE; CR 26): the caller declares scoped mode (scopedMode, resolved
-// by scopedModeFromFlags in runDeploy) rather than the CLI inferring
-// it from the credential or the request shape -- the earlier
-// heuristic (an app id on disk plus every requires entry already
-// linked) broke legacy redeploys (findings 1326, 1352, 1389) and still
-// silently widened the request for a scoped credential whenever a
-// requires entry lacked an id (finding 1408, inverted). Scoped mode
-// always calls the app-scoped route and never falls back to the
-// broad one, no matter how it refuses (S2): runDeploy's caller-side
-// gate already refused locally, with zero requests, for every shape
-// the app-scoped route cannot serve that this function could detect
-// without a read of its own (an unpinned app, a requires entry with
-// no id). A refusal that reaches the server anyway (a resize/
-// reconfigure attempt, a missing cluster build configuration, or any
-// other) is final and explained with deploy.ExplainAppScopedPrepareRefusal.
-// Default mode (scopedMode false) always calls the broad route,
-// exactly as it did before this story.
+// Route selection (story 491, ruling S2): an app id known from --app or
+// the yaml selects the app's own route, POST /apps/:id/prepare-cli-
+// deployment; no app id selects the broad, cluster-scoped route, which
+// alone can create an app. The credential never selects the route, and
+// a refusal from either route is final: no fallback to the other one.
+// A refusal of the app's own route is explained with
+// deploy.ExplainAppPrepareRefusal, with the server's text first.
 //
-// Target validation (findings 1328/1354/1391, kept in both modes per
-// S6): refuses before any local state is written, the archive is
-// read, or anything is uploaded, when the response names a different
-// app than this request's own target, is missing a field handbook 992
-// guarantees, or is already past its own expiry. The server is
-// authoritative for request-side conflicts (handbook 992's 403
-// authz.conflicting_target); this is the response-side half the plan's
-// "Immutable target" section separately requires.
-func prepareDeployment(svc *deploy.Service, deployConfig *deploy.DeployConfig, scopedMode bool) (*deploy.PrepareResponse, error) {
+// Target validation (findings 1328/1354/1391): refuses before any local
+// state is written, the archive is read, or anything is uploaded, when
+// the response names a different app than this request's own target,
+// is missing a field handbook 992 guarantees, or is already past its
+// own expiry. The server is authoritative for request-side conflicts
+// (handbook 992's 403 authz.conflicting_target); this is the
+// response-side half.
+func prepareDeployment(svc *deploy.Service, deployConfig *deploy.DeployConfig) (*deploy.PrepareResponse, error) {
 	var prepResp *deploy.PrepareResponse
 	var err error
-	if scopedMode {
+	if deployConfig.ID != "" {
 		prepResp, err = svc.PrepareExistingAppDeployment(deployConfig.ID, deployConfig)
 		if err != nil {
-			return nil, deploy.ExplainAppScopedPrepareRefusal(err)
+			return nil, deploy.ExplainAppPrepareRefusal(err)
 		}
 	} else {
 		prepResp, err = svc.PrepareDeployment(deployConfig)
@@ -1200,116 +992,6 @@ func isAPINotFound(err error) bool {
 	return false
 }
 
-// syncResult holds what changed during a sync operation
-type syncResult struct {
-	deps          []deploy.AppDependency
-	secretEnvVars map[string]string
-	envVars       map[string]string
-	// secretLocalMissingServerHas / envLocalMissingServerHas are the lists of
-	// env-var names the server has stored that the local file did NOT have
-	// at the moment syncAppState read it. The merge step re-introduces
-	// these into the local file (deploy's env handling is additive), so a
-	// user who deleted them from the file and re-deployed will silently
-	// see the values come back. Surfaced to the caller so a post-deploy
-	// warning can tell the user to use `runos apps sync` (replace-all) for
-	// actual deletions.
-	secretLocalMissingServerHas []string
-	envLocalMissingServerHas    []string
-}
-
-// syncAppState syncs dependencies and env vars from the deployed app state.
-// It updates the config and env file in place. Returns a result for summary printing.
-func syncAppState(svc *deploy.Service, deployConfig *deploy.DeployConfig, configPath, cid string) (*syncResult, error) {
-	if deployConfig.ID == "" {
-		return nil, nil
-	}
-
-	configDir := filepath.Dir(configPath)
-	result := &syncResult{}
-
-	// Fetch and sync dependencies. 404 is the first-deploy ordering case
-	// (the AppDocument hasn't been minted yet); the upcoming
-	// PrepareDeployment will create it, so the empty result is correct
-	// and the warning was just noise (I3-D).
-	deps, err := svc.GetAppDependencies(deployConfig.ID)
-	if err != nil {
-		if !isAPINotFound(err) {
-			// Finding 1447: same fail-open shape as the other
-			// preflight-read warnings, so it gets the same hint.
-			fmt.Fprintf(os.Stderr, "Warning: failed to fetch dependencies: %v\n", hintScopedModeOn401Or403(err))
-		}
-	} else {
-		result.deps = deps
-		if deps != nil && deployConfig.Requires != nil {
-			for _, dep := range deps {
-				if req, ok := deployConfig.Requires[dep.Name]; ok {
-					if req.Type == dep.Type {
-						req.ID = dep.ID
-						deployConfig.Requires[dep.Name] = req
-					}
-				}
-			}
-		}
-	}
-
-	// Fetch and sync env vars from both sources. Each side merges
-	// independently with its corresponding local file so the merge is
-	// surgical: a key in the secret Secret stays in .runos.{cid}.{id}.env
-	// and a key in the plain ConfigMap stays in
-	// runos.{cid}.{id}.config.env.
-	envPaths, _ := deploy.ResolveEnvFiles(configDir, deployConfig, cid)
-
-	// Secret side. Same 404-is-fine-on-first-deploy treatment as the
-	// dependencies fetch above (I3-D).
-	if secretEnvVars, err := svc.GetAppSecretEnvVars(deployConfig.ID); err != nil {
-		if !isAPINotFound(err) {
-			fmt.Fprintf(os.Stderr, "Warning: failed to fetch secret env vars: %v\n", hintScopedModeOn401Or403(err))
-		}
-	} else {
-		result.secretEnvVars = secretEnvVars
-		if len(secretEnvVars) > 0 {
-			path := envPaths.Secret
-			if path == "" {
-				deployConfig.SecretEnv = deploy.DefaultSecretEnvFilename(cid, deployConfig.ID)
-				path = filepath.Join(configDir, deployConfig.SecretEnv)
-			}
-			missing, mergeErr := mergeServerEnvIntoLocalFile(path, secretEnvVars, deployConfig.SecretEnv, "secret env vars")
-			if mergeErr != nil {
-				return result, mergeErr
-			}
-			result.secretLocalMissingServerHas = missing
-		}
-	}
-
-	// Plain side. Same 404 suppression (I3-D).
-	if envVars, err := svc.GetAppEnvVars(deployConfig.ID); err != nil {
-		if !isAPINotFound(err) {
-			fmt.Fprintf(os.Stderr, "Warning: failed to fetch env vars: %v\n", hintScopedModeOn401Or403(err))
-		}
-	} else {
-		result.envVars = envVars
-		if len(envVars) > 0 {
-			path := envPaths.Plain
-			if path == "" {
-				deployConfig.Env = deploy.DefaultEnvFilename(cid, deployConfig.ID)
-				path = filepath.Join(configDir, deployConfig.Env)
-			}
-			missing, mergeErr := mergeServerEnvIntoLocalFile(path, envVars, deployConfig.Env, "env vars")
-			if mergeErr != nil {
-				return result, mergeErr
-			}
-			result.envLocalMissingServerHas = missing
-		}
-	}
-
-	// Save config
-	if err := deploy.SaveConfig(configPath, deployConfig); err != nil {
-		return result, fmt.Errorf("failed to save config: %w", err)
-	}
-
-	return result, nil
-}
-
 // sourceVersionFromPrepare picks the identifier to record in the
 // per-app .runos-source-version sidecar after a successful upload.
 // The id we want is the cliUploadID, the same string conductor returns
@@ -1328,196 +1010,6 @@ func sourceVersionFromPrepare(resp *deploy.PrepareResponse) string {
 	return resp.JobID
 }
 
-// preDeployCodeDriftCheck refuses to deploy when the server has had
-// CLI deploys after the cliUploadID recorded in the per-app sidecar
-// file. The sidecar is written by `apps pull --code` and by every
-// successful deploy, so its presence means "this directory was based
-// on archive X". If newer archives exist on the server, deploying
-// would overwrite whatever those archives shipped (most likely a
-// teammate's deploy or a console-side push) with this directory's
-// source.
-//
-// No sidecar = no baseline = skip silently. The check costs one API
-// call (ListCliArchives). Pass force=true to bypass.
-//
-// This gate is fail-closed: if the archive listing API errors, we
-// refuse the deploy. The deploy itself does NOT recheck for upstream
-// archives, so a fail-open here would silently let through the very
-// thing this gate exists to prevent (overwriting a teammate's deploy).
-// Pass --force to deploy anyway when the API is genuinely unavailable.
-func preDeployCodeDriftCheck(cfg *config.Config, token, cid, configPath string, force, jsonOutput bool) error {
-	// Issue 86: under --json the drift refusal report must not pollute
-	// stdout (CI consumers pipe stdout into jq). Redirect os.Stdout to
-	// os.Stderr for the duration so every existing fmt.Print* call here
-	// lands on stderr; the JSON error envelope still goes to stdout via
-	// the runDeploy defer'd emitJSONError path.
-	if jsonOutput {
-		origStdout := os.Stdout
-		os.Stdout = os.Stderr
-		defer func() { os.Stdout = origStdout }()
-	}
-	localApp, err := apps.LoadLocalApp(configPath)
-	if err != nil || localApp.ID == "" {
-		// Yaml unparseable or fresh: same fail-open behaviour as
-		// preDeployDriftCheck (no baseline to compare against).
-		return nil
-	}
-
-	appsSvc := apps.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
-	status, err := apps.ComputeCodeVersionStatus(appsSvc, cid, localApp.ID, filepath.Dir(configPath))
-	if err != nil {
-		if force {
-			// Finding 1447: --force makes this branch fail-open, the
-			// same shape as the other warning-only preflight reads.
-			fmt.Fprintf(os.Stderr, "Warning: pre-deploy code drift check failed: %v\n", hintScopedModeOn401Or403(err))
-			fmt.Fprintln(os.Stderr, "--force was passed, proceeding with deploy.")
-			return nil
-		}
-		return fmt.Errorf("pre-deploy code drift check failed: %w (pass --force to deploy without checking)", err)
-	}
-	if status == nil {
-		// No baseline (config-only pull or pre-sidecar yaml).
-		return nil
-	}
-	if !status.RecordedFound {
-		// The recorded source version isn't in the server's archive
-		// list. This is the easiest way to bypass the drift gate (hand
-		// edit `.source-version` to garbage and the gate goes silent),
-		// so refuse the deploy and require explicit `--force` consent.
-		// Pre-fix: silently skipped, which made the gate trivially
-		// circumventable.
-		if force {
-			fmt.Fprintf(os.Stderr, "Warning: recorded source version %s isn't in the server's archive list; --force passed, deploying anyway.\n", status.Recorded)
-			return nil
-		}
-		fmt.Printf("\n%s: recorded source version %s isn't in the server's archive list (purged or never persisted).\n", localApp.App, status.Recorded)
-		fmt.Println("This usually means the local .source-version file was hand-edited or the archive was deleted server-side.")
-		fmt.Printf("Inspect:       runos apps list-previous-uploads %s\n", configPath)
-		fmt.Printf("Reconcile:     runos apps pull %s --code --force\n", configPath)
-		fmt.Printf("Deploy anyway: runos deploy --force\n")
-		return fmt.Errorf("recorded source version not on server; pass --force to deploy local source as a new archive")
-	}
-	if !status.IsStale() {
-		return nil
-	}
-
-	if force {
-		fmt.Fprintf(os.Stderr, "Warning: %d newer deploy(s) on the server since last pull, but --force was passed.\n", status.NewerCount)
-		return nil
-	}
-
-	fmt.Printf("\n%s, %d newer deploy(s) on the server since this directory was last refreshed (cliUploadID %s):\n", localApp.App, status.NewerCount, status.Recorded)
-	for _, a := range status.NewerArchives {
-		fmt.Printf("  %s  %s\n", a.PushTime, a.CliUploadID)
-	}
-	fmt.Println()
-	fmt.Println("Deploying now would replace whatever those deploys shipped with the source in this directory.")
-	fmt.Printf("Reconcile:     runos apps pull %s --code --force\n", configPath)
-	fmt.Printf("Inspect:       runos apps list-previous-uploads %s\n", configPath)
-	fmt.Printf("Deploy anyway: runos deploy --force\n")
-	return fmt.Errorf("upstream code drift detected; pass --force to deploy anyway")
-}
-
-func runDeploySync(cmd *cobra.Command, args []string) error {
-	// Load CLI config
-	cfg, err := config.Load()
-	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
-	}
-
-	// Get auth token (RUNOS_API_KEY env var, falling back to Firebase ID token).
-	token, err := auth.ResolveToken(cfg)
-	if err != nil {
-		return fmt.Errorf("authentication required: run 'runos login' or set RUNOS_API_KEY (%w)", err)
-	}
-
-	// Get cluster ID
-	cid, _ := cmd.Flags().GetString("cid")
-	if cid == "" {
-		cid = cfg.GetDefaultClusterID()
-	}
-	if cid == "" {
-		return fmt.Errorf("cluster ID required: use --cid flag or set default with 'runos config set cid <cluster-id>'")
-	}
-
-	// Get account ID (env var takes precedence so CI runs without a config file).
-	aid := cfg.GetAccountID()
-	if aid == "" {
-		return fmt.Errorf("account ID not set: run 'runos login' or set RUNOS_ACCOUNT_ID")
-	}
-	cfg.AccountID = aid
-
-	// Load deploy config
-	configPath, _ := cmd.Flags().GetString("config")
-	if !filepath.IsAbs(configPath) {
-		cwd, err := os.Getwd()
-		if err != nil {
-			return fmt.Errorf("failed to get current directory: %w", err)
-		}
-		configPath = filepath.Join(cwd, configPath)
-	}
-
-	deployConfig, err := deploy.LoadConfig(configPath)
-	if err != nil {
-		return err
-	}
-
-	// Cross-check yaml's cid against flag/config cid before overwriting
-	// deployConfig.CID below. Same I18-B fix as runDeploy: refuse on
-	// mismatch instead of silently overwriting.
-	cid, err = deploy.ReconcileCID(cid, deployConfig.CID)
-	if err != nil {
-		cmd.SilenceUsage = true
-		return err
-	}
-
-	// Validate AID
-	if err := deploy.ValidateAID(deployConfig.AID, cfg.AccountID); err != nil {
-		return err
-	}
-
-	// Create deploy service
-	svc := deploy.NewService(cfg.GetAPIURL(), token, cid, cfg.AccountID)
-
-	// Find the app by name and set core IDs
-	fmt.Printf("Looking up app '%s' on cluster %s...\n", deployConfig.App, cid)
-	app, err := svc.FindAppByName(deployConfig.App)
-	if err != nil {
-		return fmt.Errorf("failed to find app: %w", err)
-	}
-	if app == nil {
-		return fmt.Errorf("app '%s' not found on cluster %s. Run 'runos deploy' first", deployConfig.App, cid)
-	}
-
-	deployConfig.ID = app.ID
-	deployConfig.CID = cid
-	deployConfig.AID = cfg.AccountID
-
-	// Sync dependencies and env vars
-	fmt.Println("Syncing app state...")
-	result, err := syncAppState(svc, deployConfig, configPath, cid)
-	if err != nil {
-		return err
-	}
-
-	// Print summary
-	fmt.Printf("\nConfig file updated:\n")
-	fmt.Printf("  App ID: %s\n", deployConfig.ID)
-	fmt.Printf("  Cluster: %s\n", deployConfig.CID)
-	fmt.Printf("  Account: %s\n", deployConfig.AID)
-	if result != nil && len(result.deps) > 0 {
-		fmt.Println("  Dependencies:")
-		for _, dep := range result.deps {
-			fmt.Printf("    %s (%s): %s\n", dep.Name, dep.Type, dep.ID)
-		}
-	}
-	if result != nil && len(result.envVars) > 0 {
-		fmt.Printf("  Env vars: %d synced to %s\n", len(result.envVars), deployConfig.Env)
-	}
-
-	return nil
-}
-
 // deployRequiresEnvCollisions adapts deploy.DeployConfig.Requires (a
 // map keyed by alias of deploy.ServiceRequirement) into the
 // apps.ServiceRequirement shape FindServerInjectedEnvCollisions
@@ -1533,221 +1025,6 @@ func deployRequiresEnvCollisions(cfg *deploy.DeployConfig, localEnv map[string]s
 		adapted[alias] = apps.ServiceRequirement{Env: r.Env}
 	}
 	return apps.FindServerInjectedEnvCollisions(localEnv, adapted)
-}
-
-// mergeServerEnvIntoLocalFile reconciles one server-side env-var map with
-// its corresponding local file. The merge is local-wins: server-only keys
-// are pulled DOWN into the local file (so a teammate's console-set env
-// shows up locally on the next deploy), but any key the local file already
-// has — whether the value matches the server or not — is left untouched.
-// The deploy that follows then pushes the local file up, which replaces
-// the server-side env in full and resolves any divergence in the user's
-// favour without us having to gate or warn.
-//
-// Returns the sorted list of keys the server has that the local file lacked
-// at read time. Used by the caller's post-deploy `warnLocalDeletions` for
-// the case-E hint: the user *deleted* a key locally, this pull silently
-// re-added it, and the deploy then re-pushed it. Re-introducing a deleted
-// key is the only genuinely surprising direction; deploy-time edits to
-// existing keys (the dominant path — bumping a version, flipping a flag)
-// are not surfaced because they're exactly what the user expected.
-//
-// Intentionally per-side because the secret/plain split runs the same
-// logic against different files.
-//
-// Error return is reserved for I/O failures (file write errors). Mismatched
-// local/server values are not errors and never abort the caller.
-func mergeServerEnvIntoLocalFile(
-	path string,
-	serverVars map[string]string,
-	_ string, // relPathForErrors: kept for caller signature stability; merge never errors on conflict now
-	label string,
-) ([]string, error) {
-	localVars, err := deploy.LoadEnvFile(path)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to read existing %s file: %v\n", label, err)
-	}
-
-	// Local-missing tracking: keys the merge below is about to re-introduce.
-	// Only meaningful when the local file actually existed beforehand — a
-	// first-time materialisation is a legitimate fresh pull, not a
-	// deletion-that-got-reverted.
-	var missing []string
-	if _, statErr := os.Stat(path); statErr == nil {
-		for key := range serverVars {
-			if _, present := localVars[key]; !present {
-				missing = append(missing, key)
-			}
-		}
-		sort.Strings(missing)
-	}
-
-	// Local-wins merge: copy local first so its values can never be
-	// clobbered, then add only the server-only keys. This makes the
-	// "same-key-different-value" case (the dominant path on every version
-	// bump) a non-event: the local file is preserved verbatim and the
-	// deploy that follows pushes those values up.
-	merged := make(map[string]string, len(serverVars)+len(localVars))
-	for k, v := range localVars {
-		merged[k] = v
-	}
-	hasServerOnlyKeys := false
-	for k, v := range serverVars {
-		if _, exists := merged[k]; !exists {
-			merged[k] = v
-			hasServerOnlyKeys = true
-		}
-	}
-
-	// Skip the file write only when local already has every server key,
-	// i.e. the merge would be a strict no-op. We can't reuse `len(missing)`
-	// here because that's intentionally empty when the local file doesn't
-	// exist (defensive: first-time materialisation isn't a "user deleted
-	// these"). Skipping in that case would leave the local file absent on
-	// fresh-checkout deploys, the subsequent LoadEnvFile would return nil,
-	// and customEnvVars would be omitted from the deploy body — which
-	// conductor would interpret as "user wants empty ConfigMap" and wipe
-	// the server's env on every deploy from a fresh clone.
-	if !hasServerOnlyKeys {
-		return missing, nil
-	}
-
-	if err := deploy.SaveEnvFile(path, merged); err != nil {
-		fmt.Fprintf(os.Stderr, "Warning: failed to save %s file: %v\n", label, err)
-	}
-	return missing, nil
-}
-
-// warnLocalDeletions prints the post-deploy "got merged back" hint for one
-// env-file side. `path` is the file the user edits, `missing` is the list
-// of keys present on the server but absent from the local file at the
-// moment the pre-deploy merge ran. `requiresFiltered` (optional) filters
-// out keys already surfaced by the requires-env-shadowing warning so we
-// don't double-warn for the same key with two different framings.
-func warnLocalDeletions(path string, missing []string, requiresFiltered map[string]bool) {
-	if path == "" || len(missing) == 0 {
-		return
-	}
-	var filtered []string
-	for _, k := range missing {
-		if requiresFiltered != nil && requiresFiltered[k] {
-			continue
-		}
-		filtered = append(filtered, k)
-	}
-	if len(filtered) == 0 {
-		return
-	}
-	fmt.Fprintln(os.Stderr)
-	fmt.Fprintf(os.Stderr,
-		"Warning: %d env key(s) on the server were missing from %s and got merged back into the local file:\n",
-		len(filtered), path)
-	for _, k := range filtered {
-		fmt.Fprintf(os.Stderr, "  %s\n", k)
-	}
-	fmt.Fprintf(os.Stderr, "\n`runos deploy` is additive: it pulls server env vars down into local but never pushes deletions up.\n")
-	fmt.Fprintf(os.Stderr, "If you intended to remove these from the server, run `runos apps sync` (NOT another deploy);\n")
-	fmt.Fprintf(os.Stderr, "the replace-all env-vars push is the only way the CLI deletes server-side env vars.\n")
-}
-
-// preDeployDomainRemovalGate fetches the per-app custom-domain list,
-// diffs against the local yaml's declared fqdns, and surfaces a
-// destructive-removal warning when any server-side domain is about to
-// be removed by this deploy.
-//
-// I2-4e regression target (TEST_LOG.md): conductor's reconciler treats
-// omit as delete (consistent with omit-equals-clear elsewhere), so
-// dropping a `domain:` line or a `servicePortMappings[].domains[]`
-// entry silently removes the mapping AND its DNS record on next
-// deploy. The previous CLI gave no warning.
-//
-// I2-4e' refinement: the WARNING block ALWAYS prints when a removal is
-// detected, regardless of `--force` / `--yes` / non-tty. Only the
-// interactive y/N prompt is conditional. Earlier the gate auto-
-// skipped entirely under `--force`, but the upstream drift gate
-// already funnels users to `--force` for any local-vs-server
-// divergence, so the warning never surfaced in practice. Now the
-// destructive-action signal is in the build log no matter how the
-// deploy was invoked.
-//
-// Skip semantics for the prompt:
-//   - --force: warning prints, proceeds without prompt
-//   - --yes: warning prints, proceeds without prompt
-//   - stdin not a TTY (CI, piped input): warning prints, proceeds
-//   - otherwise: warning prints, prompts y/N, anything other than
-//     y/yes aborts
-//
-// Best-effort fetch: a failure to call GetAppCustomDomains warns and
-// proceeds. Refusing the deploy because a read endpoint hiccupped
-// would be worse than the prior status quo (no warning at all).
-//
-// Returns nil to proceed; a non-nil error aborts the deploy (only
-// possible when the interactive prompt is reached and the user answers
-// no).
-func preDeployDomainRemovalGate(svc *deploy.Service, c *deploy.DeployConfig, force, skipPrompt bool) error {
-	if c == nil || c.ID == "" {
-		return nil
-	}
-	serverDomains, err := svc.GetAppCustomDomains(c.ID)
-	if err != nil {
-		// Finding 1435: a 401/403 here has the same "which flag fixes
-		// this" problem as the code-drift gate's fail-closed refusal,
-		// even though this gate itself is fail-open (a warning, not a
-		// hard stop) -- the credential still can't make this read.
-		fmt.Fprintf(os.Stderr, "Warning: domain-removal gate skipped (fetch failed: %v)\n", hintScopedModeOn401Or403(err))
-		return nil
-	}
-	if len(serverDomains) == 0 {
-		return nil
-	}
-	local := make(map[string]struct{})
-	for _, fqdn := range deploy.LocalDomainFqdns(c) {
-		local[fqdn] = struct{}{}
-	}
-	var removals []string
-	for _, fqdn := range serverDomains {
-		if _, kept := local[fqdn]; !kept {
-			removals = append(removals, fqdn)
-		}
-	}
-	if len(removals) == 0 {
-		return nil
-	}
-
-	// Always surface the warning. Skipping the prompt does not skip
-	// the destructive-action signal (I2-4e' fix).
-	fmt.Fprintln(os.Stderr, "WARNING: this deploy will REMOVE the following custom domain(s) attached to the app:")
-	for _, fqdn := range removals {
-		fmt.Fprintf(os.Stderr, "  - %s\n", fqdn)
-	}
-	fmt.Fprintln(os.Stderr)
-	fmt.Fprintln(os.Stderr, "Removal also drops any provider-managed DNS record (Cloudflare, etc.).")
-	fmt.Fprintln(os.Stderr, "To keep these domains, cancel and add them back to runos.yaml's `domain:` or")
-	fmt.Fprintln(os.Stderr, "`servicePortMappings[].domains[]` before redeploying.")
-
-	if force || skipPrompt {
-		fmt.Fprintln(os.Stderr)
-		switch {
-		case force:
-			fmt.Fprintln(os.Stderr, "--force passed; proceeding without prompt.")
-		case skipPrompt:
-			fmt.Fprintln(os.Stderr, "--yes passed; proceeding without prompt.")
-		}
-		return nil
-	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		fmt.Fprintln(os.Stderr)
-		fmt.Fprintln(os.Stderr, "stdin is not a terminal (CI / piped input); proceeding without prompt.")
-		return nil
-	}
-	ok, err := confirm("\nProceed with removal? [y/N] ")
-	if err != nil {
-		return fmt.Errorf("read confirmation: %w", err)
-	}
-	if !ok {
-		return fmt.Errorf("deploy cancelled to preserve custom domain(s)")
-	}
-	return nil
 }
 
 // confirmDeploy prints summary on stderr and prompts the user to confirm.

@@ -65,6 +65,11 @@ type SectionDiff struct {
 	//   "clusterDomainId (\"dom01\")"
 	//   "healthCheck (\"standard\")"
 	ServerOnlyFields []string `json:"serverOnlyFields,omitempty"`
+	// ServerOnlyKeys and LocalOnlyKeys are set only for a secretEnv
+	// section compared by key names (DiffReport.SecretValuesCompared
+	// false): sorted names, never values.
+	ServerOnlyKeys []string `json:"serverOnlyKeys,omitempty"`
+	LocalOnlyKeys  []string `json:"localOnlyKeys,omitempty"`
 }
 
 // SecretFileDiff reports the status of a single server-side secret file
@@ -127,6 +132,9 @@ type DiffReport struct {
 	// against the K8s Secret. Values are redacted in display by the
 	// diff command's --redact-secrets flag.
 	SecretEnv SectionDiff `json:"secretEnv"`
+	// SecretValuesCompared is false when the credential may not read
+	// secret values: SecretEnv then compares key names only, or nothing.
+	SecretValuesCompared bool `json:"secretValuesCompared"`
 	// Env compares the local plain (ConfigMap-backed) env file against
 	// the K8s ConfigMap. Values are committed to VCS by definition;
 	// no redaction.
@@ -140,10 +148,11 @@ type DiffReport struct {
 // including sections whose only issue is a missing local file, and the
 // optional Code section when the local source is behind the server or
 // differs from the last archive deployed from this directory.
+// A secretEnv section of keys_match or names_unavailable is not drift.
 // Use this for the diff command's exit code.
 func (r *DiffReport) HasDrift() bool {
 	if r.YAML.Status != StatusInSync ||
-		r.SecretEnv.Status != StatusInSync ||
+		secretEnvDrifts(r.SecretEnv.Status) ||
 		r.Env.Status != StatusInSync ||
 		r.SecretFiles.Status != StatusInSync ||
 		r.Overrides.Status != StatusInSync {
@@ -703,72 +712,6 @@ func valuesAdditive(local, server any) bool {
 	default:
 		return reflect.DeepEqual(local, server)
 	}
-}
-
-// RedactSecrets walks a DiffReport in place and replaces any sensitive
-// content (secret-env unified diff values, secret-file unified diffs)
-// with redaction markers. Plain env values are committed to VCS by
-// definition and stay readable.
-//
-// Used by the deploy drift gate (I4-B): the gate's purpose is to show
-// what's about to change, not to surface credentials. Pre-fix, deploy
-// printed `DATABASE_URL=postgresql://user:pass@host/db` straight to
-// the terminal, which CI logs persist verbatim. The values aren't
-// useful for the deploy decision (the user already authored them in
-// `.secret.env`), so always-redacting in the gate is the safer
-// default. Mirrors the redaction `apps_diff` opts in to via
-// `--redact-secrets`.
-func (r *DiffReport) RedactSecrets() {
-	if r == nil {
-		return
-	}
-	if r.SecretEnv.UnifiedDiff != "" {
-		r.SecretEnv.UnifiedDiff = RedactEnvUnifiedDiff(r.SecretEnv.UnifiedDiff)
-	}
-	for i := range r.SecretFiles.Entries {
-		r.SecretFiles.Entries[i].UnifiedDiff = ""
-	}
-}
-
-// RedactEnvUnifiedDiff replaces values in a `KEY=VALUE`-style unified
-// diff with `<redacted>` markers, preserving line markers (+/-/space)
-// and diff headers. Used when the diff is being emitted into a context
-// where env values are sensitive — most importantly the MCP tool path,
-// where output flows into an LLM's context and may be persisted.
-//
-// Lines that don't look like env entries (diff hunks, headers, blank
-// lines) pass through unchanged.
-func RedactEnvUnifiedDiff(diff string) string {
-	if diff == "" {
-		return ""
-	}
-	var b strings.Builder
-	lines := strings.Split(diff, "\n")
-	for i, line := range lines {
-		if len(line) > 0 {
-			marker := line[0]
-			if marker == '+' || marker == '-' || marker == ' ' {
-				body := line[1:]
-				// Skip the unified-diff file headers ("--- local", "+++ server").
-				if !(strings.HasPrefix(body, "--") || strings.HasPrefix(body, "++")) {
-					if eq := strings.Index(body, "="); eq >= 0 {
-						b.WriteByte(marker)
-						b.WriteString(body[:eq])
-						b.WriteString("=<redacted>")
-						if i < len(lines)-1 {
-							b.WriteByte('\n')
-						}
-						continue
-					}
-				}
-			}
-		}
-		b.WriteString(line)
-		if i < len(lines)-1 {
-			b.WriteByte('\n')
-		}
-	}
-	return b.String()
 }
 
 // fileExists reports whether `path` exists and is readable. Returns false

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"fmt"
-	"os"
 	"os/exec"
 	"strings"
 	"time"
@@ -199,7 +198,7 @@ func isStaticServicesTool(toolName string) bool {
 // a runos subprocess. Mirrors handleAppsCommand: same 10-minute timeout,
 // same stdout+stderr capture, same lockstep-with-CLI behaviour.
 func (s *Server) handleServicesCommand(toolName string, args map[string]any) (string, error) {
-	execPath, err := os.Executable()
+	execPath, err := runosExecutable()
 	if err != nil {
 		return "", fmt.Errorf("failed to find runos executable: %w", err)
 	}

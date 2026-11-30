@@ -120,11 +120,11 @@ func TestValidatePreparedTarget(t *testing.T) {
 	}
 }
 
-// TestExplainAppScopedPrepareRefusal covers every documented refusal
-// shape of the app-scoped preparation route (handbook 992; findings
-// 1352, 1408) plus the control case (an error ExplainAppScopedPrepareRefusal
-// does not recognize passes through unchanged, never invented).
-func TestExplainAppScopedPrepareRefusal(t *testing.T) {
+// TestExplainAppPrepareRefusal covers every documented refusal shape of
+// an app's own preparation route (handbook 992; findings 1352, 1408)
+// plus the control case (an error ExplainAppPrepareRefusal does not
+// recognize passes through unchanged, never invented).
+func TestExplainAppPrepareRefusal(t *testing.T) {
 	cases := []struct {
 		name       string
 		err        error
@@ -139,17 +139,17 @@ func TestExplainAppScopedPrepareRefusal(t *testing.T) {
 		{
 			name:     "403 authz.cannot_provision: requires entry with no id",
 			err:      &APIError{StatusCode: 403, Body: []byte(`{"code":"authz.cannot_provision"}`)},
-			wantHint: "can only redeploy an already-linked service",
+			wantHint: "may not create or link that service",
 		},
 		{
 			name:     "403 authz.not_a_dependency: id not linked to this app",
 			err:      &APIError{StatusCode: 403, Body: []byte(`{"code":"authz.not_a_dependency"}`)},
-			wantHint: "can only redeploy an already-linked service",
+			wantHint: "may not create or link that service",
 		},
 		{
 			name:     "403 authz.cannot_reconfigure: resize/reconfigure attempt",
 			err:      &APIError{StatusCode: 403, Body: []byte(`{"code":"authz.cannot_reconfigure"}`)},
-			wantHint: "cannot resize or reconfigure",
+			wantHint: "may not resize or reconfigure",
 		},
 		{
 			name:     "403 authz.conflicting_target",
@@ -179,7 +179,7 @@ func TestExplainAppScopedPrepareRefusal(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := ExplainAppScopedPrepareRefusal(tc.err)
+			got := ExplainAppPrepareRefusal(tc.err)
 			if !errors.Is(got, tc.err) {
 				t.Fatalf("explained error does not wrap the original: %v", got)
 			}

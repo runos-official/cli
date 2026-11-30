@@ -35,7 +35,7 @@ still observing progress via stderr.`,
 
 func init() {
 	followCmd.Flags().BoolP("json", "j", false, "Emit terminal job status as a JSON envelope on stdout; route human progress lines to stderr")
-	addScopedModeFlag(followCmd)
+	addRetiredScopedFlag(followCmd)
 }
 
 func runFollow(cmd *cobra.Command, args []string) error {
@@ -52,11 +52,6 @@ func runFollow(cmd *cobra.Command, args []string) error {
 	}
 
 	jsonOutput, _ := cmd.Flags().GetBool("json")
-	// Declared scoped mode (story 346, acceptance criterion 6; CR 26).
-	// The CLI never infers "scoped" from the job id or anything else
-	// about this invocation -- the caller states it, with --scoped or
-	// RUNOS_SCOPED=1.
-	scopedMode := scopedModeFromFlags(cmd)
 
 	svc, err := jobs.NewService()
 	if err != nil {
@@ -70,24 +65,9 @@ func runFollow(cmd *cobra.Command, args []string) error {
 		followWriter = os.Stderr
 	}
 
-	// Story 346 S4 (scoped) / default mode (unchanged from before this
-	// story): the follow primitive is chosen by the declared mode, not
-	// probed for. Scoped mode reads only GET
-	// /jobs/:jobId/deployment-progress, with every refusal final, first
-	// read and later poll alike -- never a retry through the general
-	// job/work-item/log follow. Default mode is exactly the plain
-	// general-route follow this command used before this story.
-	var progressResult *jobs.DeploymentProgress
-	var jobResult *jobs.JobStatus
-	var followErr error
-	switch {
-	case scopedMode:
-		progressResult, followErr = jobs.FollowDeploymentProgressToWriterResult(ctx, svc, jobID, followWriter)
-	case jsonOutput:
-		jobResult, followErr = jobs.FollowJobWithServiceToWriterResult(ctx, svc, jobID, followWriter)
-	default:
-		followErr = jobs.FollowJobWithServiceToWriter(ctx, svc, jobID, followWriter)
-	}
+	// The one follow rule (story 491): the progress endpoint first, and
+	// the general follow only when its first read answers 404 or 403.
+	terminal, followErr := jobs.FollowJobProgressFirst(ctx, svc, jobID, followWriter)
 
 	if !jsonOutput {
 		return followErr
@@ -95,20 +75,11 @@ func runFollow(cmd *cobra.Command, args []string) error {
 
 	// --json: human progress already went to stderr above; the final
 	// JobStatus shape (id/type/status/progress/currentStep/error) still
-	// emits as a single JSON document on stdout, exactly as before
-	// (finding 1351: switching the underlying read to the sanitized
-	// progress endpoint must not change the published --json contract).
-	// jobs.ProgressToJobStatus maps a progress-served follow into that
-	// same shape; the raw DeploymentProgress fields are never emitted
-	// here. Mirrors the post-#93 deploy --follow --json contract so CI
-	// consumers can pipe stdout into jq. Issue 99.
-	var terminal *jobs.JobStatus
-	switch {
-	case progressResult != nil:
-		terminal = jobs.ProgressToJobStatus(progressResult)
-	case jobResult != nil:
-		terminal = jobResult
-	default:
+	// emits as a single JSON document on stdout (finding 1351: a
+	// progress-served follow maps into the same shape through
+	// jobs.ProgressToJobStatus). Mirrors the deploy --follow --json
+	// contract so CI consumers can pipe stdout into jq. Issue 99.
+	if terminal == nil {
 		return followErr
 	}
 	out, mErr := json.MarshalIndent(terminal, "", "  ")
