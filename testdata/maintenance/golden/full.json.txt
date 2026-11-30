@@ -1,0 +1,162 @@
+aid        : aid01
+generatedAt: 2026-11-08T22:05:00Z
+
+Cluster cluster-one (ca001)
+  autoUpdateUnits :
+    enabledOutsideRunos: 1
+    masked             : 2
+    unknown            : 1
+  clusterAgent    :
+    agentState         : current
+    agentStateDetail   : The cluster agent runs the newest version RunOS installs.
+    updateActionAllowed: false
+    updateActionReason : The cluster agent is already current.
+    version            : 1.12.3
+  clusterFactsFrom: live
+  collectedAt     : 2026-11-08T22:04:58Z
+  kubernetes      :
+    currentPatch      : v1.31.4
+    desiredMinor      : v1.31
+    detail            : A newer patch is available inside v1.31.
+    newestPatchInMinor: v1.31.6
+    state             : patch_available
+
+  NODE               STATUS      LAST BOOT AGE (S)  REBOOT PENDING AGE (S)  SECURITY UPDATES  LAST SUCCESSFUL RUN   AGENT VERSION   AGENT STATE       AUTO UPDATE UNITS
+  ---------------------------------------------------------------------------------------------------------------------------------------------------------------------
+  control-plane-one  Up to date  259200             (not reported)          0                 2026-11-07T02:15:00Z  1.8.7           Current           masked
+  worker-one         Both        604800             5400                    3                 2026-11-06T02:15:00Z  1.8.7           Current           masked
+  worker-two         Blocked     (not reported)     (not reported)          (not reported)    (not reported)        (not reported)  Offline           unknown
+  worker-three       Unknown     1209600            (not reported)          2                 2026-11-01T02:15:00Z  1.8.6           Update available  enabled_outside_runos
+
+  Node control-plane-one (na001)
+    agentState                 : current
+    agentStateDetail           : The node agent runs the newest version RunOS installs.
+    autoUpdateUnitStateDetail  : RunOS masked the automatic update timers on this node, so no package installs by itself.
+    collectedAt                : 2026-11-08T21:58:00Z
+    detail                     :
+      heldPackages         : 2 entries
+        NAME        VERSION
+        ------------------------
+        containerd  1.7.22-1
+        kubelet     1.31.4-1.1
+      newestInstalledKernel: 6.1.0-21-arm64
+      rebootTriggerPackages: (not reported)
+      runningKernel        : 6.1.0-21-arm64
+      waitingPackages      : (not reported)
+    hostname                   : control-plane-one
+    isCp                       : true
+    isWorker                   : false
+    nodeMaintenanceStatus      : up_to_date
+    nodeMaintenanceStatusDetail: No security updates are waiting and no reboot is pending.
+    updateActionAllowed        : false
+    updateActionReason         : The node agent is already current.
+
+  Node worker-one (na002)
+    agentState                 : current
+    agentStateDetail           : The node agent runs the newest version RunOS installs.
+    autoUpdateUnitStateDetail  : RunOS masked the automatic update timers on this node, so no package installs by itself.
+    collectedAt                : 2026-11-08T21:59:30Z
+    detail                     :
+      heldPackages         : 2 entries
+        NAME        VERSION
+        ----------------------
+        containerd  1.7.22-1
+        runc        1.1.14-1
+      newestInstalledKernel: 6.1.0-21-arm64
+      rebootTriggerPackages: linux-image-arm64
+      runningKernel        : 6.1.0-18-arm64
+      waitingPackages      : libssl3, openssl, libc-bin
+    hostname                   : worker-one
+    isCp                       : false
+    isWorker                   : true
+    nodeMaintenanceStatus      : both
+    nodeMaintenanceStatusDetail: 3 security updates are waiting, and a reboot is pending.
+    updateActionAllowed        : false
+    updateActionReason         : The node agent is already current.
+
+  Node worker-two (na003)
+    agentState                 : offline
+    agentStateDetail           : The node agent is not connected, so RunOS cannot read its version.
+    autoUpdateUnitStateDetail  : RunOS cannot tell whether automatic update timers run on this node.
+    collectedAt                : (not reported)
+    detail                     :
+      heldPackages         : (not reported)
+      newestInstalledKernel: (not reported)
+      rebootTriggerPackages: (not reported)
+      runningKernel        : (not reported)
+      waitingPackages      : (not reported)
+    hostname                   : worker-two
+    isCp                       : false
+    isWorker                   : true
+    nodeMaintenanceStatus      : blocked
+    nodeMaintenanceStatusDetail: The node agent is not connected, so RunOS cannot read this node.
+    updateActionAllowed        : false
+    updateActionReason         : The node agent is not connected.
+
+  Node worker-three (na004)
+    agentState                 : behind
+    agentStateDetail           : A newer node agent version is available for this node.
+    autoUpdateUnitStateDetail  : The automatic update timers on this node were enabled outside RunOS. RunOS does not change them and does not manage package updates on this node.
+    collectedAt                : 2026-11-08T18:02:00Z
+    detail                     :
+      heldPackages         : 1 entry
+        NAME        VERSION
+        ----------------------
+        containerd  1.7.20-1
+      newestInstalledKernel: 6.1.0-18-arm64
+      rebootTriggerPackages: (not reported)
+      runningKernel        : 6.1.0-18-arm64
+      waitingPackages      : libssl3, curl
+    hostname                   : worker-three
+    isCp                       : false
+    isWorker                   : true
+    nodeMaintenanceStatus      : unknown
+    nodeMaintenanceStatusDetail: The newest maintenance facts for this node are 4 hours old, so RunOS does not know its current state.
+    updateActionAllowed        : true
+    updateActionReason         : The node agent can be updated.
+
+Cluster cluster-two (cb002)
+  autoUpdateUnits :
+    enabledOutsideRunos: 0
+    masked             : 1
+    unknown            : 0
+  clusterAgent    :
+    agentState         : unknown
+    agentStateDetail   : RunOS cannot read the cluster agent version, because the cluster did not answer.
+    updateActionAllowed: false
+    updateActionReason : The cluster did not answer.
+    version            : (not reported)
+  clusterFactsFrom: none
+  collectedAt     : (not reported)
+  kubernetes      :
+    currentPatch      : (not reported)
+    desiredMinor      : v1.31
+    detail            : The cluster did not answer, so RunOS cannot read its Kubernetes version.
+    newestPatchInMinor: (not reported)
+    state             : unknown
+
+  NODE         STATUS           LAST BOOT AGE (S)  REBOOT PENDING AGE (S)  SECURITY UPDATES  LAST SUCCESSFUL RUN   AGENT VERSION  AGENT STATE  AUTO UPDATE UNITS
+  --------------------------------------------------------------------------------------------------------------------------------------------------------------
+  single-node  Updates waiting  86400              (not reported)          1                 2026-11-08T02:15:00Z  1.8.7          Current      masked
+
+  Node single-node (nb001)
+    agentState                 : current
+    agentStateDetail           : The node agent runs the newest version RunOS installs.
+    autoUpdateUnitStateDetail  : RunOS masked the automatic update timers on this node, so no package installs by itself.
+    collectedAt                : 2026-11-08T21:50:00Z
+    detail                     :
+      heldPackages         : 1 entry
+        NAME         VERSION
+        -----------------------
+        etcd-client  3.5.15-1
+      newestInstalledKernel: 6.1.0-21-arm64
+      rebootTriggerPackages: (not reported)
+      runningKernel        : 6.1.0-21-arm64
+      waitingPackages      : libssl3
+    hostname                   : single-node
+    isCp                       : true
+    isWorker                   : true
+    nodeMaintenanceStatus      : updates_waiting
+    nodeMaintenanceStatusDetail: 1 security update is waiting.
+    updateActionAllowed        : false
+    updateActionReason         : The node agent is already current.
