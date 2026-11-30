@@ -1,0 +1,126 @@
+{
+  "aid": "aid01",
+  "generatedAt": "2026-11-29T22:05:00Z",
+  "summary": {
+    "nodesTotal": 1,
+    "nodesBehindOnSecurityUpdates": 1,
+    "nodesRebootPending": 1,
+    "nodesRebootDue": 0,
+    "nodesRebootOverdue": 0,
+    "longestRebootPendingSeconds": 60,
+    "nodesOfflineOrBlocked": 0,
+    "nodesStaleRun": 1,
+    "clustersBehindOnKubernetesPatch": 0,
+    "clustersWithUnreadNodes": 0,
+    "nodesInQuarantine": 11
+  },
+  "filter": {
+    "cid": null,
+    "attention": null
+  },
+  "clusters": [
+    {
+      "cid": "ch005",
+      "name": "cluster-invented",
+      "clusterState": "quarantined",
+      "clusterStateLabel": "A cluster state from a later release",
+      "clusterStateReason": "A reason from a later release.",
+      "clusterFactsFrom": "live",
+      "clusterFactsFromLabel": "Read now",
+      "nodeRecordsFrom": "nodeward",
+      "nodeRecordsFromLabel": "Read",
+      "nodeRecordsDetail": null,
+      "nodeRecordsFailure": null,
+      "collectedAt": "2026-11-29T22:04:58Z",
+      "clusterAgent": {
+        "agentState": "current",
+        "agentStateLabel": "Current",
+        "agentStateDetail": "Cluster agent sentence.",
+        "updateActionAllowed": false,
+        "updateActionReason": "The cluster agent is already current.",
+        "version": "1.13.0"
+      },
+      "kubernetes": {
+        "currentPatch": "v1.31.4",
+        "newestPatchInMinor": "v1.31.6",
+        "desiredMinor": "v1.31",
+        "state": "a_k8s_state_from_later",
+        "stateLabel": "A Kubernetes label from a later release",
+        "detail": "Kubernetes sentence.",
+        "failure": null
+      },
+      "autoSecurityUpdates": {
+        "enabled": true
+      },
+      "autoUpdateUnits": {
+        "masked": 1,
+        "enabledOutsideRunos": 1,
+        "unknown": 1,
+        "runosManaged": 1
+      },
+      "attention": [],
+      "nodesTotal": 1,
+      "nodes": [
+        {
+          "nid": "nh001",
+          "name": "invented-node",
+          "hostname": "invented-node",
+          "isCp": false,
+          "isWorker": true,
+          "nodeMaintenanceStatus": "a_status_from_later",
+          "nodeMaintenanceStatusLabel": "A status label from a later release",
+          "nodeMaintenanceStatusDetail": "Server sentence for invented-node.",
+          "collectedAt": "2026-11-29T21:58:00Z",
+          "lastBootAgeSeconds": 604800,
+          "rebootPendingAgeSeconds": 60,
+          "securityUpdateCount": 1,
+          "lastSuccessfulMaintenanceRunAt": null,
+          "nodeAgentVersion": "1.9.0",
+          "agentState": "hibernating",
+          "agentStateLabel": "An agent state from a later release",
+          "agentStateDetail": "Agent sentence for invented-node.",
+          "updateActionAllowed": false,
+          "updateActionReason": "The node agent is already current.",
+          "autoUpdateUnitState": "a_unit_state_from_later",
+          "autoUpdateUnitStateLabel": "A unit label from a later release",
+          "autoUpdateUnitStateDetail": "Unit sentence for invented-node.",
+          "rebootPendingBand": "imminent",
+          "rebootPendingBandLabel": "A reboot band from a later release",
+          "staleRun": true,
+          "staleRunLabel": "A stale-run label from a later release",
+          "lastRunState": "rolled_back",
+          "lastRunStateLabel": "A run state from a later release",
+          "attention": [
+            "a_tag_from_later"
+          ],
+          "autoUpdate": {
+            "desired": true,
+            "desiredLabel": "On",
+            "source": "cluster",
+            "sourceLabel": "Cluster setting",
+            "applied": "paused",
+            "appliedLabel": "An applied value from a later release",
+            "drift": true,
+            "pendingReason": "awaiting_window",
+            "pendingReasonLabel": "A pending reason from a later release",
+            "lastUnattendedRunAt": null,
+            "lastUnattendedRunResult": null,
+            "lastUnattendedRunResultLabel": null,
+            "kernelPackagesExcluded": true
+          },
+          "detail": {
+            "waitingPackages": [
+              "libssl3"
+            ],
+            "rebootTriggerPackages": [],
+            "runningKernel": "6.1.0-21-arm64",
+            "newestInstalledKernel": "6.1.0-21-arm64",
+            "heldPackages": []
+          },
+          "maintenanceWindow": "a_window_from_later",
+          "maintenanceWindowLabel": "A field label from a later release"
+        }
+      ]
+    }
+  ]
+}
