@@ -2,6 +2,7 @@ package output
 
 import (
 	"fmt"
+	"strings"
 )
 
 // maintenanceVerdictColumns is the node table of a response that
@@ -59,7 +60,9 @@ func printMaintenanceVerdicts(envelope map[string]any, clusters []map[string]any
 	if printMaintenanceSummary(envelope) {
 		fmt.Println()
 	}
-	facts := labelObject(omitKeys(envelope, "summary", "clusters"))
+	facts := omitKeys(envelope, "summary", "clusters")
+	wordFilterTag(facts)
+	facts = labelObject(facts)
 	dropUnsetFilter(facts)
 	printIndentedObject(markedMap(facts), "")
 
@@ -96,6 +99,32 @@ func responseFiltered(envelope map[string]any, key string) bool {
 		}
 	}
 	return false
+}
+
+// wordFilterTag replaces the attention tag of the echoed filter with the
+// tag in words: underscores become spaces, so a tag that a later server
+// adds still reads as words and the client holds no tag table. A filter
+// that carries a non-empty label sibling is left alone, because the label
+// rule prints the server's own words. The filter object is copied, never
+// changed, and the layout choice keeps reading the raw tag.
+func wordFilterTag(facts map[string]any) {
+	filter, ok := facts["filter"].(map[string]any)
+	if !ok {
+		return
+	}
+	tag, isText := filter["attention"].(string)
+	if !isText {
+		return
+	}
+	if label, _ := filter["attention"+labelSuffix].(string); strings.TrimSpace(label) != "" {
+		return
+	}
+	words := make(map[string]any, len(filter))
+	for name, value := range filter {
+		words[name] = value
+	}
+	words["attention"] = strings.ReplaceAll(tag, "_", " ")
+	facts["filter"] = words
 }
 
 // dropUnsetFilter keeps only the filter fields that the read set. The
