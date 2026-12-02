@@ -234,7 +234,7 @@ func TestMaintenanceVerdictsFilteredReadWithNoMatch(t *testing.T) {
 		t.Errorf("a filtered read with no match must say that no cluster matches\n--- output ---\n%s", out)
 	}
 
-	if !strings.Contains(out, "attention: reboot_overdue") || strings.Contains(out, "cid      : "+absentMarker) {
+	if !strings.Contains(out, "attention: reboot overdue") || strings.Contains(out, "cid      : "+absentMarker) {
 		t.Errorf("a filtered read must echo the filter it used, and only that\n--- output ---\n%s", out)
 	}
 
