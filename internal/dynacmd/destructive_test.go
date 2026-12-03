@@ -117,11 +117,10 @@ func TestIsDestructiveCommand(t *testing.T) {
 	}
 }
 
-// destructiveSummary lifts the resolved primary positional id into
-// the confirmation prompt so a typo on the id is visible before the
-// user answers y/N. Without a positional it lists the changed flags,
-// and without those it says "no target given"; it never prints the
-// manifest description.
+// The target line shows the positional ids, then the cluster, then the
+// chosen inputs, so a typo is visible before the user answers y/N. With
+// none of those it says "no target given"; it never prints the manifest
+// description.
 //
 // Every entry that displays the node id flag also carries the node name,
 // under both rules. The fake node read below is what keeps this test off
@@ -214,7 +213,7 @@ func TestDestructiveSummary(t *testing.T) {
 		{name: "single positional present", cmd: cmdWithID, args: []string{"d2eow"}, want: "id=d2eow"},
 		{name: "positional absent says no target", cmd: cmdWithID, args: []string{}, want: "apps delete (no target given)"},
 		{name: "no positional fields and no flags says no target", cmd: noPositional, args: []string{}, want: "tools cleanup (no target given)"},
-		{name: "first positional wins on multi", cmd: multiPositional, args: []string{"postgresql", "lw0vp"}, want: "type=postgresql"},
+		{name: "every positional prints", cmd: multiPositional, args: []string{"postgresql", "lw0vp"}, want: "type=postgresql id=lw0vp"},
 		{name: "flag-only cid surfaces in target (#131)", cmd: clusterReset, args: []string{}, flags: map[string]string{"cid": "mycluster3"}, want: "cid=mycluster3"},
 		{name: "flag empty says no target", cmd: clusterReset, args: []string{}, flags: map[string]string{"cid": ""}, want: "clusters reset (no target given)"},
 		// Goal 23 review. wipe-device has no positional field, so the prompt printed the 250-word
@@ -453,24 +452,15 @@ func countingNodeRead(t *testing.T) (*httptest.Server, *atomic.Int64) {
 // command, so a command whose target line displays no node id must print
 // exactly the line it printed before, and must make no lookup at all.
 //
-// Measured against the live manifest, three gated commands stand for that
-// group: storage-groups remove-node displays the storage group id first,
-// clusters networks leave displays the cluster id first, and valkey
+// Measured against the live manifest, two gated commands stand for that
+// group: clusters networks leave displays its two positionals, and valkey
 // set-data carries no positional field at all and no node id flag either,
 // so it stands for the changed-flag rule that story 191 touched.
 //
-// storage-groups evict-node used to stand here too. It DOES display the
-// node id flag, so story 191 moved it to the group that gains the node
-// name (TestDestructiveSummary_FlagOnlyTargetNamesTheNode).
+// storage-groups evict-node and remove-node display the node id flag, so
+// they gain the node name (TestDestructiveSummary_FlagOnlyTargetNamesTheNode,
+// TestDestructiveSummary_NodeFlagBesideAPositional).
 func TestDestructiveSummary_NonNodeTargetsUnchanged(t *testing.T) {
-	removeNode := manifest.Command{
-		Command: "storage-groups/{gid}/remove-node",
-		Method:  "POST",
-		Input: &manifest.Input{Fields: []manifest.Field{
-			{Name: "gid", Type: "string", Positional: true, Required: true},
-			{Name: "nid", Type: "string", Required: true},
-		}},
-	}
 	networksLeave := manifest.Command{
 		Command: "clusters/{cid}/networks/{networkId}/leave",
 		Method:  "POST",
@@ -498,8 +488,7 @@ func TestDestructiveSummary_NonNodeTargetsUnchanged(t *testing.T) {
 		flags map[string]string
 		want  string
 	}{
-		{name: "remove-node shows the storage group id", cmd: removeNode, args: []string{"sg-1"}, flags: map[string]string{"nid": "node-1"}, want: "gid=sg-1"},
-		{name: "networks leave shows the cluster id", cmd: networksLeave, args: []string{"cluster1", "net-1"}, want: "cid=cluster1"},
+		{name: "networks leave shows both ids", cmd: networksLeave, args: []string{"cluster1", "net-1"}, want: "cid=cluster1 networkId=net-1"},
 		{name: "a secret shaped flag still prints the redacted marker", cmd: setData, flags: map[string]string{"key": "db-pass", "value": "hunter2"}, want: "key=db-pass value=<redacted>"},
 	}
 	for _, tc := range cases {
@@ -603,13 +592,18 @@ var maintenanceRunCmd = manifest.Command{
 }
 
 // seedFlags builds the cobra command a changed-flag target line is read
-// from. Every flag is registered; only a non-empty value is Set, because
-// an unchanged flag is not part of the target line.
+// from. Every flag is registered, a true or false value as a boolean flag
+// as the builder does; only a non-empty value is Set, because an unchanged
+// flag is not part of the target line.
 func seedFlags(t *testing.T, flags map[string]string) *cobra.Command {
 	t.Helper()
 	c := &cobra.Command{Use: "x"}
 	for name, value := range flags {
-		c.Flags().String(name, "", "")
+		if value == "true" || value == "false" {
+			c.Flags().Bool(name, false, "")
+		} else {
+			c.Flags().String(name, "", "")
+		}
 		if value == "" {
 			continue
 		}

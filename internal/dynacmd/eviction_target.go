@@ -16,7 +16,7 @@ func isEvictionHostname(cmdDef manifest.Command, fieldName string) bool {
 }
 
 // evictionHostnameSuffix uses the server's resolution without repeating its matching rules.
-func evictionHostnameSuffix(c *cobra.Command, cmdDef manifest.Command, args []string, hostname string) string {
+func evictionHostnameSuffix(c *cobra.Command, cmdDef manifest.Command, args []string, lineCluster, hostname string) string {
 	result := make(chan *api.EvictionTarget, 1)
 	done := nodeNameWorkerDone
 	loader := loadNodeNameConfig
@@ -34,7 +34,7 @@ func evictionHostnameSuffix(c *cobra.Command, cmdDef manifest.Command, args []st
 			return
 		}
 		accountID := cfg.GetAccountID()
-		clusterID := nodeNameClusterID(c, cmdDef, args, cfg)
+		clusterID := lookupCluster(c, cmdDef, args, lineCluster, cfg)
 		if accountID == "" || clusterID == "" {
 			result <- nil
 			return
