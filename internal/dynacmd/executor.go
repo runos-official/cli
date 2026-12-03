@@ -27,7 +27,6 @@ import (
 	"github.com/runos-official/cli/internal/apps"
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
-	"github.com/runos-official/cli/internal/jobs"
 	"github.com/runos-official/cli/internal/manifest"
 	"github.com/runos-official/cli/internal/output"
 
@@ -39,6 +38,8 @@ import (
 type Executor struct {
 	baseURL    string
 	httpClient *http.Client
+	// manifest is the command list that the builder built from, or nil.
+	manifest *manifest.Manifest
 }
 
 // NewExecutor creates a new command executor.
@@ -500,6 +501,11 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 		respBody = stripAdvisoryWarnings(respBody)
 	}
 
+	// An owner delete that asked for its backup files goes on to delete them.
+	if handled, err := e.finishOwnerAnswer(cmd, cmdDef, body, respBody, jsonOutput); handled {
+		return err
+	}
+
 	// Handle --follow flag for commands that return jobs (detected by jobId in output)
 	if hasJobIdOutput(cmdDef) {
 		follow, _ := cmd.Flags().GetBool("follow")
@@ -516,7 +522,7 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 			if err := renderFollowResponse(cmdDef, respBody, jsonOutput); err != nil {
 				return err
 			}
-			return e.followJob(respBody, followProgressWriter(cmd, jsonOutput))
+			return e.followResponse(cmd, body, respBody, jsonOutput)
 		}
 	}
 
@@ -587,6 +593,7 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 	if err != nil {
 		return err
 	}
+	e.printAfterRender(cmd, args, cmdDef, body, respBody, jsonOutput)
 
 	// I14-E + I17-F: pod-logs readers (apps/logs and
 	// services/<type>/{id}/logs) with `--follow` poll every 2s and
@@ -1047,69 +1054,6 @@ func logEntryKey(it map[string]any) string {
 	ctr, _ := it["containerName"].(string)
 	msg, _ := it["message"].(string)
 	return ts + "\x00" + pod + "\x00" + ctr + "\x00" + msg
-}
-
-// responseHasJobID reports whether a response body carries a non-empty jobId, so
-// --follow only engages on genuinely async responses. Some commands are
-// conditionally async (e.g. nodes/delete returns a jobId only with
-// --delete-cloud-instance) and otherwise return a synchronous result with no
-// job; following those would fail on a missing jobId for a call that succeeded.
-func responseHasJobID(respBody []byte) bool {
-	var r map[string]any
-	if err := json.Unmarshal(respBody, &r); err != nil {
-		return false
-	}
-	id, ok := r["jobId"].(string)
-	return ok && id != ""
-}
-
-// followProgressWriter picks where `--follow` progress lines go.
-//
-// Text mode: stdout. The progress IS the output of a followed command, so
-// sending it to stderr made `runos vms create --follow > log` write an
-// empty log and put the only useful text on the terminal (review 2 item
-// 17). JSON mode: stderr, so stdout stays one parseable document for a
-// caller piping into jq (goal 19 A3 / B11).
-func followProgressWriter(cmd *cobra.Command, jsonOutput bool) io.Writer {
-	if jsonOutput {
-		return cmd.ErrOrStderr()
-	}
-	return cmd.OutOrStdout()
-}
-
-// followJob polls the job named in respBody until it terminates,
-// writing one progress line per state change to progress.
-//
-// progress is a parameter rather than os.Stdout because the destination
-// depends on the output mode; see followProgressWriter.
-func (e *Executor) followJob(respBody []byte, progress io.Writer) error {
-	// Extract jobId from response
-	var response map[string]any
-	if err := json.Unmarshal(respBody, &response); err != nil {
-		return fmt.Errorf("failed to parse response: %w", err)
-	}
-
-	jobID, ok := response["jobId"].(string)
-	if !ok {
-		return fmt.Errorf("response does not contain jobId")
-	}
-
-	return jobs.FollowJobToWriter(jobID, progress)
-}
-
-// renderFollowResponse prints the dispatch response before `--follow`
-// starts polling.
-//
-// Pre-fix the follow branch returned straight into the poll loop, so the
-// response body was never rendered at all. Every id an async create
-// returns (vmid, sid, gid, imgid) was lost, and `--json` was silently
-// ignored: the caller got progress text on stdout and nothing to parse.
-// Regression target: goal 19 A3 / goal 21 B11.
-func renderFollowResponse(cmdDef manifest.Command, respBody []byte, jsonOutput bool) error {
-	if err := GuardCredentialResponse(cmdDef, respBody); err != nil {
-		return err
-	}
-	return output.NewFormatter(jsonOutput).Format(respBody, cmdDef.Output)
 }
 
 // getAuthToken resolves the bearer token for outgoing requests. Prefers

@@ -138,7 +138,7 @@ type Builder struct {
 func NewBuilder(m *manifest.Manifest, executor *Executor) *Builder {
 	return &Builder{
 		manifest:     m,
-		executor:     executor,
+		executor:     executor.withManifest(m),
 		existingCmds: make(map[string]*cobra.Command),
 	}
 }

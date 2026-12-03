@@ -9,7 +9,7 @@ func TestCursorArgumentPreservesShellCharacters(t *testing.T) {
 		{"cursor'quote", "'cursor'\"'\"'quote'"},
 		{"cursor$variable`literal`", "'cursor$variable`literal`'"},
 	} {
-		if got := shellArgument(test.cursor); got != test.want {
+		if got := ShellArgument(test.cursor); got != test.want {
 			t.Errorf("cursor %q: got %q, want %q", test.cursor, got, test.want)
 		}
 	}

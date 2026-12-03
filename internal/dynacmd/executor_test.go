@@ -2718,7 +2718,7 @@ func TestRenderFollowResponse(t *testing.T) {
 // is asserted: the poll loop needs a live conductor.
 func TestFollowJobProgressWriter(t *testing.T) {
 	e := &Executor{}
-	if err := e.followJob([]byte(`{"noJobId":true}`), io.Discard); err == nil {
+	if _, err := e.followJob([]byte(`{"noJobId":true}`), io.Discard); err == nil {
 		t.Fatal("expected an error when the response carries no jobId")
 	}
 }

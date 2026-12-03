@@ -13,24 +13,24 @@ import (
 // code never reassigns it.
 var pollInterval = 1 * time.Second
 
-// FollowJobToWriter polls a job until completion, emitting one line per
-// state change to w instead of os.Stdout. Callers that want job
-// progress on stderr (typical: --json mode, where stdout is reserved
-// for the final JSON envelope) pass os.Stderr here. The terminal state
-// line is still emitted to w before the function returns. Suitable for
-// CI and LLM consumers; no terminal escape codes, no spinners, no
-// repaints.
-func FollowJobToWriter(jobID string, w io.Writer) error {
+// FollowJobToWriter polls a job until completion with the signed-in
+// service, emitting one line per state change to w instead of os.Stdout,
+// and returns the final API response. Callers that want job progress on
+// stderr (typical: --json mode, where stdout is reserved for the final
+// JSON envelope) pass os.Stderr here. The terminal state line is still
+// emitted to w before the function returns. Suitable for CI and LLM
+// consumers; no terminal escape codes, no spinners, no repaints. The
+// follow ends after 30 minutes, or sooner when ctx ends.
+func FollowJobToWriter(ctx context.Context, jobID string, w io.Writer) (*JobStatus, error) {
 	svc, err := NewService()
 	if err != nil {
-		return err
+		return nil, err
 	}
 
-	// Default timeout of 30 minutes for job following
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 30*time.Minute)
 	defer cancel()
 
-	return FollowJobWithServiceToWriter(ctx, svc, jobID, w)
+	return FollowJobWithServiceToWriterResult(ctx, svc, jobID, w)
 }
 
 // FollowJobWithService polls a job using the provided Service until it
@@ -39,7 +39,7 @@ func FollowJobToWriter(jobID string, w io.Writer) error {
 // the destination (e.g. --json mode → stderr).
 //
 // Returns nil on terminal "completed", a non-nil error on terminal
-// "failed" or "cancelled" (containing the job's error message). The terminal state
+// "failed", "cancelled" or "timed_out" (containing the job's error message). The terminal state
 // line itself is emitted before this function returns. Teardown jobs
 // end with their current outcomes and later-read commands.
 func FollowJobWithService(ctx context.Context, svc *Service, jobID string) error {
@@ -84,6 +84,9 @@ func FollowJobWithServiceToWriterResult(ctx context.Context, svc *Service, jobID
 			}
 			if job.Status == "cancelled" {
 				return job, fmt.Errorf("job cancelled: %s", job.Error)
+			}
+			if job.Status == "timed_out" {
+				return job, fmt.Errorf("job timed out: %s", job.Error)
 			}
 			return job, nil
 		}

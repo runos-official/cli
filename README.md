@@ -205,6 +205,37 @@ The `runos services` triplet (`pull` / `diff` / `sync`) follows the same shape f
 
 For CI workflows, see `runos apps sync --dry-run` (drift detection) and `runos apps diff --redact-secrets` (secret-safe diff output).
 
+## Backup files
+
+RunOS writes etcd snapshots, and PostgreSQL and MySQL backups, into the bucket of an object storage integration of your account. An account admin can list and delete them, also after the cluster or service is gone. The commands come from the server's command list (`runos manifest update` refreshes it).
+
+```bash
+runos integrations backup-owners <integration-id>        # the clusters and services that have files
+runos integrations backup-files <integration-id> --owner-kind cluster --owner-id <cluster-id>
+runos integrations backup-files delete <integration-id> --owner-kind cluster --owner-id <cluster-id> --follow
+runos integrations backup-files delete <integration-id> --key <key> --follow
+runos integrations backup-deletions show <integration-id> <deletion-id>
+```
+
+- A list prints every key and reason in full, with each key alone on its line. A list with more pages prints the command that reads the next page, with the same filters.
+- Every delete is a job. With `--follow` the CLI waits for the job, reads the deletion and prints each file with its outcome. The exit code is non-zero unless the delete is complete. Without `--follow` it prints the deletion id, the job id and the commands that follow the job and read the result.
+- A delete cannot be undone.
+
+### Delete a cluster or a service with its backup files
+
+Without `--delete-backups` the backup files stay. With it, the owner is deleted first, and the files are then deleted in a second step, one delete for each backup owner. The first confirmation covers both steps.
+
+```bash
+runos clusters delete <cluster-id> --delete-backups
+runos services postgresql delete <service-id> --delete-backups --follow
+```
+
+- `clusters delete` runs the second step itself and waits for each delete.
+- A service delete runs the second step only with `--follow`. Without it, follow the job with `runos follow <job-id>`: that command prints the delete command of each backup owner. `runos follow` and `runos jobs follow` never delete a backup file.
+- The exit code is non-zero when a backup delete does not complete. The owner stays deleted, and the files that remain stay listed, so you can delete them by owner. The same holds when the command is stopped between the two steps.
+- With `--json`, stdout stays the one answer of the delete, and the report goes to stderr. To read the files as JSON, run the deletion read with `--json`.
+- Through MCP, the backup delete tool waits for its job, and the cluster and service delete tools run the second step when they are called with `deleteBackups` and `confirm=true`. A delete that leaves a file is a tool error that lists each file. A tool waits up to 10 minutes. `jobs_follow` never deletes.
+
 ## MCP Integration
 
 The CLI includes a built-in [Model Context Protocol](https://modelcontextprotocol.io) server that exposes RunOS operations as tools for AI coding assistants.
