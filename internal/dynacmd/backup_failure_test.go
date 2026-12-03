@@ -32,6 +32,42 @@ func TestFollowedBackupDeleteWhenALaterPageCannotBeRead(t *testing.T) {
 	}
 }
 
+func TestFollowedBackupDeleteStopsAtACursorThatDoesNotMove(t *testing.T) {
+	c := newBackupFixture(t)
+	first := backupfixture.Finished("del-1", backupfixture.Deleted(backupfixture.KeyOne))
+	first.Deleted, first.NextCursor = 5, "p2"
+	c.Accept("del-1", backupfixture.DeleteJobID)
+	c.DeletionJob(t, backupfixture.DeleteJobID, "completed", first)
+	c.DeletionPage(t, "p2", first)
+
+	run := runBackupCLI(t, c, append(slices.Clone(ownerDelete), "--follow")...)
+
+	if run.err != nil {
+		t.Fatal(run.err)
+	}
+	assertHolds(t, run.stdout, "3 results are not shown")
+	if got := len(c.Requests(http.MethodGet, "/backup-deletions/")); got != 2 {
+		t.Errorf("deletion reads = %d, want 2", got)
+	}
+}
+
+func TestFollowedServiceDeleteWithBackupsAndJSONKeepsStdoutOneDocument(t *testing.T) {
+	c := newBackupFixture(t)
+	serviceAnswer(t, c, "completed", nil, backupfixture.ServiceOwner())
+	c.Accept("del-2", backupfixture.SecondJobID)
+	c.DeletionJob(t, backupfixture.SecondJobID, "completed", backupfixture.Finished("del-2", backupfixture.Refused(backupfixture.KeyThree)))
+
+	run := runBackupCLI(t, c, append(slices.Clone(serviceDelete), "--follow", "--json")...)
+
+	if run.err == nil {
+		t.Fatal("an incomplete deletion must give a non-zero exit")
+	}
+	if document := oneJSONDocument(t, run.stdout); document["jobId"] != backupfixture.ServiceJobID || len(document) != 1 {
+		t.Errorf("stdout must stay the response: %s", run.stdout)
+	}
+	assertHolds(t, run.stderr, backupfixture.KeyThree, backupfixture.DeniedReason)
+}
+
 func TestFollowedBackupDeleteWhoseJobCannotBeRead(t *testing.T) {
 	c := newBackupFixture(t)
 	c.Accept("del-1", backupfixture.DeleteJobID)
