@@ -217,7 +217,7 @@ runos integrations backup-files delete <integration-id> --key <key> --follow
 runos integrations backup-deletions show <integration-id> <deletion-id>
 ```
 
-- A list prints every key and reason in full, with each key alone on its line. A list with more pages prints the command that reads the next page, with the same filters.
+- A list prints every key and reason in full, with each key alone on its line. A list with more pages prints the command that reads the next page, with the same filters; a body given on standard input or a pipe is written into that command.
 - Every delete is a job. With `--follow` the CLI waits for the job, reads the deletion and prints each file with its outcome. The exit code is non-zero unless the delete is complete. Without `--follow` it prints the deletion id, the job id and the commands that follow the job and read the result.
 - A delete cannot be undone.
 

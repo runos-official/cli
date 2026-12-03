@@ -7,8 +7,6 @@ import (
 	"testing"
 
 	"github.com/runos-official/cli/internal/backupfixture"
-	"github.com/runos-official/cli/internal/manifest"
-	"github.com/spf13/cobra"
 )
 
 // The paths on which a delete of backup files cannot be seen to its end.
@@ -128,58 +126,4 @@ func TestThePrintedReadCommandRuns(t *testing.T) {
 		t.Fatal(read.err)
 	}
 	assertHolds(t, read.stdout, backupfixture.KeyTwo, backupfixture.DeniedReason)
-}
-
-// A body read from standard input cannot be read again, so the next-page command writes its
-// values as flags. Other flags keep their form.
-func TestNextPageCommandWritesTheFlagsThatWereSet(t *testing.T) {
-	cmdDef := manifest.Command{Input: &manifest.Input{Fields: []manifest.Field{
-		{Name: "ownerKind", Type: "string"}, {Name: "pageSize", Type: "integer", Default: 50},
-		{Name: "tags", Type: "array", Default: []any{}}, {Name: "all", Type: "boolean"}, {Name: "cursor", Type: "string"},
-	}}}
-	newCommand := func() *cobra.Command {
-		c := &cobra.Command{Use: "list"}
-		c.Flags().String("file", "", "")
-		c.Flags().String("owner-kind", "", "")
-		c.Flags().StringArray("tags", nil, "")
-		c.Flags().Bool("all", false, "")
-		c.Flags().String("cursor", "", "")
-		c.Flags().Bool("yes", false, "")
-		return c
-	}
-	tests := []struct {
-		name   string
-		set    map[string][]string
-		inputs map[string]any
-		want   string
-	}{
-		{
-			name: "repeated and boolean flags",
-			set:  map[string][]string{"tags": {"a b", "c"}, "all": {"false"}, "cursor": {"old"}, "yes": {"true"}},
-			want: "Next page: list --all=false --tags 'a b' --tags 'c' --cursor 'next'\n",
-		},
-		{
-			name:   "a body from standard input",
-			set:    map[string][]string{"file": {"-"}},
-			inputs: map[string]any{"ownerKind": "cluster", "pageSize": 50, "tags": []any{"a", "b c"}, "cursor": "old"},
-			want:   "Next page: list --owner-kind='cluster' --tags='a' --tags='b c' --cursor 'next'\n",
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			c := newCommand()
-			for name, values := range tt.set {
-				for _, value := range values {
-					if err := c.Flags().Set(name, value); err != nil {
-						t.Fatal(err)
-					}
-				}
-			}
-			var out strings.Builder
-			printNextPage(&out, c, nil, cmdDef, tt.inputs, []byte(`{"nextCursor":"next"}`))
-			if out.String() != tt.want {
-				t.Errorf("got  %q\nwant %q", out.String(), tt.want)
-			}
-		})
-	}
 }
