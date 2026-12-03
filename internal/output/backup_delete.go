@@ -120,6 +120,9 @@ func writeDeletionVerdict(w io.Writer, d BackupDeletion) {
 
 // RenderBackupResults writes one block for each file result, with the key alone on its line.
 func RenderBackupResults(w io.Writer, results []BackupResult) {
+	if len(results) > 0 {
+		fmt.Fprintln(w, "Files:")
+	}
 	for _, r := range results {
 		fmt.Fprintln(w, Printable(r.Key))
 		writeBackupField(w, "outcome", Printable(r.Outcome))

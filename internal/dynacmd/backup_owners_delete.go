@@ -59,7 +59,7 @@ func (r BackupReporter) deleteOwners(ctx context.Context, list BackupOwnersList,
 			err = r.deleteOwner(ctx, cmdDef, entry, trigger)
 		}
 		if err != nil {
-			fmt.Fprintf(r.Out, "Not complete: %v\n", err)
+			fmt.Fprintln(r.Out, err)
 			incomplete++
 		}
 	}
