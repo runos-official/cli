@@ -72,7 +72,10 @@ func inputClusterID(cmdDef manifest.Command, input map[string]any) string {
 	}
 	for _, field := range cmdDef.Input.Fields {
 		if field.Name == "cid" {
-			return QueryParamValue(input["cid"])
+			// A file value that is not one string never reaches here: collectInput
+			// refuses it (refuseInvalidFileSelectors).
+			cid, _ := input["cid"].(string)
+			return cid
 		}
 	}
 	return ""

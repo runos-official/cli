@@ -35,8 +35,6 @@ func TestResolveClusterTarget(t *testing.T) {
 		{name: "the flag wins over every other source", cmd: clustersDelete, flag: "fromflag", args: []string{"frompos"}, input: map[string]any{"cid": "fromfile"}, cfg: cfg, env: "fromenv", want: clusterTarget{"fromflag", clusterFromFlag}},
 		{name: "the positional wins over the file", cmd: clustersDelete, args: []string{"frompos"}, input: map[string]any{"cid": "fromfile"}, cfg: cfg, want: clusterTarget{"frompos", clusterFromPositional}},
 		{name: "the file wins over the default", cmd: clustersDelete, input: map[string]any{"cid": "fromfile"}, cfg: cfg, env: "fromenv", want: clusterTarget{"fromfile", clusterFromFile}},
-		{name: "an empty file cid falls to the default", cmd: clustersDelete, input: map[string]any{"cid": ""}, cfg: cfg, want: clusterTarget{"dflt", clusterFromDefault}},
-		{name: "a null file cid falls to the default", cmd: clustersDelete, input: map[string]any{"cid": nil}, cfg: cfg, want: clusterTarget{"dflt", clusterFromDefault}},
 		{name: "a command without a cid field reads no file cid", cmd: noCidField, input: map[string]any{"cid": "stray"}, cfg: cfg, want: clusterTarget{"dflt", clusterFromDefault}},
 		{name: "an account scoped body cid is not the cluster of the call", cmd: accountScoped, input: map[string]any{"cid": "bodyvalue"}, cfg: cfg, want: clusterTarget{"dflt", clusterFromDefault}},
 		{name: "the config default", cmd: clustersDelete, cfg: cfg, want: clusterTarget{"dflt", clusterFromDefault}},

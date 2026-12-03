@@ -218,7 +218,9 @@ func destructiveVerb(cmdPath string) string {
 //
 // Contract:
 //   - --yes / -y set: skip prompt, proceed. Mirrors `runos deploy`.
-//   - stdin is a TTY: print prompt; user must type y/yes to proceed.
+//   - stdin is a TTY: print prompt; user must type y/yes to proceed. The
+//     executor then sends the call only to the account and the cluster of
+//     the question (confirmed_target.go).
 //   - stdin is NOT a TTY and --yes not set: REFUSE with a typed error
 //     that names the --yes flag. This is the LLM/MCP/CI/--json case
 //     the original bug (#23) called out: a no-prompt auto-proceed
@@ -229,6 +231,7 @@ func destructiveVerb(cmdPath string) string {
 // which auto-proceeds in CI for the additive (deploy) operation.
 // DELETE is destructive and never inherits CI's implicit permission.
 func confirmDestructive(c *cobra.Command, cmdDef manifest.Command, args []string) error {
+	rememberConfirmed(c, nil)
 	if skip, _ := c.Flags().GetBool("yes"); skip {
 		return nil
 	}
@@ -240,6 +243,10 @@ func confirmDestructive(c *cobra.Command, cmdDef manifest.Command, args []string
 	if !term.IsTerminal(int(os.Stdin.Fd())) {
 		return confirmationRefusal(verb, call)
 	}
+	shown, err := questionDestination(cmdDef, call)
+	if err != nil {
+		return err
+	}
 	fmt.Fprint(os.Stderr, confirmationPrompt(verb, call))
 	reader := bufio.NewReader(os.Stdin)
 	line, err := reader.ReadString('\n')
@@ -250,6 +257,7 @@ func confirmDestructive(c *cobra.Command, cmdDef manifest.Command, args []string
 	if answer != "y" && answer != "yes" {
 		return fmt.Errorf("%s cancelled", verb)
 	}
+	rememberConfirmed(c, &shown)
 	return nil
 }
 

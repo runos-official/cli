@@ -15,6 +15,10 @@ type destructiveCall struct {
 	target string
 	// backups is the sentence about the backup files, empty for a command without the option.
 	backups string
+	// clusterID is the cluster the line names, empty when the endpoint carries none. cfg is
+	// the saved config the line was built from, nil when the line needed none.
+	clusterID string
+	cfg       *config.Config
 }
 
 // declaredInput is one input a command declares, with the manifest default.
@@ -51,6 +55,7 @@ func declaredInputs(cmdDef manifest.Command) []declaredInput {
 func describeDestructiveCall(c *cobra.Command, cmdDef manifest.Command, args []string) (destructiveCall, error) {
 	input := map[string]any{}
 	var cluster clusterTarget
+	var cfg *config.Config
 	if c != nil {
 		collected, err := collectInput(c, args, cmdDef)
 		if err != nil {
@@ -61,43 +66,50 @@ func describeDestructiveCall(c *cobra.Command, cmdDef manifest.Command, args []s
 			return destructiveCall{}, err
 		}
 		if addressesCluster(cmdDef) {
-			if cluster, err = confirmationCluster(c, cmdDef, args, input); err != nil {
+			if cluster, cfg, err = confirmationCluster(c, cmdDef, args, input); err != nil {
 				return destructiveCall{}, err
 			}
 		}
 	}
-	line := targetLine{c: c, cmdDef: cmdDef, args: args, input: input}
+	line := targetLine{c: c, cmdDef: cmdDef, args: args, input: input, clusterID: cluster.id}
 	line.addPositionals(cluster)
 	line.addCluster(cluster)
 	positionals := len(line.entries)
 	line.addInputs()
-	return destructiveCall{target: line.text(positionals, cluster), backups: backupSentence(cmdDef, input)}, nil
+	return destructiveCall{
+		target:    line.text(positionals, cluster),
+		backups:   backupSentence(cmdDef, input),
+		clusterID: cluster.id,
+		cfg:       cfg,
+	}, nil
 }
 
 // confirmationCluster resolves the cluster of a :cid call. The config is loaded only when
-// the call itself names no cluster.
-func confirmationCluster(c *cobra.Command, cmdDef manifest.Command, args []string, input map[string]any) (clusterTarget, error) {
+// the call itself names no cluster, and is then returned too.
+func confirmationCluster(c *cobra.Command, cmdDef manifest.Command, args []string, input map[string]any) (clusterTarget, *config.Config, error) {
 	if t := resolveClusterTarget(c, cmdDef, args, input, nil); t.source != clusterNone {
-		return t, nil
+		return t, nil, nil
 	}
 	cfg, err := config.Load()
 	if err != nil {
-		return clusterTarget{}, fmt.Errorf("failed to load config: %w", err)
+		return clusterTarget{}, nil, fmt.Errorf("failed to load config: %w", err)
 	}
 	t := resolveClusterTarget(c, cmdDef, args, input, cfg)
 	if t.source == clusterNone {
-		return clusterTarget{}, errClusterIDRequired()
+		return clusterTarget{}, nil, errClusterIDRequired()
 	}
-	return t, nil
+	return t, cfg, nil
 }
 
 // targetLine builds the entries of one target line.
 type targetLine struct {
-	c       *cobra.Command
-	cmdDef  manifest.Command
-	args    []string
-	input   map[string]any
-	entries []string
+	c      *cobra.Command
+	cmdDef manifest.Command
+	args   []string
+	input  map[string]any
+	// clusterID is the cluster of the line. The name lookup reads the node in that cluster.
+	clusterID string
+	entries   []string
 	// printedCluster is set once an entry names the cluster.
 	printedCluster bool
 	// lookedUp keeps the prompt to one name lookup however many entries the line lists. It
@@ -190,7 +202,7 @@ func (l *targetLine) nodeName(fieldName, value string) string {
 		return ""
 	}
 	l.lookedUp = true
-	return nodeNameSuffix(l.c, l.cmdDef, l.args, l.input, fieldName, value)
+	return nodeNameSuffix(l.c, l.cmdDef, l.args, l.clusterID, fieldName, value)
 }
 
 // text joins the entries. A line with no entry says that no target was given. A cluster

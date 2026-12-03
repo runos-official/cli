@@ -221,6 +221,9 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 
 	// The cluster is read after the input, because the -f body file can name it.
 	cid := resolveClusterTarget(cmd, cmdDef, args, body, cfg).id
+	if err := refuseMovedDestination(cmd, cmdDef, cfg, cid); err != nil {
+		return wrapPreNetwork(err)
+	}
 
 	// `user/permissions` keys on the caller's own Firebase uid (the
 	// route accepts either the uid or the account-user docId per
@@ -1052,6 +1055,9 @@ func (e *Executor) getAuthToken(cfg *config.Config) (string, error) {
 func collectInput(cmd *cobra.Command, args []string, cmdDef manifest.Command) (map[string]any, error) {
 	result := make(map[string]any)
 
+	if err := refuseEmptyCluster(cmd, args, cmdDef); err != nil {
+		return nil, err
+	}
 	if cmdDef.Input == nil {
 		return result, nil
 	}
@@ -1085,6 +1091,9 @@ func collectInput(cmd *cobra.Command, args []string, cmdDef manifest.Command) (m
 			return nil, fmt.Errorf("failed to load file: %w", err)
 		}
 		if err := refuseUnknownBodyFileKeys(filePath, fileData, cmdDef); err != nil {
+			return nil, err
+		}
+		if err := refuseInvalidFileSelectors(cmd, args, cmdDef, filePath, fileData); err != nil {
 			return nil, err
 		}
 		// Coerce each -f value against the matching manifest field's

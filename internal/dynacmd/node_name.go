@@ -83,14 +83,14 @@ var nodeNameWorkerDone func()
 // lookup resolves a usable name. Returns the empty string for every other
 // field, except the eviction hostname, which reports its resolution outcome.
 // A node-id failure, blank name or timeout still returns the empty string.
-func nodeNameSuffix(c *cobra.Command, cmdDef manifest.Command, args []string, input map[string]any, fieldName, value string) string {
+func nodeNameSuffix(c *cobra.Command, cmdDef manifest.Command, args []string, lineCluster, fieldName, value string) string {
 	if isEvictionHostname(cmdDef, fieldName) {
-		return evictionHostnameSuffix(c, cmdDef, args, input, value)
+		return evictionHostnameSuffix(c, cmdDef, args, lineCluster, value)
 	}
 	if !isNodeIDField(fieldName) {
 		return ""
 	}
-	name := resolveNodeName(c, cmdDef, args, input, value)
+	name := resolveNodeName(c, cmdDef, args, lineCluster, value)
 	if name == "" {
 		return ""
 	}
@@ -104,7 +104,7 @@ func nodeNameSuffix(c *cobra.Command, cmdDef manifest.Command, args []string, in
 // The result channel holds one value, so the abandoned worker always
 // completes its send and never leaks on the channel. The worker still ends
 // by itself when its own client timeout expires.
-func resolveNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, input map[string]any, nodeID string) string {
+func resolveNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, lineCluster, nodeID string) string {
 	result := make(chan string, 1)
 	go func() {
 		done := nodeNameWorkerDone
@@ -113,7 +113,7 @@ func resolveNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, i
 				done()
 			}
 		}()
-		result <- readNodeName(c, cmdDef, args, input, nodeID)
+		result <- readNodeName(c, cmdDef, args, lineCluster, nodeID)
 	}()
 	select {
 	case name := <-result:
@@ -126,7 +126,7 @@ func resolveNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, i
 // readNodeName resolves the inputs the way the executor resolves them, so
 // the prompt names the same node the request that follows the prompt
 // addresses. Every failure returns the empty string, silently.
-func readNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, input map[string]any, nodeID string) string {
+func readNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, lineCluster, nodeID string) string {
 	cfg, err := loadNodeNameConfig()
 	if err != nil || cfg == nil {
 		return ""
@@ -140,7 +140,7 @@ func readNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, inpu
 	if accountID == "" {
 		return ""
 	}
-	clusterID := resolveClusterTarget(c, cmdDef, args, input, cfg).id
+	clusterID := lookupCluster(c, cmdDef, args, lineCluster, cfg)
 	if clusterID == "" {
 		return ""
 	}
@@ -154,6 +154,15 @@ func readNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, inpu
 		return ""
 	}
 	return name
+}
+
+// lookupCluster is the cluster of the target line. The lookup reads the saved default only
+// for a line that carries no cluster, so a line never names a node of another cluster.
+func lookupCluster(c *cobra.Command, cmdDef manifest.Command, args []string, lineCluster string, cfg *config.Config) string {
+	if lineCluster != "" {
+		return lineCluster
+	}
+	return resolveClusterTarget(c, cmdDef, args, nil, cfg).id
 }
 
 // nodeLabel decides what the prompt may print as a node name, and returns
