@@ -42,6 +42,9 @@ func refuseInvalidFileSelectors(c *cobra.Command, args []string, cmdDef manifest
 			continue
 		}
 		fault := selectorFault(field.Name, value)
+		if fault == "" && rewrittenByYAML(path, field, value) {
+			fault = "an unquoted value that YAML rewrites (quote it)"
+		}
 		if fault == "" {
 			continue
 		}
@@ -73,9 +76,19 @@ func namedByCaller(c *cobra.Command, args []string, cmdDef manifest.Command, nam
 	return positionalArgForField(args, cmdDef, name) != ""
 }
 
+// rewrittenByYAML reports whether the URL would carry something else than the file spells,
+// after YAML decoded an unquoted scalar and coerceBodyFileValue converted it. `id: 12345`
+// passes; `id: 00123` would address 83.
+func rewrittenByYAML(path string, field manifest.Field, value any) bool {
+	if _, isString := value.(string); isString {
+		return false
+	}
+	text, found := bodyFileScalarText(path, field.Name)
+	return !found || text != QueryParamValue(coerceBodyFileValue(field.Type, value))
+}
+
 // selectorFault says why a body file value names no target, or "" for a usable value. The
-// cluster id must be a string: YAML reads an unquoted 00123 as the number 83. Another path
-// field keeps the scalar conversion of its declared type (coerceBodyFileValue).
+// cluster id must be a string.
 func selectorFault(name string, value any) string {
 	switch v := value.(type) {
 	case nil:

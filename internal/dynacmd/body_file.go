@@ -22,6 +22,7 @@ const stdinYAMLBodyCap = 10 << 20
 var (
 	stdinYAMLOnce sync.Once
 	stdinYAMLData map[string]any
+	stdinYAMLRaw  []byte
 	stdinYAMLErr  error
 )
 
@@ -32,9 +33,11 @@ var (
 // request must carry that content even if the file changes while the operator reads.
 var bodyFiles sync.Map // path -> bodyFileRead
 
-// bodyFileRead is the outcome of the one read of a body file.
+// bodyFileRead is the outcome of the one read of a body file. raw keeps the bytes, so the
+// spelling of a value stays readable (bodyFileScalarText).
 type bodyFileRead struct {
 	data map[string]any
+	raw  []byte
 	err  error
 }
 
@@ -78,6 +81,7 @@ func loadYAMLFile(path string) (map[string]any, error) {
 				stdinYAMLErr = fmt.Errorf("stdin body exceeds %d-byte cap", stdinYAMLBodyCap)
 				return
 			}
+			stdinYAMLRaw = data
 			if err := yaml.Unmarshal(data, &stdinYAMLData); err != nil {
 				stdinYAMLErr = fmt.Errorf("parse stdin as YAML: %w", err)
 				return
@@ -89,21 +93,51 @@ func loadYAMLFile(path string) (map[string]any, error) {
 		read := cached.(bodyFileRead)
 		return read.data, read.err
 	}
-	data, err := readYAMLFile(path)
-	bodyFiles.Store(path, bodyFileRead{data, err})
-	return data, err
+	read := readYAMLFile(path)
+	bodyFiles.Store(path, read)
+	return read.data, read.err
 }
 
-func readYAMLFile(path string) (map[string]any, error) {
-	data, err := os.ReadFile(path)
+func readYAMLFile(path string) bodyFileRead {
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		return nil, err
+		return bodyFileRead{err: err}
 	}
 
 	var result map[string]any
-	if err := yaml.Unmarshal(data, &result); err != nil {
-		return nil, err
+	if err := yaml.Unmarshal(raw, &result); err != nil {
+		return bodyFileRead{raw: raw, err: err}
 	}
 
-	return result, nil
+	return bodyFileRead{data: result, raw: raw}
+}
+
+// bodyFileScalarText returns a top level scalar as the body file spells it, from the one
+// read of a file that loadYAMLFile loaded. The decoded value cannot show the spelling:
+// YAML reads an unquoted 00123 as the number 83.
+func bodyFileScalarText(path, key string) (string, bool) {
+	raw := stdinYAMLRaw
+	if !isStdinPath(path) {
+		cached, ok := bodyFiles.Load(path)
+		if !ok {
+			return "", false
+		}
+		raw = cached.(bodyFileRead).raw
+	}
+	var doc yaml.Node
+	if yaml.Unmarshal(raw, &doc) != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
+		return "", false
+	}
+	pairs := doc.Content[0].Content
+	for i := 0; i+1 < len(pairs); i += 2 {
+		if pairs[i].Value != key {
+			continue
+		}
+		value := pairs[i+1]
+		if value.Kind == yaml.AliasNode {
+			value = value.Alias
+		}
+		return value.Value, value.Kind == yaml.ScalarNode
+	}
+	return "", false
 }

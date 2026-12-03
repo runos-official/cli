@@ -2,6 +2,7 @@ package dynacmd
 
 import (
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 
@@ -129,8 +130,41 @@ func TestExecute_ExplicitEmptyClusterIsRefused(t *testing.T) {
 	}
 }
 
+// The same rule on stdin, which can be read only once.
+func TestExecute_StdinPathSelectorThatYAMLRewrites(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{body: "id: 00123\n"},
+		{body: "id: 12345\n", want: "DELETE /" + warnTestAccountID + "/" + warnTestClusterID + "/services/postgresql/12345?deleteBackups=false "},
+	} {
+		resetStdinYAMLCache(t)
+		previous := os.Stdin
+		t.Cleanup(func() { os.Stdin = previous; resetStdinYAMLCache(t) })
+		r, w, err := os.Pipe()
+		if err != nil {
+			t.Fatalf("pipe: %v", err)
+		}
+		os.Stdin = r
+		if _, err := w.WriteString(tc.body); err != nil {
+			t.Fatalf("write: %v", err)
+		}
+		_ = w.Close()
+		calls, err := runLeaf(t, postgresqlDelete, "-f", "-", "--yes")
+		_ = r.Close()
+		if tc.want == "" {
+			if err == nil || len(calls) != 0 {
+				t.Errorf("%q: err = %v, requests = %q, want a refusal and no request", tc.body, err, calls)
+			}
+			continue
+		}
+		if err != nil || len(calls) != 1 || calls[0] != tc.want {
+			t.Errorf("%q: err = %v, requests = %q, want [%q]", tc.body, err, calls, tc.want)
+		}
+	}
+}
+
 // Every other path selector of the -f file follows the same rule for a value that names no
-// one target: it is refused, not flattened into the URL. A scalar keeps its old meaning.
+// one target: it is refused, not flattened into the URL. An unquoted scalar passes when
+// the URL carries it as the file spells it.
 func TestExecute_BodyFilePathSelector(t *testing.T) {
 	account := "/" + warnTestAccountID
 	service := func(id string) string {
@@ -167,6 +201,11 @@ func TestExecute_BodyFilePathSelector(t *testing.T) {
 		{name: "a list for an integer id", cmd: notifyKey, file: "id: [42]\n"},
 		{name: "a string id", cmd: postgresqlDelete, file: "id: svc2\n", want: service("svc2")},
 		{name: "an unquoted number for a string id", cmd: postgresqlDelete, file: "id: 12345\n", want: service("12345")},
+		{name: "a quoted leading zero", cmd: postgresqlDelete, file: "id: \"00123\"\n", want: service("00123")},
+		{name: "a leading zero that YAML reads as octal", cmd: postgresqlDelete, file: "id: 00123\n"},
+		{name: "an exponent that YAML reads as a number", cmd: postgresqlDelete, file: "id: 1e3\n"},
+		{name: "an octal integer id", cmd: notifyKey, file: "id: 010\n"},
+		{name: "a rewritten id behind an alias", cmd: backupFilesDelete, file: "key: &k 00123\nintegrationId: *k\n"},
 		{name: "an integer id", cmd: notifyKey, file: "id: 42\n", want: "DELETE " + account + "/notify-keys/42 "},
 		{name: "the argument wins over a bad file value", cmd: postgresqlDelete, file: "id: []\n", argv: []string{"svc1"}, want: service("svc1")},
 		{name: "the flag wins over a bad file value", cmd: postgresqlDelete, file: "id:\n", argv: []string{"--id", "svc1"}, want: service("svc1")},
