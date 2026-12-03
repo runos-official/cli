@@ -368,8 +368,8 @@ func (b *Builder) buildLeafCommand(name string, cmdDef manifest.Command) *cobra.
 				// `-f body.yaml` is the third way to supply a required
 				// positional field (alongside the positional slot and the
 				// `--<name>` flag). When the body file carries the field,
-				// the executor already prefers it for endpoint substitution
-				// (see executor.buildEndpoint), so the missing-arg check
+				// the executor uses it for the endpoint (buildEndpoint, and
+				// resolveClusterTarget for cid), so the missing-arg check
 				// must honour it too. Closes I6-D.
 				bodyFilePath, _ := c.Flags().GetString("file")
 				// Pre-validate the -f path so a typoed/unreadable file

@@ -1,7 +1,6 @@
 package dynacmd
 
 import (
-	"fmt"
 	"time"
 
 	"github.com/runos-official/cli/internal/api"
@@ -73,38 +72,25 @@ var loadNodeNameConfig = config.Load
 // reports.
 var nodeNameWorkerDone func()
 
-// decorateNodeTarget renders one positional target field for the
-// destructive confirmation prompt, and adds the node name when the field
-// is the node id field.
-//
-// Returns `nid=<node-id> name=<node-name>` when the lookup resolves a
-// usable node name. Returns `<field>=<value>` unchanged for every other
-// field, and for every failure of the lookup.
-func decorateNodeTarget(c *cobra.Command, cmdDef manifest.Command, args []string, fieldName, value string) string {
-	return fmt.Sprintf("%s=%s", fieldName, value) + nodeNameSuffix(c, cmdDef, args, fieldName, value)
-}
-
 // nodeNameSuffix is the node name part of one target line entry, and it
 // is the ONE place the lookup and the label rule are reached from.
 //
-// The prompt has two rules that render an entry differently: the
-// positional rule prints the manifest FIELD name, the changed-flag rule
-// prints the FLAG name. The two rules share this suffix rather than the
-// rendering, so a node is named the same way whichever rule builds the
-// line.
+// A positional entry prints the manifest FIELD name and every other entry
+// prints the FLAG name. Both share this suffix rather than the rendering,
+// so a node is named the same way in either entry.
 //
 // Returns ` name=<node-name>` when the field is the node id field and the
 // lookup resolves a usable name. Returns the empty string for every other
 // field, except the eviction hostname, which reports its resolution outcome.
 // A node-id failure, blank name or timeout still returns the empty string.
-func nodeNameSuffix(c *cobra.Command, cmdDef manifest.Command, args []string, fieldName, value string) string {
+func nodeNameSuffix(c *cobra.Command, cmdDef manifest.Command, args []string, input map[string]any, fieldName, value string) string {
 	if isEvictionHostname(cmdDef, fieldName) {
-		return evictionHostnameSuffix(c, cmdDef, args, value)
+		return evictionHostnameSuffix(c, cmdDef, args, input, value)
 	}
 	if !isNodeIDField(fieldName) {
 		return ""
 	}
-	name := resolveNodeName(c, cmdDef, args, value)
+	name := resolveNodeName(c, cmdDef, args, input, value)
 	if name == "" {
 		return ""
 	}
@@ -118,7 +104,7 @@ func nodeNameSuffix(c *cobra.Command, cmdDef manifest.Command, args []string, fi
 // The result channel holds one value, so the abandoned worker always
 // completes its send and never leaks on the channel. The worker still ends
 // by itself when its own client timeout expires.
-func resolveNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, nodeID string) string {
+func resolveNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, input map[string]any, nodeID string) string {
 	result := make(chan string, 1)
 	go func() {
 		done := nodeNameWorkerDone
@@ -127,7 +113,7 @@ func resolveNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, n
 				done()
 			}
 		}()
-		result <- readNodeName(c, cmdDef, args, nodeID)
+		result <- readNodeName(c, cmdDef, args, input, nodeID)
 	}()
 	select {
 	case name := <-result:
@@ -140,7 +126,7 @@ func resolveNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, n
 // readNodeName resolves the inputs the way the executor resolves them, so
 // the prompt names the same node the request that follows the prompt
 // addresses. Every failure returns the empty string, silently.
-func readNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, nodeID string) string {
+func readNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, input map[string]any, nodeID string) string {
 	cfg, err := loadNodeNameConfig()
 	if err != nil || cfg == nil {
 		return ""
@@ -154,7 +140,7 @@ func readNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, node
 	if accountID == "" {
 		return ""
 	}
-	clusterID := nodeNameClusterID(c, cmdDef, args, cfg)
+	clusterID := resolveClusterTarget(c, cmdDef, args, input, cfg).id
 	if clusterID == "" {
 		return ""
 	}
@@ -168,23 +154,6 @@ func readNodeName(c *cobra.Command, cmdDef manifest.Command, args []string, node
 		return ""
 	}
 	return name
-}
-
-// nodeNameClusterID returns the cluster the executor would address, in the
-// executor's own order: the --cid flag, then a cid positional field, then
-// the default cluster from the config.
-func nodeNameClusterID(c *cobra.Command, cmdDef manifest.Command, args []string, cfg *config.Config) string {
-	if c != nil {
-		if f := c.Flags().Lookup("cid"); f != nil {
-			if cid := f.Value.String(); cid != "" {
-				return cid
-			}
-		}
-	}
-	if cid := positionalArgForField(args, cmdDef, "cid"); cid != "" {
-		return cid
-	}
-	return cfg.GetDefaultClusterID()
 }
 
 // nodeLabel decides what the prompt may print as a node name, and returns

@@ -2,9 +2,9 @@ package dynacmd
 
 import (
 	"bufio"
+	"errors"
 	"fmt"
 	"os"
-	"regexp"
 	"strings"
 
 	"github.com/runos-official/cli/internal/manifest"
@@ -212,121 +212,6 @@ func destructiveVerb(cmdPath string) string {
 	return strings.Join(out, " ")
 }
 
-// destructiveSummary returns the human-readable target line shown in
-// the confirmation prompt so the user can spot a typo'd id before
-// answering y/N.
-//
-// Positional fields are resolved from either the positional slot (args)
-// or the matching `--<flag>` value, in declaration order. The flag
-// fallback matters because some endpoints (e.g. `clusters/{cid}/reset`)
-// accept the URL-bound id exclusively via `--cid` in everyday use, so
-// the positional args slice is empty (foreman #131).
-//
-// Without a positional the target is every changed non-positional flag as
-// `flag=value` in field order. Goal 23 review: `storage-groups wipe-device`
-// and `maintenance-scripts bind-gpu-vfio run` have no positional, and the
-// old description fallback printed a 250-word paragraph as the "target".
-// With no positional and no changed flag the line says so explicitly.
-//
-// A secret-shaped flag (see redactedFlagName) prints as `name=<redacted>`:
-// `set-data --value SECRET` and `exec-sql --query "... password ..."` used
-// to echo the secret back to the terminal. Ids, paths and hostnames stay
-// readable, because spotting a typo in them is the point of the line.
-//
-// BOTH rules name the node, because `nid=<node-id>` alone never told the
-// operator which machine the node id was. Each entry that displays the
-// node id field gains ` name=<node-name>` from nodeNameSuffix
-// (node_name.go). The changed-flag rule needs it most: `storage-groups
-// wipe-device` and every `maintenance-scripts <script> run` declare no
-// positional field and take the node id as a flag, so a disk wipe named
-// no machine at all. The eviction hostname instead gains the server's
-// target resolution, including explicit absence and lookup failure text.
-// Other fields and failed node-id lookups keep their existing entries.
-//
-// One prompt performs at most ONE name lookup. The positional rule
-// returns on the first field it resolves, and the changed-flag rule asks
-// once and never asks again, whether that one ask succeeded or not, so a
-// target line that lists several flags never multiplies the lookup's
-// deadline.
-func destructiveSummary(c *cobra.Command, cmdDef manifest.Command, args []string) string {
-	if cmdDef.Input == nil {
-		return destructiveVerb(cmdDef.Command) + noTargetGiven(cmdDef)
-	}
-	idx := 0
-	for _, field := range cmdDef.Input.Fields {
-		if !field.Positional {
-			continue
-		}
-		if idx < len(args) && args[idx] != "" {
-			return decorateNodeTarget(c, cmdDef, args, field.Name, args[idx])
-		}
-		if c != nil {
-			// f.Value.String(), not GetString: an integer positional
-			// (`account notify-keys delete --id 42`) is an Int flag, and
-			// GetString errors on it, which read as "no target given".
-			// An unset flag renders its zero value, which is not a target.
-			if f := c.Flags().Lookup(flagNameFor(field.Name)); f != nil && f.Changed {
-				if v := f.Value.String(); v != "" {
-					return decorateNodeTarget(c, cmdDef, args, field.Name, v)
-				}
-			}
-		}
-		idx++
-	}
-	var parts []string
-	// lookedUp keeps the prompt to one name lookup however many flags the
-	// target line lists. It counts the ATTEMPT, not the success, so a
-	// lookup that fails or times out is not retried on a later flag and
-	// the operator waits the one deadline at most. A flag name is unique
-	// within a command, so only one entry can be the node id today; the
-	// guard makes that invariant local and testable rather than
-	// incidental.
-	lookedUp := false
-	if c != nil {
-		for _, field := range cmdDef.Input.Fields {
-			if field.Positional {
-				continue
-			}
-			flagName := flagNameFor(field.Name)
-			f := c.Flags().Lookup(flagName)
-			if f == nil || !f.Changed || f.Value.String() == "" {
-				continue
-			}
-			value := f.Value.String()
-			suffix := ""
-			// A redacted value is not a node id and must not be looked up:
-			// `nid` matches no redaction pattern today, and this guard keeps
-			// the secret off the wire if that pattern ever widens.
-			if redactedFlagName(flagName) {
-				value = "<redacted>"
-			} else if !lookedUp && (isNodeIDField(field.Name) || isEvictionHostname(cmdDef, field.Name)) {
-				lookedUp = true
-				suffix = nodeNameSuffix(c, cmdDef, args, field.Name, value)
-			}
-			parts = append(parts, fmt.Sprintf("%s=%s", flagName, value)+suffix)
-		}
-	}
-	if len(parts) == 0 {
-		return destructiveVerb(cmdDef.Command) + noTargetGiven(cmdDef)
-	}
-	return strings.Join(parts, " ")
-}
-
-// redactedFlagNamePattern matches (case-insensitively) a flag or field
-// name that carries a secret rather than a target: values, queries,
-// passwords, secrets, tokens, credentials, and a compound ending in
-// "key" (`api-key`, `sshKey`, `private-key`). A bare `key` is exempt: in
-// every manifest it is a name (a Valkey key, a build-arg or config key,
-// a tag key), which is exactly the kind of target the prompt exists to
-// show. `keyspace` does not end in key and stays visible.
-var redactedFlagNamePattern = regexp.MustCompile(`(?i)(value|query|password|secret|token|.key$|apikey|credential)`)
-
-// redactedFlagName reports whether destructiveSummary must print
-// `<redacted>` in place of this flag's value.
-func redactedFlagName(name string) bool {
-	return redactedFlagNamePattern.MatchString(name)
-}
-
 // confirmDestructive prompts on stderr for a y/N response before a
 // destructive endpoint is dispatched, or refuses outright when no
 // human is available to answer. Returns nil to proceed.
@@ -348,16 +233,14 @@ func confirmDestructive(c *cobra.Command, cmdDef manifest.Command, args []string
 		return nil
 	}
 	verb := destructiveVerb(cmdDef.Command)
-	target := destructiveSummary(c, cmdDef, args)
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
-		return fmt.Errorf(
-			"%s is destructive and requires confirmation. Re-run with --yes to proceed (target: %s)",
-			verb, target,
-		)
+	call, err := describeDestructiveCall(c, cmdDef, args)
+	if err != nil {
+		return err
 	}
-	fmt.Fprintf(os.Stderr, "About to run `%s` against %s\n", verb, target)
-	fmt.Fprintf(os.Stderr, "This is irreversible (the conductor may not be able to restore deleted state).\n")
-	fmt.Fprint(os.Stderr, "Proceed? [y/N] ")
+	if !term.IsTerminal(int(os.Stdin.Fd())) {
+		return confirmationRefusal(verb, call)
+	}
+	fmt.Fprint(os.Stderr, confirmationPrompt(verb, call))
 	reader := bufio.NewReader(os.Stdin)
 	line, err := reader.ReadString('\n')
 	if err != nil {
@@ -368,6 +251,28 @@ func confirmDestructive(c *cobra.Command, cmdDef manifest.Command, args []string
 		return fmt.Errorf("%s cancelled", verb)
 	}
 	return nil
+}
+
+// confirmationPrompt is the question a person at a terminal reads.
+func confirmationPrompt(verb string, call destructiveCall) string {
+	text := fmt.Sprintf("About to run `%s` against %s\n", verb, call.target) +
+		"This is irreversible (the conductor may not be able to restore deleted state).\n"
+	if call.backups != "" {
+		text += call.backups + "\n"
+	}
+	return text + "Proceed? [y/N] "
+}
+
+// confirmationRefusal is the error of a run that no person can answer.
+func confirmationRefusal(verb string, call destructiveCall) error {
+	text := fmt.Sprintf(
+		"%s is destructive and requires confirmation. Re-run with --yes to proceed (target: %s)",
+		verb, call.target,
+	)
+	if call.backups != "" {
+		text += ". " + call.backups
+	}
+	return errors.New(text)
 }
 
 // noTargetGiven renders the "no target" tail of a destructive prompt.

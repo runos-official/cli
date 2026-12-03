@@ -176,7 +176,7 @@ func TestEvictionHostnameLookupInvariants(t *testing.T) {
 	t.Run("duplicate manifest fields perform one read", func(t *testing.T) {
 		requests := useEvictionCase(t, evictionCases()[0])
 		def := evictionCommand
-		def.Input = &manifest.Input{Fields: []manifest.Field{{Name: "hostname"}, {Name: "hostname"}}}
+		def.Input = &manifest.Input{Fields: []manifest.Field{{Name: "hostname", Type: "string"}, {Name: "hostname", Type: "string"}}}
 		c := seedFlags(t, map[string]string{"hostname": "host-new"})
 		got := destructiveSummary(c, def, nil)
 		if requests.Load() != 1 || strings.Count(got, "name=worker one") != 1 {
