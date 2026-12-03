@@ -19,6 +19,7 @@ func TestJobStatus_IsTerminal(t *testing.T) {
 		{name: "running is not terminal", status: "running", want: false},
 		// A cancel is final on the server since FCR 788, so following one must end, not poll 30 minutes.
 		{name: "cancelled is terminal", status: "cancelled", want: true},
+		{name: "timed_out is terminal", status: "timed_out", want: true},
 		{name: "empty string is not terminal", status: "", want: false},
 	}
 

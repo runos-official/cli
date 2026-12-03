@@ -41,13 +41,8 @@ func NewCommandExecutor(m *manifest.Manifest, baseURL string) *CommandExecutor {
 	}
 }
 
-// Execute runs a tool by name, mapping it to the corresponding manifest command and making the API request.
-func (e *CommandExecutor) Execute(toolName string, args map[string]any) (string, error) {
-	cmdDef := manifestCommandForTool(e.manifest, toolName)
-	if cmdDef == nil {
-		return "", fmt.Errorf("unknown command: %s", toolName)
-	}
-
+// call sends the one API request of a manifest command and returns the response.
+func (e *CommandExecutor) call(cmdDef *manifest.Command, args map[string]any) (string, error) {
 	// Story 347 M6 (finding 1440): refuse a bearer-secret-shaped grant
 	// subject before the endpoint or the body is built, over the raw
 	// args. internal/mcp builds its own request body (buildBody) and

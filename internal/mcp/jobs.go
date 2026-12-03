@@ -40,7 +40,9 @@ Blocks for the duration of the job — useful when an LLM dispatched an async op
 
 Most async operations return a jobId in their response (apps_sync's "Follow rollout: runos follow <id>" hint, deploy's job id, etc.). Pass that jobId here and wait for terminal state. The 10-minute subprocess timeout fires if the job hasn't finished.
 
-This is the canonical "wait until done" verb for orchestrations, preferable to polling jobs_show in a loop (cheaper, doesn't burn the LLM's prompt cache).`,
+This is the canonical "wait until done" verb for orchestrations, preferable to polling jobs_show in a loop (cheaper, doesn't burn the LLM's prompt cache).
+
+A delete of backup files ends as an error when a file remains, and the result lists every file with its outcome. For a service delete that asked for its backup files, the result prints the delete command of each backup owner. This tool sends no delete: call the backup delete tool for each owner, with confirm=true, after the user agrees.`,
 			InputSchema: InputSchema{
 				Type: "object",
 				Properties: map[string]Property{
