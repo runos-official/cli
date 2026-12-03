@@ -105,7 +105,7 @@ func namesItsOwner(entry output.BackupOwner) bool {
 
 func ownerInputs(cmdDef manifest.Command, entry output.BackupOwner, trigger string) map[string]any {
 	inputs := map[string]any{"integrationId": entry.IntegrationID, "ownerKind": entry.OwnerKind, "ownerId": entry.OwnerID}
-	if declaresInput(cmdDef, "trigger") {
+	if _, declared := bodyFileFieldTypes(cmdDef)["trigger"]; declared {
 		inputs["trigger"] = trigger
 	}
 	return inputs

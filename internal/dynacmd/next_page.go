@@ -21,7 +21,7 @@ const cursorInput = "cursor"
 // declares a cursor input and the answer holds nextCursor. The command keeps the positional
 // arguments and every flag that the caller set.
 func printNextPage(w io.Writer, cmd *cobra.Command, args []string, cmdDef manifest.Command, inputs map[string]any, respBody []byte) {
-	if !declaresInput(cmdDef, cursorInput) {
+	if _, declared := bodyFileFieldTypes(cmdDef)[cursorInput]; !declared {
 		return
 	}
 	var page struct {

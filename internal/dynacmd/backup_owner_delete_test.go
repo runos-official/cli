@@ -159,6 +159,25 @@ func TestClusterDeleteWithTheOptionInABodyFile(t *testing.T) {
 	assertDeletes(t, c, wantDelete("cluster", "abc123", "cluster_delete"))
 }
 
+// The manifest can declare the boolean as a field or in input.flags.
+func TestClusterDeleteWithTheOptionDeclaredAsAFlag(t *testing.T) {
+	m := backupfixture.Manifest()
+	for i := range m.Commands {
+		if m.Commands[i].Command == "clusters/delete" {
+			m.Commands[i].Input.Fields = m.Commands[i].Input.Fields[:1]
+			m.Commands[i].Input.Flags = []manifest.Flag{{Name: "deleteBackups"}}
+		}
+	}
+	c := newBackupFixture(t)
+	clusterAnswer(t, c, nil, backupfixture.ClusterOwner())
+	twoDeletions(t, c, true)
+	run := runBackupManifest(t, c, m, clusterDelete...)
+	if run.err != nil {
+		t.Fatal(run.err)
+	}
+	assertDeletes(t, c, wantDelete("cluster", "abc123", "cluster_delete"))
+}
+
 // No delete by owner is sent when the owner delete was refused or failed, or when the
 // invocation did not ask for it.
 func TestNoDeleteByOwnerWithoutASuccessfulConfirmedOwnerDelete(t *testing.T) {

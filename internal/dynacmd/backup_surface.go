@@ -3,12 +3,10 @@ package dynacmd
 import (
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"net/http"
 	"strings"
 
-	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/manifest"
 	"github.com/runos-official/cli/internal/output"
 )
@@ -19,9 +17,6 @@ const (
 	backupDeleteEndpoint       = "/:aid/integrations/:integrationId/backup-files/delete"
 	backupDeletionReadEndpoint = "/:aid/integrations/:integrationId/backup-deletions/:deletionId"
 )
-
-// deleteBackupsInput is the input of an owner delete that asks for its backup files too.
-const deleteBackupsInput = "deleteBackups"
 
 // BackupSurface is how one surface, the command line or MCP, sends a manifest command and
 // names a command for the person or agent who reads the output.
@@ -44,9 +39,9 @@ type BackupReporter struct {
 }
 
 // backupsRequested reports whether the inputs of a call ask to delete the backup files with
-// their owner.
+// their owner, through the input deleteBackups of an owner delete.
 func backupsRequested(inputs map[string]any) bool {
-	switch value := inputs[deleteBackupsInput].(type) {
+	switch value := inputs["deleteBackups"].(type) {
 	case bool:
 		return value
 	case string:
@@ -73,19 +68,6 @@ func (r BackupReporter) deleteCommand() (manifest.Command, bool) {
 
 func (r BackupReporter) deletionReadCommand() (manifest.Command, bool) {
 	return r.backupCommand(http.MethodGet, backupDeletionReadEndpoint)
-}
-
-// declaresInput reports whether cmdDef declares an input with this name.
-func declaresInput(cmdDef manifest.Command, name string) bool {
-	if cmdDef.Input == nil {
-		return false
-	}
-	for _, field := range cmdDef.Input.Fields {
-		if field.Name == name {
-			return true
-		}
-	}
-	return false
 }
 
 // refusalText renders a refused request with the reason of the server and its code.
@@ -124,19 +106,9 @@ func (e *Executor) withManifest(m *manifest.Manifest) *Executor {
 
 type cliBackupSurface struct{ executor *Executor }
 
-// Send dispatches the command on the same path as a typed command. The routes of the backup
-// contract are account-scoped, so no cluster is named.
+// Send dispatches the command on the same path as a typed command.
 func (s cliBackupSurface) Send(cmdDef manifest.Command, inputs map[string]any) ([]byte, error) {
-	cfg, err := config.Load()
-	if err != nil {
-		return nil, fmt.Errorf("failed to load config: %w", err)
-	}
-	token, err := s.executor.getAuthToken(cfg)
-	if err != nil {
-		return nil, fmt.Errorf("authentication required: run 'runos login' first (%w)", err)
-	}
-	body, _, err := s.executor.dispatch(cmdDef, nil, inputs, "", cfg, token)
-	return body, err
+	return s.executor.ExecuteWithInput(cmdDef, nil, inputs, "")
 }
 
 // CommandText builds the typed form of a command, with every server value quoted for a shell.
