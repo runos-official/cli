@@ -153,7 +153,7 @@ func requireExplicitCluster(tool *Tool, cmd manifest.Command) {
 // characters of refusedInName.
 func extractCID(cid string) string {
 	id, label, found := strings.Cut(cid, " ")
-	if !found || id == "" || !isClusterLabel(label) || isSeveralDisplayForms(cid) {
+	if !found || id == "" || !isClusterLabel(label) || isSeveralDisplayForms(strings.Map(dropJoinersAndTags, cid)) {
 		return cid
 	}
 	return id
@@ -169,13 +169,24 @@ func isClusterLabel(label string) bool {
 // refusedInName reports whether r is a character that no cluster name can hold: a control
 // character (Conductor validateName.ts), a line or paragraph separator, or an invisible
 // format character (invisibleCharacters.ts). Text that holds one is no display form, so a
-// second cluster behind it is never dropped. The server keeps the joiners U+200C and U+200D
-// and the tag characters of a flag in some places, so all of them pass here.
+// second cluster behind it is never dropped. The server keeps joiners and flag tags in some
+// places, so all of them pass here.
 func refusedInName(r rune) bool {
-	if r == '\u200c' || r == '\u200d' || (r >= 0xE0020 && r <= 0xE007F) {
-		return false
+	return !isJoinerOrTag(r) && unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
+}
+
+// isJoinerOrTag reports whether r is U+200C, U+200D or a tag character of a flag.
+func isJoinerOrTag(r rune) bool {
+	return r == '\u200c' || r == '\u200d' || (r >= 0xE0020 && r <= 0xE007F)
+}
+
+// dropJoinersAndTags removes the invisible characters that pass in a name, for strings.Map.
+// Between two display forms they would hide the second form.
+func dropJoinersAndTags(r rune) rune {
+	if isJoinerOrTag(r) {
+		return -1
 	}
-	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
+	return r
 }
 
 // isSeveralDisplayForms reports whether text is two or more display forms in a row, each with

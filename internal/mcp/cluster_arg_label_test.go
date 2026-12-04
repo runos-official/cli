@@ -99,8 +99,12 @@ func TestTextThatIsNoSingleDisplayFormStaysRefused(t *testing.T) {
 		"a delete character in the name":        "abc123 (on\x7fe)",
 		// Invisible characters, which the server refuses too (invisibleCharacters.ts).
 		"forms parted by a zero width space": "abc123 (one)\u200b def456 (two)",
-		"a right to left override in a name": "abc123 (on\u202ee)",
-		"a byte order mark in a name":        "abc123 (\ufeffone)",
+		// A joiner or a tag passes in a name, but it must not hide a second form.
+		"forms with a joiner between them":      "abc123 (one)\u200d def456 (two)",
+		"forms with a non-joiner between them":  "abc123 (one) \u200cdef456 (two)",
+		"forms with a tag before the second id": "abc123 (one) \U000E007Fdef456 (two)",
+		"a right to left override in a name":    "abc123 (on\u202ee)",
+		"a byte order mark in a name":           "abc123 (\ufeffone)",
 	}
 	calls := map[string]struct {
 		category, tool string
