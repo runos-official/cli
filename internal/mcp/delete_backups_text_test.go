@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/runos-official/cli/internal/backupfixture"
 	"github.com/runos-official/cli/internal/dynacmd"
@@ -160,6 +161,28 @@ func TestMCPApprovalHeldDeleteSendsNoDeleteByOwner(t *testing.T) {
 	if got := c.Requests(http.MethodGet, "/jobs/"); len(got) != 0 {
 		t.Errorf("job reads = %v, want none", got)
 	}
+}
+
+// The text of the job class: a wait that ends before the delete job ends sends no delete by
+// owner, and the result says how to reach the delete commands.
+func TestMCPServiceDeleteWhoseJobOutlivesTheWaitDeletesNoFile(t *testing.T) {
+	previous := backupWaitLimit
+	backupWaitLimit = 100 * time.Millisecond
+	t.Cleanup(func() { backupWaitLimit = previous })
+
+	c, e := newMCPBackupFixture(t)
+	c.On(http.MethodDelete, mcpServicePath, http.StatusAccepted, `{"jobId":"`+backupfixture.ServiceJobID+`"}`)
+	c.Job(backupfixture.ServiceJobID, "running", "")
+
+	_, err := e.Execute(mcpServiceTool, map[string]any{"id": "ab123", "cid": "abc123", "deleteBackups": true, "confirm": true})
+
+	if err == nil {
+		t.Fatal("a wait that ends early is a tool error")
+	}
+	assertToolHolds(t, err.Error(), "This command has deleted no backup file",
+		"tool jobs_follow with {\"job_id\":\""+backupfixture.ServiceJobID,
+		"that follow prints the delete command for each backup owner")
+	assertSentTriggers(t, c)
 }
 
 // Criterion 7: the requests of every delete tool are what the server sent before the change.
