@@ -32,7 +32,7 @@ func TestBackupSentence(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := backupSentence(tc.cmd, tc.input); got != tc.want {
+			if got := backupSentence(tc.cmd, tc.input, false); got != tc.want {
 				t.Errorf("backupSentence = %q, want %q", got, tc.want)
 			}
 		})

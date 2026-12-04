@@ -2667,8 +2667,8 @@ func TestFilterPathParamsFromBody_CloneDatabase(t *testing.T) {
 // auto-wires --follow. Guards the contract that the CLI streams the
 // clone job to completion. Regression target: clone-database --follow.
 func TestCloneDatabaseAutoFollow(t *testing.T) {
-	if !hasJobIdOutput(cloneDatabaseCommand()) {
-		t.Error("clone-database declares a jobId output; hasJobIdOutput must report true so --follow is auto-wired")
+	if !AnswersJob(cloneDatabaseCommand()) {
+		t.Error("clone-database declares a jobId output; AnswersJob must report true so --follow is auto-wired")
 	}
 }
 

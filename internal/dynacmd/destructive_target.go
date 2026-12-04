@@ -78,7 +78,7 @@ func describeDestructiveCall(c *cobra.Command, cmdDef manifest.Command, args []s
 	line.addInputs()
 	return destructiveCall{
 		target:    line.text(positionals, cluster),
-		backups:   backupSentence(cmdDef, input),
+		backups:   backupSentence(cmdDef, input, followRequested(c)),
 		clusterID: cluster.id,
 		cfg:       cfg,
 	}, nil

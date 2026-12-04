@@ -493,7 +493,7 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 	}
 
 	// Handle --follow flag for commands that return jobs (detected by jobId in output)
-	if hasJobIdOutput(cmdDef) {
+	if AnswersJob(cmdDef) {
 		follow, _ := cmd.Flags().GetBool("follow")
 		// Only follow when the response actually carries a jobId. Some commands
 		// are conditionally async: e.g. `nodes/delete` returns a jobId only with

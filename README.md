@@ -231,10 +231,12 @@ runos services postgresql delete <service-id> --delete-backups --follow
 ```
 
 - `clusters delete` runs the second step itself and waits for each delete.
-- A service delete runs the second step only with `--follow`. Without it, follow the job with `runos follow <job-id>`: that command prints the delete command of each backup owner. `runos follow` and `runos jobs follow` never delete a backup file.
+- A service delete runs the second step only with `--follow`. Without it, it deletes no backup file: follow the job with `runos follow <job-id>`, and that command prints the delete command of each backup owner. `runos follow` and `runos jobs follow` never delete a backup file.
+- A service delete that needs an approval deletes no backup file, also with `--follow`. After the service is gone, find the files with `runos integrations backup-owners <integration-id>` and delete them by owner.
+- The confirmation, and the refusal without a terminal, say what this call does. For a service delete with `--delete-backups` and no `--follow` they say that the call deletes no backup file and how to delete the files. The help of each delete command and of `--delete-backups` says the same.
 - The exit code is non-zero when a backup delete does not complete. The owner stays deleted, and the files that remain stay listed, so you can delete them by owner. The same holds when the command is stopped between the two steps.
 - With `--json`, stdout stays the one answer of the delete, and the report goes to stderr. To read the files as JSON, run the deletion read with `--json`.
-- Through MCP, the backup delete tool waits for its job, and the cluster and service delete tools run the second step when they are called with `deleteBackups` and `confirm=true`. A delete that leaves a file is a tool error that lists each file. A tool waits up to 10 minutes. `jobs_follow` never deletes.
+- Through MCP, the backup delete tool waits for its job, and the cluster and service delete tools run the second step when they are called with `deleteBackups` and `confirm=true`. The files are then deleted permanently, and the caller must not send the backup delete again. A delete that leaves a file is a tool error that lists each file. A tool waits up to 10 minutes. If the wait of a service delete ends before its job ends, the tool deletes no backup file and says how to delete them. A service delete that needs an approval deletes no backup file: send the delete by owner after the service is gone. `jobs_follow` never deletes.
 
 ## MCP Integration
 
