@@ -1,0 +1,546 @@
+{
+  "aid": "aid01",
+  "generatedAt": "2026-11-29T22:05:00Z",
+  "summary": {
+    "nodesTotal": 6,
+    "nodesBehindOnSecurityUpdates": 2,
+    "nodesRebootPending": 4,
+    "nodesRebootDue": 1,
+    "nodesRebootOverdue": 3,
+    "longestRebootPendingSeconds": 4000000,
+    "nodesOfflineOrBlocked": 5,
+    "nodesStaleRun": 7,
+    "clustersBehindOnKubernetesPatch": 8,
+    "clustersWithUnreadNodes": 9
+  },
+  "filter": {
+    "cid": null,
+    "attention": null
+  },
+  "clusters": [
+    {
+      "cid": "cd001",
+      "name": "cluster-alpha",
+      "clusterState": "normal",
+      "clusterStateLabel": "Normal",
+      "clusterStateReason": null,
+      "clusterFactsFrom": "live",
+      "clusterFactsFromLabel": "Read now",
+      "nodeRecordsFrom": "nodeward",
+      "nodeRecordsFromLabel": "Read",
+      "nodeRecordsDetail": null,
+      "nodeRecordsFailure": null,
+      "collectedAt": "2026-11-29T22:04:58Z",
+      "clusterAgent": {
+        "agentState": "current",
+        "agentStateLabel": "Current",
+        "agentStateDetail": "Cluster agent sentence.",
+        "updateActionAllowed": false,
+        "updateActionReason": "The cluster agent is already current.",
+        "version": "1.13.0"
+      },
+      "kubernetes": {
+        "currentPatch": "v1.31.4",
+        "newestPatchInMinor": "v1.31.6",
+        "desiredMinor": "v1.31",
+        "state": "patch_available",
+        "stateLabel": "Patch available",
+        "detail": "Kubernetes sentence.",
+        "failure": null
+      },
+      "autoSecurityUpdates": {
+        "enabled": true
+      },
+      "autoUpdateUnits": {
+        "masked": 1,
+        "enabledOutsideRunos": 1,
+        "unknown": 1,
+        "runosManaged": 1
+      },
+      "attention": [
+        "kubernetes_patch_behind"
+      ],
+      "nodesTotal": 4,
+      "nodes": [
+        {
+          "nid": "nd001",
+          "name": "alpha-node-one",
+          "hostname": "alpha-node-one",
+          "isCp": false,
+          "isWorker": true,
+          "nodeMaintenanceStatus": "up_to_date",
+          "nodeMaintenanceStatusLabel": "Up to date",
+          "nodeMaintenanceStatusDetail": "Server sentence for alpha-node-one.",
+          "collectedAt": "2026-11-29T21:58:00Z",
+          "lastBootAgeSeconds": 604800,
+          "rebootPendingAgeSeconds": null,
+          "securityUpdateCount": 0,
+          "lastSuccessfulMaintenanceRunAt": "2026-11-20T02:15:00Z",
+          "nodeAgentVersion": "1.9.0",
+          "agentState": "current",
+          "agentStateLabel": "Current",
+          "agentStateDetail": "Agent sentence for alpha-node-one.",
+          "updateActionAllowed": false,
+          "updateActionReason": "The node agent is already current.",
+          "autoUpdateUnitState": "runos_managed",
+          "autoUpdateUnitStateLabel": "Managed by RunOS",
+          "autoUpdateUnitStateDetail": "Unit sentence for alpha-node-one.",
+          "rebootPendingBand": "none",
+          "rebootPendingBandLabel": "No reboot reported",
+          "staleRun": false,
+          "staleRunLabel": null,
+          "lastRunState": "ran",
+          "lastRunStateLabel": "Ran",
+          "attention": [],
+          "autoUpdate": {
+            "desired": true,
+            "desiredLabel": "On",
+            "source": "cluster",
+            "sourceLabel": "Cluster setting",
+            "applied": "on",
+            "appliedLabel": "On",
+            "drift": false,
+            "pendingReason": null,
+            "pendingReasonLabel": null,
+            "lastUnattendedRunAt": "2026-11-29T06:10:00Z",
+            "lastUnattendedRunResult": "succeeded",
+            "lastUnattendedRunResultLabel": "Installed",
+            "kernelPackagesExcluded": true
+          },
+          "detail": {
+            "waitingPackages": [],
+            "rebootTriggerPackages": [],
+            "runningKernel": "6.1.0-21-arm64",
+            "newestInstalledKernel": "6.1.0-21-arm64",
+            "heldPackages": []
+          }
+        },
+        {
+          "nid": "nd002",
+          "name": "alpha-node-two",
+          "hostname": "alpha-node-two",
+          "isCp": false,
+          "isWorker": true,
+          "nodeMaintenanceStatus": "updates_waiting",
+          "nodeMaintenanceStatusLabel": "Updates waiting",
+          "nodeMaintenanceStatusDetail": "Server sentence for alpha-node-two.",
+          "collectedAt": "2026-11-29T21:58:00Z",
+          "lastBootAgeSeconds": 604800,
+          "rebootPendingAgeSeconds": 5400,
+          "securityUpdateCount": 4,
+          "lastSuccessfulMaintenanceRunAt": null,
+          "nodeAgentVersion": "1.9.0",
+          "agentState": "current",
+          "agentStateLabel": "Current",
+          "agentStateDetail": "Agent sentence for alpha-node-two.",
+          "updateActionAllowed": false,
+          "updateActionReason": "The node agent is already current.",
+          "autoUpdateUnitState": "masked",
+          "autoUpdateUnitStateLabel": "Off",
+          "autoUpdateUnitStateDetail": "Unit sentence for alpha-node-two.",
+          "rebootPendingBand": "pending",
+          "rebootPendingBandLabel": "Reboot pending",
+          "staleRun": true,
+          "staleRunLabel": "No package run for 30 days",
+          "lastRunState": "never_ran",
+          "lastRunStateLabel": "Never ran",
+          "attention": [
+            "security_updates",
+            "reboot_pending",
+            "stale_run"
+          ],
+          "autoUpdate": {
+            "desired": true,
+            "desiredLabel": "On",
+            "source": "node",
+            "sourceLabel": "Node override",
+            "applied": "off",
+            "appliedLabel": "Off",
+            "drift": true,
+            "pendingReason": "awaiting_report",
+            "pendingReasonLabel": "Waiting for the node to report",
+            "lastUnattendedRunAt": null,
+            "lastUnattendedRunResult": null,
+            "lastUnattendedRunResultLabel": null,
+            "kernelPackagesExcluded": true
+          },
+          "detail": {
+            "waitingPackages": [
+              "libssl3"
+            ],
+            "rebootTriggerPackages": [],
+            "runningKernel": "6.1.0-21-arm64",
+            "newestInstalledKernel": "6.1.0-21-arm64",
+            "heldPackages": []
+          }
+        },
+        {
+          "nid": "nd003",
+          "name": "alpha-node-three",
+          "hostname": "alpha-node-three",
+          "isCp": false,
+          "isWorker": true,
+          "nodeMaintenanceStatus": "both",
+          "nodeMaintenanceStatusLabel": "Both",
+          "nodeMaintenanceStatusDetail": "Server sentence for alpha-node-three.",
+          "collectedAt": "2026-11-29T21:58:00Z",
+          "lastBootAgeSeconds": 604800,
+          "rebootPendingAgeSeconds": 2678400,
+          "securityUpdateCount": 2,
+          "lastSuccessfulMaintenanceRunAt": null,
+          "nodeAgentVersion": "1.9.0",
+          "agentState": "behind",
+          "agentStateLabel": "Update available",
+          "agentStateDetail": "Agent sentence for alpha-node-three.",
+          "updateActionAllowed": false,
+          "updateActionReason": "The node agent is already current.",
+          "autoUpdateUnitState": "enabled_outside_runos",
+          "autoUpdateUnitStateLabel": "Set outside RunOS",
+          "autoUpdateUnitStateDetail": "Unit sentence for alpha-node-three.",
+          "rebootPendingBand": "due",
+          "rebootPendingBandLabel": "Reboot due",
+          "staleRun": false,
+          "staleRunLabel": null,
+          "lastRunState": "not_reported",
+          "lastRunStateLabel": "Not reported",
+          "attention": [
+            "security_updates",
+            "reboot_pending",
+            "reboot_due"
+          ],
+          "autoUpdate": {
+            "desired": false,
+            "desiredLabel": "Off",
+            "source": "cluster",
+            "sourceLabel": "Cluster setting",
+            "applied": "set_outside_runos",
+            "appliedLabel": "Set outside RunOS",
+            "drift": true,
+            "pendingReason": "apply_failed",
+            "pendingReasonLabel": "The node refused the change",
+            "lastUnattendedRunAt": null,
+            "lastUnattendedRunResult": null,
+            "lastUnattendedRunResultLabel": null,
+            "kernelPackagesExcluded": true
+          },
+          "detail": {
+            "waitingPackages": [
+              "libssl3"
+            ],
+            "rebootTriggerPackages": [],
+            "runningKernel": "6.1.0-21-arm64",
+            "newestInstalledKernel": "6.1.0-21-arm64",
+            "heldPackages": []
+          }
+        },
+        {
+          "nid": "nd004",
+          "name": "alpha-node-four",
+          "hostname": "alpha-node-four",
+          "isCp": false,
+          "isWorker": true,
+          "nodeMaintenanceStatus": "reboot_pending",
+          "nodeMaintenanceStatusLabel": "Reboot pending",
+          "nodeMaintenanceStatusDetail": "Server sentence for alpha-node-four.",
+          "collectedAt": "2026-11-29T21:58:00Z",
+          "lastBootAgeSeconds": 604800,
+          "rebootPendingAgeSeconds": 3974400,
+          "securityUpdateCount": 0,
+          "lastSuccessfulMaintenanceRunAt": null,
+          "nodeAgentVersion": "1.9.0",
+          "agentState": "offline",
+          "agentStateLabel": "Offline",
+          "agentStateDetail": "Agent sentence for alpha-node-four.",
+          "updateActionAllowed": false,
+          "updateActionReason": "The node agent is already current.",
+          "autoUpdateUnitState": "unknown",
+          "autoUpdateUnitStateLabel": "Unknown",
+          "autoUpdateUnitStateDetail": "Unit sentence for alpha-node-four.",
+          "rebootPendingBand": "overdue",
+          "rebootPendingBandLabel": "Reboot overdue",
+          "staleRun": false,
+          "staleRunLabel": null,
+          "lastRunState": "unreadable",
+          "lastRunStateLabel": "Could not be read",
+          "attention": [
+            "reboot_pending",
+            "reboot_overdue",
+            "offline_or_blocked"
+          ],
+          "autoUpdate": {
+            "desired": true,
+            "desiredLabel": "On",
+            "source": "cluster",
+            "sourceLabel": "Cluster setting",
+            "applied": "unknown",
+            "appliedLabel": "Unknown",
+            "drift": false,
+            "pendingReason": "state_unknown",
+            "pendingReasonLabel": "RunOS cannot read the setting on this node",
+            "lastUnattendedRunAt": "2026-11-28T06:10:00Z",
+            "lastUnattendedRunResult": "failed",
+            "lastUnattendedRunResultLabel": "Install failed",
+            "kernelPackagesExcluded": true
+          },
+          "detail": {
+            "waitingPackages": [],
+            "rebootTriggerPackages": [],
+            "runningKernel": "6.1.0-21-arm64",
+            "newestInstalledKernel": "6.1.0-21-arm64",
+            "heldPackages": []
+          }
+        }
+      ]
+    },
+    {
+      "cid": "ce002",
+      "name": "cluster-offline",
+      "clusterState": "offline",
+      "clusterStateLabel": "Offline",
+      "clusterStateReason": "No node agent of this cluster is connected to RunOS.",
+      "clusterFactsFrom": "live",
+      "clusterFactsFromLabel": "Read now",
+      "nodeRecordsFrom": "nodeward",
+      "nodeRecordsFromLabel": "Read",
+      "nodeRecordsDetail": null,
+      "nodeRecordsFailure": null,
+      "collectedAt": "2026-11-29T22:04:58Z",
+      "clusterAgent": {
+        "agentState": "current",
+        "agentStateLabel": "Current",
+        "agentStateDetail": "Cluster agent sentence.",
+        "updateActionAllowed": false,
+        "updateActionReason": "The cluster agent is already current.",
+        "version": "1.13.0"
+      },
+      "kubernetes": {
+        "currentPatch": "v1.31.4",
+        "newestPatchInMinor": "v1.31.6",
+        "desiredMinor": "v1.31",
+        "state": "unknown",
+        "stateLabel": "Unknown",
+        "detail": "The cluster did not answer.",
+        "failure": null
+      },
+      "autoSecurityUpdates": {
+        "enabled": true
+      },
+      "autoUpdateUnits": {
+        "masked": 1,
+        "enabledOutsideRunos": 1,
+        "unknown": 1,
+        "runosManaged": 1
+      },
+      "attention": [],
+      "nodesTotal": 2,
+      "nodes": [
+        {
+          "nid": "ne001",
+          "name": "offline-node-one",
+          "hostname": "offline-node-one",
+          "isCp": false,
+          "isWorker": true,
+          "nodeMaintenanceStatus": "blocked",
+          "nodeMaintenanceStatusLabel": "Blocked",
+          "nodeMaintenanceStatusDetail": "Server sentence for offline-node-one.",
+          "collectedAt": "2026-11-29T21:58:00Z",
+          "lastBootAgeSeconds": 604800,
+          "rebootPendingAgeSeconds": null,
+          "securityUpdateCount": null,
+          "lastSuccessfulMaintenanceRunAt": null,
+          "nodeAgentVersion": "1.9.0",
+          "agentState": "offline",
+          "agentStateLabel": "Offline",
+          "agentStateDetail": "Agent sentence for offline-node-one.",
+          "updateActionAllowed": false,
+          "updateActionReason": "The node agent is already current.",
+          "autoUpdateUnitState": "unknown",
+          "autoUpdateUnitStateLabel": "Unknown",
+          "autoUpdateUnitStateDetail": "Unit sentence for offline-node-one.",
+          "rebootPendingBand": "none",
+          "rebootPendingBandLabel": "No reboot reported",
+          "staleRun": false,
+          "staleRunLabel": null,
+          "lastRunState": "not_reported",
+          "lastRunStateLabel": "Not reported",
+          "attention": [
+            "offline_or_blocked"
+          ],
+          "autoUpdate": {
+            "desired": true,
+            "desiredLabel": "On",
+            "source": "cluster",
+            "sourceLabel": "Cluster setting",
+            "applied": "unknown",
+            "appliedLabel": "Unknown",
+            "drift": false,
+            "pendingReason": "node_offline",
+            "pendingReasonLabel": "The node is offline",
+            "lastUnattendedRunAt": null,
+            "lastUnattendedRunResult": null,
+            "lastUnattendedRunResultLabel": null,
+            "kernelPackagesExcluded": true
+          },
+          "detail": {
+            "waitingPackages": [],
+            "rebootTriggerPackages": [],
+            "runningKernel": "6.1.0-21-arm64",
+            "newestInstalledKernel": "6.1.0-21-arm64",
+            "heldPackages": []
+          }
+        },
+        {
+          "nid": "ne002",
+          "name": "offline-node-two",
+          "hostname": "offline-node-two",
+          "isCp": false,
+          "isWorker": true,
+          "nodeMaintenanceStatus": "blocked",
+          "nodeMaintenanceStatusLabel": "Blocked",
+          "nodeMaintenanceStatusDetail": "Server sentence for offline-node-two.",
+          "collectedAt": "2026-11-29T21:58:00Z",
+          "lastBootAgeSeconds": 604800,
+          "rebootPendingAgeSeconds": 4000000,
+          "securityUpdateCount": null,
+          "lastSuccessfulMaintenanceRunAt": null,
+          "nodeAgentVersion": "1.9.0",
+          "agentState": "offline",
+          "agentStateLabel": "Offline",
+          "agentStateDetail": "Agent sentence for offline-node-two.",
+          "updateActionAllowed": false,
+          "updateActionReason": "The node agent is already current.",
+          "autoUpdateUnitState": "unknown",
+          "autoUpdateUnitStateLabel": "Unknown",
+          "autoUpdateUnitStateDetail": "Unit sentence for offline-node-two.",
+          "rebootPendingBand": "overdue",
+          "rebootPendingBandLabel": "Reboot overdue",
+          "staleRun": false,
+          "staleRunLabel": null,
+          "lastRunState": "not_reported",
+          "lastRunStateLabel": "Not reported",
+          "attention": [
+            "reboot_pending",
+            "reboot_overdue",
+            "offline_or_blocked"
+          ],
+          "autoUpdate": {
+            "desired": true,
+            "desiredLabel": "On",
+            "source": "cluster",
+            "sourceLabel": "Cluster setting",
+            "applied": "unknown",
+            "appliedLabel": "Unknown",
+            "drift": false,
+            "pendingReason": "node_offline",
+            "pendingReasonLabel": "The node is offline",
+            "lastUnattendedRunAt": null,
+            "lastUnattendedRunResult": null,
+            "lastUnattendedRunResultLabel": null,
+            "kernelPackagesExcluded": true
+          },
+          "detail": {
+            "waitingPackages": [],
+            "rebootTriggerPackages": [],
+            "runningKernel": "6.1.0-21-arm64",
+            "newestInstalledKernel": "6.1.0-21-arm64",
+            "heldPackages": []
+          }
+        }
+      ]
+    },
+    {
+      "cid": "cf003",
+      "name": "cluster-empty",
+      "clusterState": "no_nodes",
+      "clusterStateLabel": "No nodes",
+      "clusterStateReason": "This cluster has no nodes.",
+      "clusterFactsFrom": "live",
+      "clusterFactsFromLabel": "Read now",
+      "nodeRecordsFrom": "nodeward",
+      "nodeRecordsFromLabel": "Read",
+      "nodeRecordsDetail": null,
+      "nodeRecordsFailure": null,
+      "collectedAt": "2026-11-29T22:04:58Z",
+      "clusterAgent": {
+        "agentState": "current",
+        "agentStateLabel": "Current",
+        "agentStateDetail": "Cluster agent sentence.",
+        "updateActionAllowed": false,
+        "updateActionReason": "The cluster agent is already current.",
+        "version": "1.13.0"
+      },
+      "kubernetes": {
+        "currentPatch": "v1.31.4",
+        "newestPatchInMinor": "v1.31.6",
+        "desiredMinor": "v1.31",
+        "state": "no_nodes",
+        "stateLabel": "No nodes",
+        "detail": "This cluster has no nodes, so it has no Kubernetes version to report.",
+        "failure": null
+      },
+      "autoSecurityUpdates": {
+        "enabled": true
+      },
+      "autoUpdateUnits": {
+        "masked": 1,
+        "enabledOutsideRunos": 1,
+        "unknown": 1,
+        "runosManaged": 1
+      },
+      "attention": [],
+      "nodesTotal": 0,
+      "nodes": []
+    },
+    {
+      "cid": "cg004",
+      "name": "cluster-failing",
+      "clusterState": "normal",
+      "clusterStateLabel": "Normal",
+      "clusterStateReason": null,
+      "clusterFactsFrom": "live",
+      "clusterFactsFromLabel": "Read now",
+      "nodeRecordsFrom": "unavailable",
+      "nodeRecordsFromLabel": "Not available",
+      "nodeRecordsDetail": "RunOS could not read the node records of this cluster.",
+      "nodeRecordsFailure": {
+        "reason": "node_records_unavailable",
+        "sentence": "RunOS could not read the node records of this cluster.",
+        "traceId": "trace-nodes-0002"
+      },
+      "collectedAt": "2026-11-29T22:04:58Z",
+      "clusterAgent": {
+        "agentState": "current",
+        "agentStateLabel": "Current",
+        "agentStateDetail": "Cluster agent sentence.",
+        "updateActionAllowed": false,
+        "updateActionReason": "The cluster agent is already current.",
+        "version": "1.13.0"
+      },
+      "kubernetes": {
+        "currentPatch": "v1.31.4",
+        "newestPatchInMinor": "v1.31.6",
+        "desiredMinor": "v1.31",
+        "state": "unknown",
+        "stateLabel": "Unknown",
+        "detail": "No control plane node of this cluster is ready, so RunOS cannot read its Kubernetes version.",
+        "failure": {
+          "reason": "no_ready_control_plane",
+          "sentence": "No control plane node of this cluster is ready, so RunOS cannot read its Kubernetes version.",
+          "traceId": "trace-k8s-0001"
+        }
+      },
+      "autoSecurityUpdates": {
+        "enabled": true
+      },
+      "autoUpdateUnits": {
+        "masked": 1,
+        "enabledOutsideRunos": 1,
+        "unknown": 1,
+        "runosManaged": 1
+      },
+      "attention": [],
+      "nodesTotal": 0,
+      "nodes": []
+    }
+  ]
+}

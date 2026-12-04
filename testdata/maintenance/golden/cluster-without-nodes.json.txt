@@ -1,0 +1,24 @@
+aid        : aid01
+generatedAt: 2026-11-08T22:05:00Z
+
+Cluster cluster-three (cc003)
+  autoUpdateUnits :
+    enabledOutsideRunos: 0
+    masked             : 0
+    unknown            : 0
+  clusterAgent    :
+    agentState         : current
+    agentStateDetail   : The cluster agent runs the newest version RunOS installs.
+    updateActionAllowed: false
+    updateActionReason : The cluster agent is already current.
+    version            : 1.12.3
+  clusterFactsFrom: cache
+  collectedAt     : 2026-11-08T19:00:00Z
+  kubernetes      :
+    currentPatch      : v1.31.6
+    desiredMinor      : v1.31
+    detail            : The cluster runs the newest patch inside v1.31.
+    newestPatchInMinor: v1.31.6
+    state             : current
+
+  This cluster reports no nodes.
