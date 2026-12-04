@@ -135,9 +135,29 @@ func TestExtractCID(t *testing.T) {
 			want:  "abc",
 		},
 		{
+			name:  "cluster name with an unclosed parenthesis",
+			input: "abc (Staging (east)",
+			want:  "abc",
+		},
+		{
+			name:  "cluster name with an unopened parenthesis",
+			input: "abc (Region) East)",
+			want:  "abc",
+		},
+		{
+			name:  "cluster name that looks like the start of a second form",
+			input: "abc (1) Prod (old))",
+			want:  "abc",
+		},
+		{
 			name:  "two display forms stay whole",
 			input: "abc (one) def (two)",
 			want:  "abc (one) def (two)",
+		},
+		{
+			name:  "three display forms stay whole",
+			input: "abc (one) def (two) ghi (three)",
+			want:  "abc (one) def (two) ghi (three)",
 		},
 		{
 			name:  "empty cluster name stays whole",

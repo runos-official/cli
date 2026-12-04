@@ -147,32 +147,61 @@ func requireExplicitCluster(tool *Tool, cmd manifest.Command) {
 
 // extractCID returns the id of the display form "<id> (<cluster name>)". Every other string
 // returns unchanged, so that text which only starts with an id is refused by its shape
-// instead of being cut to that id.
+// instead of being cut to that id. Conductor puts no rule on parentheses in a cluster name,
+// so the name is all that stands between the first "(" and the final ")".
 func extractCID(cid string) string {
 	id, label, found := strings.Cut(cid, " ")
-	if !found || id == "" || !isClusterLabel(label) {
+	if !found || id == "" || !isClusterLabel(label) || isSeveralDisplayForms(cid) {
 		return cid
 	}
 	return id
 }
 
-// isClusterLabel reports whether label is one name in parentheses: its last character closes
-// its first. "(a) b (c)" is not one name.
+// isClusterLabel reports whether label is a name that is not empty, in parentheses.
 func isClusterLabel(label string) bool {
-	if len(label) < 3 || label[0] != '(' {
-		return false
+	return len(label) > 2 && label[0] == '(' && label[len(label)-1] == ')'
+}
+
+// isSeveralDisplayForms reports whether text is two or more display forms in a row, each with
+// its parentheses paired: "a (one) b (two)". Such text names more than one cluster. A name of
+// the very shape "one) b (two" reads the same, so its caller passes the bare id. Text with a
+// parenthesis that has no partner is one form, because a name can hold such a parenthesis.
+func isSeveralDisplayForms(text string) bool {
+	for forms := 1; ; forms++ {
+		id, rest, found := strings.Cut(text, " ")
+		if !found || id == "" || dynacmd.ValidateClusterIDShape(id) != nil {
+			return false
+		}
+		end := closingParenthesis(rest)
+		if end < 0 {
+			return false
+		}
+		if end == len(rest)-1 {
+			return forms > 1
+		}
+		if text, found = strings.CutPrefix(rest[end+1:], " "); !found {
+			return false
+		}
+	}
+}
+
+// closingParenthesis returns the index of the ")" that closes the "(" at the start of s, or
+// -1 when s starts with no "(" or never closes it.
+func closingParenthesis(s string) int {
+	if !strings.HasPrefix(s, "(") {
+		return -1
 	}
 	depth := 0
-	for i, r := range label {
+	for i, r := range s {
 		switch r {
 		case '(':
 			depth++
 		case ')':
 			depth--
 			if depth == 0 {
-				return i == len(label)-1
+				return i
 			}
 		}
 	}
-	return false
+	return -1
 }
