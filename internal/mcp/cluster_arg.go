@@ -12,7 +12,8 @@ import (
 // An MCP call never acts on a guessed cluster (findings 488 and 501, FCR 3275). A cid that
 // the caller wrote and that names no cluster is refused. It is never read as absent, which
 // means the default cluster, or on an account scoped command no filter at all. A destructive
-// call on a cluster does not take the default cluster.
+// call on a cluster does not take the default cluster. The one exception is a declared empty
+// value where no default applies (see resolveClusterArg).
 
 const (
 	// clusterArgName is the tool argument that names the cluster of a call.
@@ -25,13 +26,25 @@ const (
 type clusterRule struct {
 	destructive    bool // the call is destructive: a refusal asks for an explicit cid
 	defaultApplies bool // a call with no cid acts on the default cluster
+	// The two below describe a cid field of a command that applies no default cluster.
+	required      bool // the command requires the field
+	emptyDeclared bool // the manifest declares "" as a value of the field (ruling K1a)
 }
 
 func manifestClusterRule(cmdDef manifest.Command, args map[string]any) clusterRule {
-	return clusterRule{
+	rule := clusterRule{
 		destructive:    dynacmd.IsDestructiveInvocation(cmdDef, args),
 		defaultApplies: dynacmd.AddressesCluster(cmdDef),
 	}
+	if rule.defaultApplies || cmdDef.Input == nil {
+		return rule
+	}
+	for _, field := range cmdDef.Input.Fields {
+		if field.Name == clusterArgName {
+			rule.required, rule.emptyDeclared = field.Required, field.AllowEmpty
+		}
+	}
+	return rule
 }
 
 // staticClusterRule judges a static tool by its built schema: it is destructive when it
@@ -59,7 +72,7 @@ func (s *Server) refuseStaticClusterArg(name string, args map[string]any) error 
 	return err
 }
 
-// resolveClusterArg returns the cluster id that args name, or "" when args carry no cid. It
+// resolveClusterArg returns the cluster id that args name, or "" when they name none. It
 // writes the id back into args, so that a body field, a query filter and a subprocess flag
 // never see the display label (I16-C). It sends nothing.
 func resolveClusterArg(args map[string]any, rule clusterRule) (string, error) {
@@ -70,10 +83,19 @@ func resolveClusterArg(args map[string]any, rule clusterRule) (string, error) {
 		}
 		return "", nil
 	}
-	if fault := dynacmd.ClusterIDFault(value); fault != "" {
-		return "", clusterArgRefusal(fault, rule)
+	// Ruling K1a: no cluster is guessed here, and "" is a documented value of the command,
+	// for example to clear a stored cluster. Only the exact empty string passes.
+	if rule.emptyDeclared && value == "" {
+		return "", nil
 	}
 	text, _ := value.(string)
+	if fault := dynacmd.ClusterIDFault(value); fault != "" {
+		// The shared phrase calls blanks empty. A caller that wrote blanks reads it better so.
+		if text != "" {
+			fault = "a blank string"
+		}
+		return "", clusterArgRefusal(fault, rule)
+	}
 	cid := extractCID(text)
 	if err := dynacmd.ValidateClusterIDShape(cid); err != nil {
 		return "", clusterArgRefusal(fmt.Sprintf("not a cluster id (%v)", err), rule)
@@ -85,16 +107,28 @@ func resolveClusterArg(args map[string]any, rule clusterRule) (string, error) {
 func clusterArgRefusal(fault string, rule clusterRule) error {
 	refusal := "cid names no cluster, because it is " + fault + ". "
 	if !rule.destructive {
-		if !rule.defaultApplies {
-			return fmt.Errorf("%sPass a cluster id as a string, or leave cid out: this tool applies no default cluster", refusal)
-		}
-		return fmt.Errorf("%sPass a cluster id as a string, or leave cid out to use the default cluster", refusal)
+		return fmt.Errorf("%sPass a cluster id as a string%s", refusal, otherChoice(rule))
 	}
 	refusal += "A destructive call must name its cluster as an explicit cid argument. "
 	if cfg, err := config.Load(); err == nil && cfg.GetDefaultClusterID() != "" {
 		return fmt.Errorf("%sThe default cluster is %s; pass it as cid if that is the target.", refusal, cfg.GetDefaultClusterID())
 	}
 	return fmt.Errorf("%sNo default cluster is saved; use clusters_list to find the cluster id", refusal)
+}
+
+// otherChoice ends the refusal of a call that is not destructive with what the caller can
+// send instead of a cluster id. A required field is never offered to be left out: a server
+// can read an absent value as "clear".
+func otherChoice(rule clusterRule) string {
+	switch {
+	case rule.defaultApplies:
+		return ", or leave cid out to use the default cluster"
+	case rule.emptyDeclared:
+		return `, or exactly "" for the empty value that this command declares`
+	case rule.required:
+		return ": this tool applies no default cluster"
+	}
+	return ", or leave cid out: this tool applies no default cluster"
 }
 
 // requireExplicitCluster marks cid required on the schema of a command that is destructive

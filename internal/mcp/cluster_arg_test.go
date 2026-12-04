@@ -105,11 +105,17 @@ func TestStaticToolsThatPassAClusterDeclareCID(t *testing.T) {
 	}
 }
 
+// emptyDeclaredTool is the one tool of the fixture that accepts cid="" (ruling K1a).
+const emptyDeclaredTool = "write/" + emptyDeclaredName
+
 // Criteria 2 and 6: a cid that names no cluster stops every tool that declares cid.
 func TestEveryCIDToolRefusesACIDThatNamesNoCluster(t *testing.T) {
 	m := clusterArgManifest()
 	for _, tool := range cidTools(t, newClusterArgFixture(t, savedCluster), m, savedCluster) {
 		for label, cid := range invalidCIDs() {
+			if tool.name() == emptyDeclaredTool && label == "empty" {
+				continue
+			}
 			t.Run(tool.name()+"/"+label, func(t *testing.T) {
 				f := newClusterArgFixture(t, savedCluster)
 				args := tool.arguments()

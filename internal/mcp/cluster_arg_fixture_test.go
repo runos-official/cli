@@ -43,6 +43,14 @@ func clusterArgManifest() *manifest.Manifest {
 	probe := command("maintenance-scripts/probe/run", http.MethodPost, "/:aid/:cid/maintenance-scripts/probe/run",
 		"sensitive_write", manifest.Field{Name: "loadDriver", Type: "string", Default: "false"})
 	probe.ReadOnlyUnless = &manifest.ReadOnlyUnless{Field: "loadDriver", Values: []string{"true"}}
+	requiredCID := manifest.Field{Name: "cid", Type: "string", Required: true, Description: "The cluster."}
+	// A body field whose empty value the manifest declares (ruling K1a), and the same mark on a
+	// cluster endpoint, where it gives no exception.
+	clearableCID := manifest.Field{Name: "cid", Type: "string", Required: true, AllowEmpty: true, Description: "Cluster id, or empty to clear."}
+	sid := manifest.Field{Name: "sid", Type: "string", Positional: true, Required: true}
+	// A cid field of a cluster endpoint is positional, as in the Conductor manifest.
+	clearablePathCID := clearableCID
+	clearablePathCID.Positional = true
 	return &manifest.Manifest{Version: "1.0.0", Commands: []manifest.Command{
 		{Command: "mcp/bootstrap", Method: http.MethodGet, Endpoint: "/mcp/bootstrap"},
 		command("apps/show", http.MethodGet, "/:aid/:cid/apps/:id", "read", id),
@@ -53,6 +61,9 @@ func clusterArgManifest() *manifest.Manifest {
 		probe,
 		command("vm-usage", http.MethodGet, "/:aid/vm-usage", "read", cid),
 		command("cluster-domains/add", http.MethodPost, "/:aid/cluster-domains", "write", cid, manifest.Field{Name: "zone", Type: "string"}),
+		command("domains/add", http.MethodPost, "/:aid/domains", "write", requiredCID),
+		command("provider/servers/metal3-cluster", http.MethodPost, "/:aid/provider/servers/:sid/metal3-cluster", "write", sid, clearableCID),
+		command("services/valkey/{id}/label", http.MethodPost, "/:aid/:cid/services/valkey/:id/label", "write", id, clearablePathCID),
 		{Command: "deploy", Method: http.MethodPost, Endpoint: "/:aid/:cid/apps/prepare", MCP: []string{"sensitive_write"}},
 	}}
 }
