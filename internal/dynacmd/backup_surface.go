@@ -130,7 +130,7 @@ func (s cliBackupSurface) CommandText(cmdDef manifest.Command, inputs map[string
 		}
 	}
 	// A delete answers a job, and the person needs its result.
-	if hasJobIdOutput(cmdDef) {
+	if AnswersJob(cmdDef) {
 		flags = append(flags, "--follow")
 	}
 	return strings.Join(append(words, flags...), " ")

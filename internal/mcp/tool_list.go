@@ -231,6 +231,7 @@ DRY RUN (CLI-deploy only): pass dry_run=true to ask the server what this deploy 
 				}
 			}
 		}
+		describeDeleteBackups(&tool, cmd)
 
 		tools = append(tools, tool)
 	}

@@ -10,17 +10,24 @@ import (
 // files of the owner. The manifest has no marker for it; the input name is the contract.
 const deleteBackupsInput = "deleteBackups"
 
-// backupSentence says what a delete does to the backup files, from the collected input.
-// Empty for a command that does not declare the input. An absent value and false keep the
-// files. Every other value reads as a delete: the alarming reading is the safe one.
-func backupSentence(cmdDef manifest.Command, input map[string]any) string {
-	if !declaresInput(cmdDef, deleteBackupsInput) {
+// backupSentence says what this call does to the backup files, from the collected input and
+// from --follow. Empty for a command that does not declare the input. An absent value and
+// false keep the files. Every other value reads as a delete: the alarming reading is the safe
+// one. A delete that answers a job deletes the files only when the call follows that job.
+func backupSentence(cmdDef manifest.Command, input map[string]any, follow bool) string {
+	if !DeclaresDeleteBackups(cmdDef) {
 		return ""
 	}
 	if v, present := input[deleteBackupsInput]; !present || v == false {
 		return fmt.Sprintf("The backup files stay. Pass --%s to delete them too.", flagNameFor(deleteBackupsInput))
 	}
-	return "RunOS also deletes the backup files. Nobody can restore them."
+	switch {
+	case !AnswersJob(cmdDef):
+		return filesDeletedSentence
+	case follow:
+		return filesDeletedSentence + " " + heldForApprovalSentence
+	}
+	return noFollowSentence + " " + heldForApprovalSentence
 }
 
 // declaresInput reports whether cmdDef declares name as a field, a flag or an extra field.

@@ -128,7 +128,7 @@ type Output struct {
 
 // FieldNames returns the names of every entry in Fields, in declaration
 // order. Convenience helper for callers (output formatter, dynacmd
-// hasJobIdOutput) that don't care about per-field type/enum metadata.
+// AnswersJob) that don't care about per-field type/enum metadata.
 func (o *Output) FieldNames() []string {
 	if o == nil {
 		return nil
