@@ -23,9 +23,20 @@ type Service struct {
 
 // NewService creates a new Service with authentication from the current config.
 func NewService() (*Service, error) {
+	return newServiceIf(nil)
+}
+
+// newServiceIf is NewService for a config that allow accepts. allow runs before the token is
+// resolved, because that can refresh a sign-in and write the config.
+func newServiceIf(allow func(*config.Config) error) (*Service, error) {
 	cfg, err := config.Load()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
+	}
+	if allow != nil {
+		if err := allow(cfg); err != nil {
+			return nil, err
+		}
 	}
 
 	token, err := getAuthToken(cfg)

@@ -95,12 +95,15 @@ func (r BackupReporter) readDeletion(locator output.BackupDeletion) (*output.Bac
 	cursor := ""
 	for pages := 1; ; pages++ {
 		var page output.BackupDeletion
-		body, err := r.Surface.Send(cmdDef, inputs)
+		body, err := r.Surface.Send(cmdDef, inputs, r.Confirmed)
 		if err == nil {
 			err = json.Unmarshal(body, &page)
 		}
 		if err == nil && page.DeletionID == "" {
 			err = fmt.Errorf("the answer is not a deletion")
+		}
+		if moved := movedSignIn(err); moved != nil {
+			return first, results, unreadNote(moved, first == nil, r.Surface.CommandText(cmdDef, inputs))
 		}
 		if err != nil {
 			if first == nil {

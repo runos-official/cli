@@ -236,6 +236,8 @@ runos services postgresql delete <service-id> --delete-backups --follow
 - With `--json`, stdout stays the one answer of the delete, and the report goes to stderr. To read the files as JSON, run the deletion read with `--json`.
 - Through MCP, the backup delete tool waits for its job, and the cluster and service delete tools run the second step when they are called with `deleteBackups` and `confirm=true`. A delete that leaves a file is a tool error that lists each file. A tool waits up to 10 minutes. `jobs_follow` never deletes.
 
+The first confirmation covers one account and one API address. If another shell changes the saved account or API address while the command or the tool runs, no further delete of backup files is sent. The command fails, names each owner whose files stay, and names the account of the confirmation. Switch back to that account, then delete the files by owner.
+
 ## MCP Integration
 
 The CLI includes a built-in [Model Context Protocol](https://modelcontextprotocol.io) server that exposes RunOS operations as tools for AI coding assistants.

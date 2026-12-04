@@ -6,6 +6,8 @@ import (
 	"io"
 	"os"
 	"time"
+
+	"github.com/runos-official/cli/internal/config"
 )
 
 // pollInterval is the delay between follow polls. A var (not a const)
@@ -22,7 +24,14 @@ var pollInterval = 1 * time.Second
 // consumers; no terminal escape codes, no spinners, no repaints. The
 // follow ends after 30 minutes, or sooner when ctx ends.
 func FollowJobToWriter(ctx context.Context, jobID string, w io.Writer) (*JobStatus, error) {
-	svc, err := NewService()
+	return FollowJobToWriterIf(ctx, jobID, w, nil)
+}
+
+// FollowJobToWriterIf follows as FollowJobToWriter does, after allow accepts the saved config
+// that the follow signs in with. A refusal of allow is returned as it is, and nothing is sent.
+// A nil allow accepts every config.
+func FollowJobToWriterIf(ctx context.Context, jobID string, w io.Writer, allow func(*config.Config) error) (*JobStatus, error) {
+	svc, err := newServiceIf(allow)
 	if err != nil {
 		return nil, err
 	}

@@ -21,8 +21,9 @@ const (
 // BackupSurface is how one surface, the command line or MCP, sends a manifest command and
 // names a command for the person or agent who reads the output.
 type BackupSurface interface {
-	// Send sends one manifest command with its inputs and returns the response body.
-	Send(cmdDef manifest.Command, inputs map[string]any) ([]byte, error)
+	// Send sends one manifest command with its inputs and returns the response body. It
+	// returns an AccountMovedError, and sends nothing, when the saved sign-in left confirmed.
+	Send(cmdDef manifest.Command, inputs map[string]any, confirmed Destination) ([]byte, error)
 	// CommandText names the command with these inputs.
 	CommandText(cmdDef manifest.Command, inputs map[string]any) string
 	// FollowText names the follow of a job.
@@ -36,6 +37,10 @@ type BackupReporter struct {
 	Manifest *manifest.Manifest
 	Surface  BackupSurface
 	Out      io.Writer
+	// Confirmed is the destination of the confirmed request. Every delete by owner, read of a
+	// deletion and follow stays with its account and API address. The zero value, of a follow
+	// that no confirmation covers, binds nothing.
+	Confirmed Destination
 }
 
 // backupsRequested reports whether the inputs of a call ask to delete the backup files with
@@ -107,8 +112,8 @@ func (e *Executor) withManifest(m *manifest.Manifest) *Executor {
 type cliBackupSurface struct{ executor *Executor }
 
 // Send dispatches the command on the same path as a typed command.
-func (s cliBackupSurface) Send(cmdDef manifest.Command, inputs map[string]any) ([]byte, error) {
-	return s.executor.ExecuteWithInput(cmdDef, nil, inputs, "")
+func (s cliBackupSurface) Send(cmdDef manifest.Command, inputs map[string]any, confirmed Destination) ([]byte, error) {
+	return s.executor.executeWithInput(cmdDef, nil, inputs, "", requestOptions{confirmed: confirmed})
 }
 
 // CommandText builds the typed form of a command, with every server value quoted for a shell.

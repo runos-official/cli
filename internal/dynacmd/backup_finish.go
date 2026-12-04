@@ -27,7 +27,7 @@ func (r BackupReporter) Complete(ctx context.Context, inputs map[string]any, res
 	if isOwnerAnswer(inputs, respBody) {
 		return r.finishOwnerAnswer(ctx, respBody)
 	}
-	job, followErr := jobs.FollowJobToWriter(ctx, jobIDOf(respBody), r.Out)
+	job, followErr := r.follow(ctx, jobIDOf(respBody))
 	return r.finishFollow(ctx, job, followErr, inputs, respBody)
 }
 
@@ -69,6 +69,10 @@ func (r BackupReporter) finishOwnerAnswer(ctx context.Context, respBody []byte) 
 // the backup fields, from a call that did not ask for backup files, returns followErr as it is.
 func (r BackupReporter) finishFollow(ctx context.Context, job *jobs.JobStatus, followErr error, inputs map[string]any, respBody []byte) error {
 	if job == nil || !job.IsTerminal() {
+		if moved := movedSignIn(followErr); moved != nil {
+			r.printStopped(moved, inputs, respBody)
+			return followErr
+		}
 		r.printPending(inputs, respBody)
 		return followErr
 	}

@@ -15,15 +15,16 @@ import (
 // default cluster or the active account in between. The confirmation records where it said
 // the request goes, and the executor refuses to send it anywhere else.
 
-// destination is the account and the cluster in the request path. A part that the endpoint
-// does not carry is empty.
-type destination struct {
+// Destination is where a request goes: the account and the cluster in its path, and, for a
+// request that was sent, the API address. A part that the endpoint does not carry is empty.
+type Destination struct {
 	accountID string
 	clusterID string
+	apiURL    string
 }
 
-func destinationOf(cmdDef manifest.Command, cfg *config.Config, clusterID string) destination {
-	var d destination
+func destinationOf(cmdDef manifest.Command, cfg *config.Config, clusterID string) Destination {
+	var d Destination
 	if strings.Contains(cmdDef.Endpoint, ":aid") {
 		d.accountID = cfg.GetAccountID()
 	}
@@ -35,15 +36,15 @@ func destinationOf(cmdDef manifest.Command, cfg *config.Config, clusterID string
 
 // questionDestination is the destination of the call that the question is about to describe.
 // It uses the config that the target line was built from, when the line needed one.
-func questionDestination(cmdDef manifest.Command, call destructiveCall) (destination, error) {
+func questionDestination(cmdDef manifest.Command, call destructiveCall) (Destination, error) {
 	if !strings.Contains(cmdDef.Endpoint, ":aid") && !addressesCluster(cmdDef) {
-		return destination{}, nil
+		return Destination{}, nil
 	}
 	cfg := call.cfg
 	if cfg == nil {
 		loaded, err := config.Load()
 		if err != nil {
-			return destination{}, fmt.Errorf("failed to load config: %w", err)
+			return Destination{}, fmt.Errorf("failed to load config: %w", err)
 		}
 		cfg = loaded
 	}
@@ -52,9 +53,9 @@ func questionDestination(cmdDef manifest.Command, call destructiveCall) (destina
 
 type confirmedKey struct{}
 
-// rememberConfirmed keeps on the command the destination that a person confirmed. nil means
-// that no question was answered.
-func rememberConfirmed(c *cobra.Command, d *destination) {
+// rememberConfirmed keeps on the command the destination that a person confirmed, and after
+// the send the destination of the confirmed request. nil means that no question was answered.
+func rememberConfirmed(c *cobra.Command, d *Destination) {
 	ctx := c.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -62,14 +63,20 @@ func rememberConfirmed(c *cobra.Command, d *destination) {
 	c.SetContext(context.WithValue(ctx, confirmedKey{}, d))
 }
 
-// refuseMovedDestination refuses a confirmed call whose account or cluster is not the one of
-// the question. A call with no question (--yes) passes.
-func refuseMovedDestination(c *cobra.Command, cmdDef manifest.Command, cfg *config.Config, clusterID string) error {
+// confirmedOf returns the destination that the command keeps, or nil.
+func confirmedOf(c *cobra.Command) *Destination {
 	ctx := c.Context()
 	if ctx == nil {
 		return nil
 	}
-	shown, _ := ctx.Value(confirmedKey{}).(*destination)
+	d, _ := ctx.Value(confirmedKey{}).(*Destination)
+	return d
+}
+
+// refuseMovedDestination refuses a confirmed call whose account or cluster is not the one of
+// the question. A call with no question (--yes) passes.
+func refuseMovedDestination(c *cobra.Command, cmdDef manifest.Command, cfg *config.Config, clusterID string) error {
+	shown := confirmedOf(c)
 	if shown == nil {
 		return nil
 	}

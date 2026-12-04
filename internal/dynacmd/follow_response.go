@@ -47,33 +47,29 @@ func followProgressWriter(cmd *cobra.Command, jsonOutput bool) io.Writer {
 	return cmd.OutOrStdout()
 }
 
-// followJob polls the job named in respBody until it terminates,
-// writing one progress line per state change to progress, and returns the
-// final job status.
+// followJob polls the job named in respBody until it terminates, writing one progress line
+// per state change to the output of r, and returns the final job status.
 //
-// progress is a parameter rather than os.Stdout because the destination
-// depends on the output mode; see followProgressWriter.
-func (e *Executor) followJob(respBody []byte, progress io.Writer) (*jobs.JobStatus, error) {
-	// Extract jobId from response
-	var response map[string]any
-	if err := json.Unmarshal(respBody, &response); err != nil {
-		return nil, fmt.Errorf("failed to parse response: %w", err)
-	}
-
-	jobID, ok := response["jobId"].(string)
-	if !ok {
+// The writer of r is not os.Stdout because the destination depends on the output mode; see
+// followProgressWriter.
+func (e *Executor) followJob(respBody []byte, r BackupReporter) (*jobs.JobStatus, error) {
+	jobID := jobIDOf(respBody)
+	if jobID == "" {
 		return nil, fmt.Errorf("response does not contain jobId")
 	}
-
-	return jobs.FollowJobToWriter(context.Background(), jobID, progress)
+	return r.follow(context.Background(), jobID)
 }
 
 // followResponse follows the job of a `--follow` answer, then completes a delete of backup
 // files when the answer or the job asks for one.
 func (e *Executor) followResponse(cmd *cobra.Command, inputs map[string]any, respBody []byte, jsonOutput bool) error {
-	progress := followProgressWriter(cmd, jsonOutput)
-	job, followErr := e.followJob(respBody, progress)
-	return e.BackupReporter(e.manifest, progress).finishFollow(context.Background(), job, followErr, inputs, respBody)
+	reporter := e.BackupReporter(e.manifest, followProgressWriter(cmd, jsonOutput))
+	// Only a job that a delete of backup files depends on is tied to the confirmed sign-in.
+	if needsFollow(inputs, respBody) {
+		reporter = e.confirmedReporter(cmd, reporter.Out)
+	}
+	job, followErr := e.followJob(respBody, reporter)
+	return reporter.finishFollow(context.Background(), job, followErr, inputs, respBody)
 }
 
 // finishOwnerAnswer handles the answer of an owner delete that asked for its backup files and
@@ -88,7 +84,7 @@ func (e *Executor) finishOwnerAnswer(cmd *cobra.Command, cmdDef manifest.Command
 			return true, err
 		}
 	}
-	reporter := e.BackupReporter(e.manifest, followProgressWriter(cmd, jsonOutput))
+	reporter := e.confirmedReporter(cmd, followProgressWriter(cmd, jsonOutput))
 	return true, reporter.finishOwnerAnswer(context.Background(), respBody)
 }
 
