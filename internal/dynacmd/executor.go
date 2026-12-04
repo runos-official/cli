@@ -274,7 +274,7 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 	// 400, which trips LLM/CI retries on what is really a typo. Empty
 	// cid is the account-scoped case and is checked separately by
 	// buildEndpoint when the endpoint declares `:cid`.
-	if err := validateClusterIDShape(cid); err != nil {
+	if err := ValidateClusterIDShape(cid); err != nil {
 		return wrapPreNetwork(err)
 	}
 
@@ -1669,14 +1669,14 @@ func patchDeclaresBodyFields(cmdDef manifest.Command) bool {
 // crashes conductor with a 500 instead of a clean 400.
 const cidMaxLength = 64
 
-// validateClusterIDShape refuses a `--cid` (or default-cluster) value
+// ValidateClusterIDShape refuses a `--cid` (or default-cluster) value
 // that breaks the path-segment shape before the request hits the wire.
 // Issue 47: conductor returns 500 on a cid with a slash, control char,
 // or absurd length, which LLM/CI consumers misread as a transient
 // 5xx and retry. The pre-flight delivers a 4xx-style local refusal
 // instead. Empty cid is fine here — buildEndpoint produces the
 // "cluster ID required" error separately for endpoints that need one.
-func validateClusterIDShape(cid string) error {
+func ValidateClusterIDShape(cid string) error {
 	if cid == "" {
 		return nil
 	}

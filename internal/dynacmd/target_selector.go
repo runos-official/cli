@@ -3,7 +3,6 @@ package dynacmd
 import (
 	"errors"
 	"fmt"
-	"reflect"
 	"strings"
 
 	"github.com/runos-official/cli/internal/manifest"
@@ -21,10 +20,10 @@ func refuseEmptyCluster(c *cobra.Command, args []string, cmdDef manifest.Command
 	if !addressesCluster(cmdDef) {
 		return nil
 	}
-	if f := c.Flags().Lookup("cid"); f != nil && f.Changed && strings.TrimSpace(f.Value.String()) == "" {
+	if f := c.Flags().Lookup("cid"); f != nil && f.Changed && ClusterIDFault(f.Value.String()) != "" {
 		return errors.New("--cid is empty: pass a cluster id, or leave --cid out to use the default cluster")
 	}
-	if slot := positionalSlot(cmdDef, "cid"); slot >= 0 && slot < len(args) && strings.TrimSpace(args[slot]) == "" {
+	if slot := positionalSlot(cmdDef, "cid"); slot >= 0 && slot < len(args) && ClusterIDFault(args[slot]) != "" {
 		return errors.New("the cid argument is empty: pass a cluster id, or leave the argument out to use the default cluster")
 	}
 	return nil
@@ -88,27 +87,17 @@ func rewrittenByYAML(path string, field manifest.Field, value any) bool {
 }
 
 // selectorFault says why a body file value names no target, or "" for a usable value. The
-// cluster id must be a string.
+// cluster id must be a string. Another path value may be a number or a boolean.
 func selectorFault(name string, value any) string {
-	switch v := value.(type) {
-	case nil:
-		return "null"
-	case string:
-		if strings.TrimSpace(v) == "" {
-			return "an empty string"
+	fault := ClusterIDFault(value)
+	switch fault {
+	case faultNumber, faultBoolean, faultNotString:
+		if name != "cid" {
+			return ""
 		}
-		return ""
-	}
-	switch reflect.ValueOf(value).Kind() {
-	case reflect.Slice, reflect.Array:
-		return "a list"
-	case reflect.Map:
-		return "a map"
-	}
-	if name == "cid" {
 		return "not a string (quote it, because YAML can rewrite an unquoted id)"
 	}
-	return ""
+	return fault
 }
 
 // positionalSlot returns the argument index of a positional field, or -1.

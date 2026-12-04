@@ -56,25 +56,20 @@ func (e *CommandExecutor) call(cmdDef *manifest.Command, args map[string]any, co
 		return "", err
 	}
 
+	// The cluster is judged before the confirmation, because a call with no
+	// valid cluster has no target to confirm, and before any request
+	// (cluster_arg.go). cid is "" when the call names none.
+	cid, err := resolveClusterArg(args, manifestClusterRule(*cmdDef, args))
+	if err != nil {
+		return "", err
+	}
+
 	// Destructive parity with the CLI's --yes (A14). `confirm` is a
 	// tool-schema argument, not a manifest field, so it is read here and
 	// never reaches the wire: buildBody and the query builder both
 	// iterate the manifest's own fields.
 	if err := refuseUnconfirmedDestructive(*cmdDef, args); err != nil {
 		return "", err
-	}
-
-	// Extract cid from args if provided (will be used in endpoint building)
-	// cid can be in format "xyz" or "xyz (Cluster Name)" - extract short ID before space.
-	// Mirror the stripped value back into args so any body-field path that reads
-	// args["cid"] (e.g. account-scoped POSTs like cluster-domains/add where cid is a
-	// body field, not a path segment) sees the canonical short id, not the display
-	// label. Without this, conductor received "mycluster2 (Cluster-2 mycluster2)" as cid in the
-	// POST body and failed downstream lookups on the bogus id. Regression: I16-C.
-	cid, _ := args["cid"].(string)
-	cid = extractCID(cid)
-	if _, ok := args["cid"]; ok {
-		args["cid"] = cid
 	}
 
 	// `cluster-domains show --id runos` targets the synthetic per-cluster
@@ -534,16 +529,4 @@ func appendMergeQuery(endpoint string) string {
 		return endpoint + "&merge=true"
 	}
 	return endpoint + "?merge=true"
-}
-
-// extractCID extracts the short cluster ID from a string that may be in
-// format "xyz (Cluster Name)". Returns the part before the first space.
-func extractCID(cid string) string {
-	if cid == "" {
-		return ""
-	}
-	if idx := strings.IndexByte(cid, ' '); idx > 0 {
-		return cid[:idx]
-	}
-	return cid
 }

@@ -1484,15 +1484,15 @@ func TestValidatePatchHasBody(t *testing.T) {
 // request off the wire.
 func TestValidateClusterIDShape(t *testing.T) {
 	t.Run("empty cid passes (endpoint may be account-scoped)", func(t *testing.T) {
-		if err := validateClusterIDShape(""); err != nil {
-			t.Errorf("validateClusterIDShape(\"\") returned %v, want nil", err)
+		if err := ValidateClusterIDShape(""); err != nil {
+			t.Errorf("ValidateClusterIDShape(\"\") returned %v, want nil", err)
 		}
 	})
 
 	t.Run("conductor identifier alphabet accepted", func(t *testing.T) {
 		for _, in := range []string{"mycluster2", "mycluster3", "1kf", "ABC123", "a", "abc-def", "abc_def"} {
-			if err := validateClusterIDShape(in); err != nil {
-				t.Errorf("validateClusterIDShape(%q) returned %v, want nil", in, err)
+			if err := ValidateClusterIDShape(in); err != nil {
+				t.Errorf("ValidateClusterIDShape(%q) returned %v, want nil", in, err)
 			}
 		}
 	})
@@ -1508,16 +1508,16 @@ func TestValidateClusterIDShape(t *testing.T) {
 			"mycluster3%20",
 			"../bad",
 		} {
-			if err := validateClusterIDShape(in); err == nil {
-				t.Errorf("validateClusterIDShape(%q) returned nil, want refusal", in)
+			if err := ValidateClusterIDShape(in); err == nil {
+				t.Errorf("ValidateClusterIDShape(%q) returned nil, want refusal", in)
 			}
 		}
 	})
 
 	t.Run("runaway length rejected before charset check", func(t *testing.T) {
-		err := validateClusterIDShape(strings.Repeat("a", 10_000))
+		err := ValidateClusterIDShape(strings.Repeat("a", 10_000))
 		if err == nil {
-			t.Fatal("validateClusterIDShape(10000-char) returned nil, want refusal")
+			t.Fatal("ValidateClusterIDShape(10000-char) returned nil, want refusal")
 		}
 		if !strings.Contains(err.Error(), "max") {
 			t.Errorf("error %q does not name the cap; want mention of `max`", err)
@@ -1526,11 +1526,11 @@ func TestValidateClusterIDShape(t *testing.T) {
 
 	t.Run("boundary cases around cidMaxLength", func(t *testing.T) {
 		atCap := strings.Repeat("a", cidMaxLength)
-		if err := validateClusterIDShape(atCap); err != nil {
+		if err := ValidateClusterIDShape(atCap); err != nil {
 			t.Errorf("at-cap cid (%d chars) returned %v, want nil", len(atCap), err)
 		}
 		overCap := strings.Repeat("a", cidMaxLength+1)
-		if err := validateClusterIDShape(overCap); err == nil {
+		if err := ValidateClusterIDShape(overCap); err == nil {
 			t.Errorf("over-cap cid (%d chars) returned nil, want refusal", len(overCap))
 		}
 	})

@@ -81,7 +81,12 @@ func inputClusterID(cmdDef manifest.Command, input map[string]any) string {
 	return ""
 }
 
-// addressesCluster reports whether the endpoint of cmdDef carries the cluster id.
+// AddressesCluster reports whether the endpoint of cmdDef carries the cluster id. Exported
+// because internal/mcp asks the same question.
+func AddressesCluster(cmdDef manifest.Command) bool {
+	return addressesCluster(cmdDef)
+}
+
 func addressesCluster(cmdDef manifest.Command) bool {
 	return strings.Contains(cmdDef.Endpoint, ":cid")
 }
