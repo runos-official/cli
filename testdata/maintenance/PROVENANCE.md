@@ -51,3 +51,32 @@ strings, which name no RunOS system.
   `{"clusters":[...]}`. They exist so the fall-through test proves the
   shape hook leaves another command's output alone, including the empty
   case, which is the shape a weaker hook would capture by accident.
+
+## Server verdicts (objective 115, story 577)
+
+These files are HAND-BUILT from contract K4 of the objective plan: the
+account summary, the label sibling of each state field, the cluster
+state with its reason, the reboot band, the stale-run flag, the run
+state, the attention tags, the failure objects and the `autoUpdate`
+object of each node. No running server served K4 when they were built.
+
+- `verdicts-full.json` — four clusters: a normal cluster with one node
+  in each reboot band, each run state, a stale run, and each applied
+  value of the automatic install setting with drift and a pending
+  reason; an offline cluster that still sends two node rows; a cluster
+  with no nodes; and a normal cluster whose Kubernetes read and node
+  record read each carry a failure object. The summary counts are
+  distinct numbers chosen so that each one can be found on its own
+  line. They are NOT consistent with the rows on purpose: the CLI prints
+  the server's counts and never counts rows itself.
+- `verdicts-invented.json` — one cluster in which every state value,
+  every label and one labelled field are inventions of a later release,
+  plus a summary key this build does not know. The renderer must print
+  each label with no code change.
+- `golden/*.txt` — the text that the renderer at the base commit of
+  story 577 printed for the five older fixtures. A response with no
+  summary and no cluster state must still render byte for byte as this.
+  Regenerate only with `go test ./internal/output/ -update-maintenance-golden`,
+  and only when an intended change to the older layout is reviewed.
+
+No file holds a real identifier or an address. Trace ids are invented.
