@@ -3,6 +3,7 @@ package mcp
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/dynacmd"
@@ -147,8 +148,9 @@ func requireExplicitCluster(tool *Tool, cmd manifest.Command) {
 
 // extractCID returns the id of the display form "<id> (<cluster name>)". Every other string
 // returns unchanged, so that text which only starts with an id is refused by its shape
-// instead of being cut to that id. Conductor puts no rule on parentheses in a cluster name,
-// so the name is all that stands between the first "(" and the final ")".
+// instead of being cut to that id. The name is all that stands between the first "(" and the
+// final ")": the server puts no rule on parentheses in a cluster name, and it refuses the
+// characters of refusedInName.
 func extractCID(cid string) string {
 	id, label, found := strings.Cut(cid, " ")
 	if !found || id == "" || !isClusterLabel(label) || isSeveralDisplayForms(cid) {
@@ -157,9 +159,23 @@ func extractCID(cid string) string {
 	return id
 }
 
-// isClusterLabel reports whether label is a name that is not empty, in parentheses.
+// isClusterLabel reports whether label holds, in parentheses, a name that is not empty and
+// that a cluster can have.
 func isClusterLabel(label string) bool {
-	return len(label) > 2 && label[0] == '(' && label[len(label)-1] == ')'
+	return len(label) > 2 && label[0] == '(' && label[len(label)-1] == ')' &&
+		!strings.ContainsFunc(label, refusedInName)
+}
+
+// refusedInName reports whether r is a character that no cluster name can hold: a control
+// character (Conductor validateName.ts), a line or paragraph separator, or an invisible
+// format character (invisibleCharacters.ts). Text that holds one is no display form, so a
+// second cluster behind it is never dropped. The server keeps the joiners U+200C and U+200D
+// and the tag characters of a flag in some places, so all of them pass here.
+func refusedInName(r rune) bool {
+	if r == '\u200c' || r == '\u200d' || (r >= 0xE0020 && r <= 0xE007F) {
+		return false
+	}
+	return unicode.In(r, unicode.Cc, unicode.Cf, unicode.Zl, unicode.Zp)
 }
 
 // isSeveralDisplayForms reports whether text is two or more display forms in a row, each with

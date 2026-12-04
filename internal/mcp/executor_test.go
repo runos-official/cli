@@ -155,6 +155,11 @@ func TestExtractCID(t *testing.T) {
 			want:  "abc (one) def (two)",
 		},
 		{
+			name:  "two forms parted by a line break stay whole",
+			input: "abc (one)\ndef (two)",
+			want:  "abc (one)\ndef (two)",
+		},
+		{
 			name:  "three display forms stay whole",
 			input: "abc (one) def (two) ghi (three)",
 			want:  "abc (one) def (two) ghi (three)",
