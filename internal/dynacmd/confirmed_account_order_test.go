@@ -19,7 +19,10 @@ func TestMovedSignInIsRefusedBeforeTheToken(t *testing.T) {
 		t.Fatal(err)
 	}
 	confirmed := Destination{accountID: backupfixture.AccountID, apiURL: c.URL}
-	cmdDef := backupfixture.Manifest().Commands[2]
+	cmdDef, ok := BackupReporter{Manifest: backupfixture.Manifest()}.deleteCommand()
+	if !ok {
+		t.Fatal("the fixture manifest has no backup delete command")
+	}
 
 	_, err := NewExecutor(c.URL).executeWithInput(cmdDef, nil, map[string]any{"integrationId": "intg1"}, "",
 		requestOptions{confirmed: confirmed})
