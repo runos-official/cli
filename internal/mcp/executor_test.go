@@ -125,9 +125,29 @@ func TestExtractCID(t *testing.T) {
 			want:  "x",
 		},
 		{
-			name:  "CID with multiple spaces",
+			name:  "free text after an id stays whole, so its shape refuses it",
 			input: "abc some extra info",
+			want:  "abc some extra info",
+		},
+		{
+			name:  "cluster name that holds parentheses",
+			input: "abc (Lab (old))",
 			want:  "abc",
+		},
+		{
+			name:  "two display forms stay whole",
+			input: "abc (one) def (two)",
+			want:  "abc (one) def (two)",
+		},
+		{
+			name:  "empty cluster name stays whole",
+			input: "abc ()",
+			want:  "abc ()",
+		},
+		{
+			name:  "unclosed cluster name stays whole",
+			input: "abc (one",
+			want:  "abc (one",
 		},
 		{
 			name:  "CID starting with space returns full string (idx=0 not > 0)",

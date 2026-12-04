@@ -16,7 +16,8 @@ func contains(slice []string, item string) bool {
 	return false
 }
 
-// cidDescription is the one sentence every cluster-scoped tool carries.
+// cidDescription is the sentence a cluster-scoped tool carries for cid.
+// requireExplicitCluster replaces it on an always destructive tool.
 func cidDescription(hasDefault bool) string {
 	if hasDefault {
 		return "Cluster id. Omit to use the configured default cluster."
@@ -231,6 +232,9 @@ DRY RUN (CLI-deploy only): pass dry_run=true to ask the server what this deploy 
 				}
 			}
 		}
+
+		// After the fields: a manifest cid field replaces the property above.
+		requireExplicitCluster(&tool, cmd)
 
 		tools = append(tools, tool)
 	}
