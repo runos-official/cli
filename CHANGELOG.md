@@ -29,11 +29,11 @@
 
 ### Fixed
 
-- The MCP `run` tool now accepts `cid` as `<id> (<cluster name>)`, like the other tools. Before, it passed the whole text to the command, which refused it.
 - A `cid:` in the `-f` body file now selects that cluster, on every cluster-scoped command that accepts `cid` in the file. Before, the CLI ignored it and sent the request, including a delete, to the default cluster. `--cid` and the positional id still win over the file.
 - A `-f` path that can be read only once, such as `-f <(cat body.yaml)`, now keeps its content. Before, a later read found nothing, and the request went out without the file's values, to the default cluster.
 - `runos status` printed `Expires: Never` for a browser sign-in. It now prints the session end that the server reports, as `--json` already did in `sessionExpiresAt`. It says `Never` only when the server reports no end.
 - When the server refuses `mcp_bootstrap` with 403 (the credential may not read the RunOS MCP instructions), the MCP servers no longer tell the agent to run `runos login` and call `mcp_bootstrap` again, which cannot help. The warning in front of each later result now says the credential is not authorised to read the instructions, that the call ran without them, and that an account administrator can grant the read. `deploy`, `jobs_follow` and the other tools still run. A 401, a server error or an unreachable API keeps the previous warning.
+- The MCP `run` tool now accepts `cid` as `<id> (<cluster name>)`, like the other tools. Before, it passed the whole text to the command, which refused it.
 
 ### Security
 
