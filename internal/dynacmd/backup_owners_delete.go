@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/runos-official/cli/internal/jobs"
 	"github.com/runos-official/cli/internal/manifest"
 	"github.com/runos-official/cli/internal/output"
 )
@@ -40,12 +39,25 @@ func ParseBackupOwners(raw []byte) (BackupOwnersList, bool) {
 // delete by owner for each entry, each followed and reported. Call it only for an invocation
 // that carried deleteBackups=true and that the user confirmed. It asks no second time.
 // owner names what is already deleted. ctx bounds the follows.
-func (r BackupReporter) deleteOwners(ctx context.Context, list BackupOwnersList, trigger, owner string) error {
+//
+// A saved sign-in that left the confirmation ends the run: no later delete is sent, also when
+// the sign-in is the confirmed one again by then. seen is the move that the follow of the
+// owner delete job met, or nil.
+func (r BackupReporter) deleteOwners(ctx context.Context, list BackupOwnersList, trigger, owner string, seen *AccountMovedError) error {
 	cmdDef, found := r.deleteCommand()
-	output.RenderBackupOwners(r.Out, r.ownerLines(list, cmdDef, found, trigger))
+	moved := seen
+	if moved == nil {
+		moved = r.movedNow()
+	}
+	// A command that is printed after a move would run with the new sign-in, so none is.
+	output.RenderBackupOwners(r.Out, r.ownerLines(list, cmdDef, found && moved == nil, trigger))
 	output.RenderNotManaged(r.Out, list.NotManaged)
-	if len(list.BackupOwners) == 0 {
+	total := len(list.BackupOwners)
+	if total == 0 {
 		return nil
+	}
+	if moved != nil {
+		return r.stopOwners(moved, list.BackupOwners, total, 0, false, owner)
 	}
 	if found {
 		fmt.Fprintln(r.Out, "Sending one delete for each owner now. If this stops early, run the delete commands above.")
@@ -54,13 +66,25 @@ func (r BackupReporter) deleteOwners(ctx context.Context, list BackupOwnersList,
 	for i, entry := range list.BackupOwners {
 		fmt.Fprintf(r.Out, "\n[%d/%d] Backup files of %s %s in integration %s\n", i+1, len(list.BackupOwners),
 			output.Printable(entry.OwnerKind), output.Printable(entry.OwnerID), output.Printable(entry.IntegrationID))
+		sent := false
 		err := errors.New("this command list has no backup delete command. Run `runos manifest update`, then delete the files by owner")
 		if found {
-			err = r.deleteOwner(ctx, cmdDef, entry, trigger)
+			sent, moved, err = r.deleteOwner(ctx, cmdDef, entry, trigger)
 		}
 		if err != nil {
 			fmt.Fprintln(r.Out, err)
 			incomplete++
+		}
+		if moved == nil {
+			continue
+		}
+		unsent := list.BackupOwners[i:]
+		if sent {
+			unsent = unsent[1:]
+		}
+		// With no delete left to send, the verdicts of the sent deletes stand.
+		if len(unsent) > 0 {
+			return r.stopOwners(moved, unsent, total, incomplete, true, owner)
 		}
 	}
 	if incomplete > 0 {
@@ -111,31 +135,48 @@ func ownerInputs(cmdDef manifest.Command, entry output.BackupOwner, trigger stri
 	return inputs
 }
 
-// deleteOwner sends one delete by owner, follows its job and reports its deletion.
-func (r BackupReporter) deleteOwner(ctx context.Context, cmdDef manifest.Command, entry output.BackupOwner, trigger string) error {
+// deleteOwner sends one delete by owner, follows its job and reports its deletion. moved is
+// the change of the saved sign-in that the send, the follow or a read of the result met, and
+// sent says whether the delete went out. The caller sends no delete after a move.
+func (r BackupReporter) deleteOwner(ctx context.Context, cmdDef manifest.Command, entry output.BackupOwner, trigger string) (sent bool, moved *AccountMovedError, err error) {
 	if !namesItsOwner(entry) {
-		return errors.New("the entry does not name its integration and owner, so no delete is sent for it")
+		return false, nil, errors.New("the entry does not name its integration and owner, so no delete is sent for it")
 	}
-	body, err := r.Surface.Send(cmdDef, ownerInputs(cmdDef, entry, trigger))
+	body, err := r.Surface.Send(cmdDef, ownerInputs(cmdDef, entry, trigger), r.Confirmed)
 	if err != nil {
-		return fmt.Errorf("the delete request failed: %s", refusalText(err))
+		if moved = movedSignIn(err); moved != nil {
+			return false, moved, nil
+		}
+		return false, nil, fmt.Errorf("the delete request failed: %s", refusalText(err))
 	}
 	accepted, ok := parseAcceptedDelete(body)
 	if !ok {
-		return fmt.Errorf("the delete answer names no deletion and job: %s", output.Printable(string(body)))
+		return true, nil, fmt.Errorf("the delete answer names no deletion and job: %s", output.Printable(string(body)))
 	}
 	fmt.Fprintf(r.Out, "Backup deletion %s is queued as job %s.\n",
 		output.Printable(accepted.DeletionID), output.Printable(accepted.JobID))
-	job, followErr := jobs.FollowJobToWriter(ctx, accepted.JobID, r.Out)
+	job, followErr := r.follow(ctx, accepted.JobID)
+	moved = movedSignIn(followErr)
 	if job == nil || !job.IsTerminal() {
-		r.printAccepted(accepted, entry.IntegrationID)
-		return fmt.Errorf("the job of deletion %s was not followed to its end: %w", output.Printable(accepted.DeletionID), followErr)
+		if moved != nil {
+			r.printUnfollowed(moved, accepted, entry.IntegrationID)
+		} else {
+			r.printAccepted(accepted, entry.IntegrationID)
+		}
+		return true, moved, fmt.Errorf("the job of deletion %s was not followed to its end: %w", output.Printable(accepted.DeletionID), followErr)
 	}
 	locator, ok := backupLocator(job)
 	if !ok {
 		locator = output.BackupDeletion{DeletionID: accepted.DeletionID, IntegrationID: entry.IntegrationID}
 	}
-	return r.reportDeletion(job, locator)
+	// A follow can end with the job in its final state and still have met a move.
+	readMoved, err := r.reportDeletion(job, locator)
+	if moved == nil {
+		moved = readMoved
+	} else if readMoved == nil {
+		fmt.Fprintln(r.Out, moved.sentence())
+	}
+	return true, moved, err
 }
 
 // acceptedDelete is the answer of a delete request: every delete is a job.

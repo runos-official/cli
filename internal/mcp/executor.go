@@ -41,8 +41,9 @@ func NewCommandExecutor(m *manifest.Manifest, baseURL string) *CommandExecutor {
 	}
 }
 
-// call sends the one API request of a manifest command and returns the response.
-func (e *CommandExecutor) call(cmdDef *manifest.Command, args map[string]any) (string, error) {
+// call sends the one API request of a manifest command and returns the response. confirmed
+// and sent are those of signIn.
+func (e *CommandExecutor) call(cmdDef *manifest.Command, args map[string]any, confirmed dynacmd.Destination, sent *dynacmd.Destination) (string, error) {
 	// Story 347 M6 (finding 1440): refuse a bearer-secret-shaped grant
 	// subject before the endpoint or the body is built, over the raw
 	// args. internal/mcp builds its own request body (buildBody) and
@@ -90,19 +91,13 @@ func (e *CommandExecutor) call(cmdDef *manifest.Command, args map[string]any) (s
 		}
 	}
 
-	// Get auth token
-	cfg, err := config.Load()
+	cfg, token, err := e.signIn(*cmdDef, confirmed, sent)
 	if err != nil {
-		return "", fmt.Errorf("failed to load config: %w", err)
-	}
-
-	token, err := e.getAuthToken(cfg)
-	if err != nil {
-		return "", fmt.Errorf("authentication required: run 'runos login' first")
+		return "", err
 	}
 
 	// Build endpoint URL with explicit cid if provided
-	endpoint, err := e.buildEndpointWithCID(cmdDef.Endpoint, args, cmdDef, cid)
+	endpoint, err := e.buildEndpointWithCID(cmdDef.Endpoint, args, cmdDef, cfg, cid)
 	if err != nil {
 		return "", err
 	}
@@ -232,14 +227,10 @@ func (e *CommandExecutor) getAuthToken(cfg *config.Config) (string, error) {
 	return auth.ResolveToken(cfg)
 }
 
-func (e *CommandExecutor) buildEndpointWithCID(endpoint string, args map[string]any, cmdDef *manifest.Command, cid string) (string, error) {
+// buildEndpointWithCID builds the request URL. cfg is the config that also signs the request,
+// so the account in the path and the credential come from one read.
+func (e *CommandExecutor) buildEndpointWithCID(endpoint string, args map[string]any, cmdDef *manifest.Command, cfg *config.Config, cid string) (string, error) {
 	result := endpoint
-
-	// Load config for account ID and default cluster ID
-	cfg, err := config.Load()
-	if err != nil {
-		return "", fmt.Errorf("failed to load config: %w", err)
-	}
 
 	// Substitute :aid with account ID. GetAccountID() prefers the
 	// RUNOS_ACCOUNT_ID env var so headless CI runs without a config

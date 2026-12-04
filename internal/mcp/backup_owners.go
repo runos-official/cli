@@ -28,14 +28,17 @@ func (e *CommandExecutor) Execute(toolName string, args map[string]any) (string,
 	if cmdDef == nil {
 		return "", fmt.Errorf("unknown command: %s", toolName)
 	}
-	result, err := e.call(cmdDef, args)
+	var sent dynacmd.Destination
+	result, err := e.call(cmdDef, args, dynacmd.Destination{}, &sent)
 	if err != nil {
 		return result, err
 	}
-	return e.completeBackupDelete(*cmdDef, args, result)
+	return e.completeBackupDelete(*cmdDef, args, result, sent)
 }
 
-func (e *CommandExecutor) completeBackupDelete(cmdDef manifest.Command, args map[string]any, result string) (string, error) {
+// completeBackupDelete runs what follows a confirmed delete. sent is where its request went,
+// and every later request stays with that account and API address.
+func (e *CommandExecutor) completeBackupDelete(cmdDef manifest.Command, args map[string]any, result string, sent dynacmd.Destination) (string, error) {
 	// Only a confirmed write goes on. call refuses an unconfirmed destructive command before
 	// any request, and this keeps the second step behind the same word.
 	if confirmed, _ := args[confirmArgName].(bool); !confirmed || strings.EqualFold(cmdDef.Method, http.MethodGet) {
@@ -53,7 +56,7 @@ func (e *CommandExecutor) completeBackupDelete(cmdDef manifest.Command, args map
 	ctx, cancel := context.WithTimeout(context.Background(), backupWaitLimit)
 	defer cancel()
 	var report bytes.Buffer
-	reporter := dynacmd.BackupReporter{Manifest: e.manifest, Surface: mcpBackupSurface{e}, Out: &report}
+	reporter := dynacmd.BackupReporter{Manifest: e.manifest, Surface: mcpBackupSurface{e}, Out: watchReport(&report), Confirmed: sent}
 	err := reporter.Complete(ctx, args, body)
 	text := result + "\n\n" + report.String()
 	if err != nil {
@@ -68,12 +71,12 @@ type mcpBackupSurface struct{ executor *CommandExecutor }
 
 // Send runs one manifest command. A delete by owner is part of the owner delete that the user
 // confirmed, so it carries that confirmation.
-func (s mcpBackupSurface) Send(cmdDef manifest.Command, inputs map[string]any) ([]byte, error) {
+func (s mcpBackupSurface) Send(cmdDef manifest.Command, inputs map[string]any, confirmed dynacmd.Destination) ([]byte, error) {
 	args := maps.Clone(inputs)
 	if dynacmd.IsDestructiveCommand(cmdDef) {
 		args[confirmArgName] = true
 	}
-	result, err := s.executor.call(&cmdDef, args)
+	result, err := s.executor.call(&cmdDef, args, confirmed, nil)
 	return []byte(result), err
 }
 

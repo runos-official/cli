@@ -220,7 +220,7 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 
 	// The cluster is read after the input, because the -f body file can name it.
 	cid := resolveClusterTarget(cmd, cmdDef, args, body, cfg).id
-	if err := refuseMovedDestination(cmd, cmdDef, cfg, cid); err != nil {
+	if err := e.confirmSend(cmd, cmdDef, cfg, cid); err != nil {
 		return wrapPreNetwork(err)
 	}
 

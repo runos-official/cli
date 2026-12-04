@@ -27,7 +27,7 @@ func (r BackupReporter) Complete(ctx context.Context, inputs map[string]any, res
 	if isOwnerAnswer(inputs, respBody) {
 		return r.finishOwnerAnswer(ctx, respBody)
 	}
-	job, followErr := jobs.FollowJobToWriter(ctx, jobIDOf(respBody), r.Out)
+	job, followErr := r.follow(ctx, jobIDOf(respBody))
 	return r.finishFollow(ctx, job, followErr, inputs, respBody)
 }
 
@@ -61,7 +61,7 @@ func (r BackupReporter) finishOwnerAnswer(ctx context.Context, respBody []byte) 
 		return errors.New("the answer holds backup owners but does not say that the cluster is deleted, so this command deleted no backup file")
 	}
 	fmt.Fprintln(r.Out, "The cluster is deleted.")
-	return r.deleteOwners(ctx, list, clusterDeleteTrigger, "cluster")
+	return r.deleteOwners(ctx, list, clusterDeleteTrigger, "cluster", nil)
 }
 
 // finishFollow completes a followed job of a confirmed delete. job and followErr are the
@@ -69,6 +69,10 @@ func (r BackupReporter) finishOwnerAnswer(ctx context.Context, respBody []byte) 
 // the backup fields, from a call that did not ask for backup files, returns followErr as it is.
 func (r BackupReporter) finishFollow(ctx context.Context, job *jobs.JobStatus, followErr error, inputs map[string]any, respBody []byte) error {
 	if job == nil || !job.IsTerminal() {
+		if moved := movedSignIn(followErr); moved != nil {
+			r.printStopped(moved, inputs, respBody)
+			return followErr
+		}
 		r.printPending(inputs, respBody)
 		return followErr
 	}
@@ -89,7 +93,7 @@ func (r BackupReporter) finishFollow(ctx context.Context, job *jobs.JobStatus, f
 	if !listed {
 		return errors.New("the delete job completed, but its result names no backup owners, so this command deleted no backup file")
 	}
-	if err := r.deleteOwners(ctx, list, serviceDeleteTrigger, "service"); err != nil {
+	if err := r.deleteOwners(ctx, list, serviceDeleteTrigger, "service", movedSignIn(followErr)); err != nil {
 		return err
 	}
 	return followErr

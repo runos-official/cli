@@ -34,6 +34,7 @@ type Conductor struct {
 	mu       sync.Mutex
 	requests []Request
 	answers  map[string][]answer
+	hooks    []hook
 }
 
 // New starts a fake Conductor and stops it when the test ends. It serves the manifest of
@@ -78,7 +79,11 @@ func (c *Conductor) serve(w http.ResponseWriter, r *http.Request) {
 			c.answers[key] = queue[1:]
 		}
 	}
+	due := c.takeHooks(r.Method, r.URL.Path)
 	c.mu.Unlock()
+	for _, action := range due {
+		action()
+	}
 
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(next.status)
