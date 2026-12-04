@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"io"
 	"strings"
 	"testing"
 
@@ -27,6 +28,9 @@ func TestMCPOneConfirmationCoversOneSignIn(t *testing.T) {
 	for _, s := range backupfixture.SignInScenarios() {
 		t.Run(s.Name, func(t *testing.T) {
 			prepared := s.Prepare(t)
+			previous := watchReport
+			watchReport = func(report io.Writer) io.Writer { return prepared.Report(s, report) }
+			t.Cleanup(func() { watchReport = previous })
 			e := NewCommandExecutor(backupfixture.Manifest(), prepared.Conductor.URL)
 			result, err := e.Execute(calls[s.Kind].tool, calls[s.Kind].args())
 			s.Check(t, prepared, toolText(result, err), err != nil)

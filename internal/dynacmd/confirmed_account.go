@@ -23,10 +23,11 @@ import (
 // AccountMovedError says that the saved account or API address is no longer the one of the
 // confirmed request, so the request that met it was not sent.
 type AccountMovedError struct {
-	// Account and API are those of the confirmed request.
-	Account, API string
-	// NowAccount and NowAPI are those of the saved sign-in.
-	NowAccount, NowAPI string
+	// account and api are those of the confirmed request.
+	account, api string
+	// nowAccount and nowAPI are those of the saved sign-in. Both addresses are the full saved
+	// values, which can hold a credential: print them through shownAddress only.
+	nowAccount, nowAPI string
 }
 
 // Error gives the sentence of the change in the form of a Go error.
@@ -36,29 +37,33 @@ func (e *AccountMovedError) Error() string {
 }
 
 func (e *AccountMovedError) sentence() string {
-	now := output.Printable(e.NowAccount)
+	now := output.Printable(e.nowAccount)
 	if now == "" {
 		now = "not set"
 	}
-	if e.NowAccount == e.Account {
-		return fmt.Sprintf("The saved API address changed to %s while this command ran. The confirmation was for account %s at %s.",
-			output.Printable(e.NowAPI), output.Printable(e.Account), output.Printable(e.API))
+	if e.nowAccount == e.account {
+		text := fmt.Sprintf("The saved API address changed to %s while this command ran. The confirmation was for account %s at %s.",
+			shownAddress(e.nowAPI), output.Printable(e.account), shownAddress(e.api))
+		if shownAddress(e.nowAPI) == shownAddress(e.api) {
+			text += " The two addresses differ in a part that is not shown, such as a credential."
+		}
+		return text
 	}
 	text := fmt.Sprintf("The saved account changed to %s while this command ran. The confirmation was for account %s.",
-		now, output.Printable(e.Account))
-	if e.NowAPI != e.API {
-		text += fmt.Sprintf(" The saved API address changed too. The confirmed request went to %s.", output.Printable(e.API))
+		now, output.Printable(e.account))
+	if e.nowAPI != e.api {
+		text += fmt.Sprintf(" The saved API address changed too. The confirmed request went to %s.", shownAddress(e.api))
 	}
 	return text
 }
 
 // wayBack is what a person does before a command can reach the confirmed account again.
 func (e *AccountMovedError) wayBack() string {
-	account := "switch to account " + output.Printable(e.Account)
-	if e.NowAPI == e.API {
+	account := "switch to account " + output.Printable(e.account)
+	if e.nowAPI == e.api {
 		return account
 	}
-	return account + " at API address " + output.Printable(e.API)
+	return account + " at API address " + shownAddress(e.api)
 }
 
 func movedSignIn(err error) *AccountMovedError {
@@ -85,7 +90,7 @@ func (d Destination) StillSaved(cfg *config.Config) error {
 	if account == d.accountID && apiURL == d.apiURL {
 		return nil
 	}
-	return &AccountMovedError{Account: d.accountID, API: d.apiURL, NowAccount: account, NowAPI: apiURL}
+	return &AccountMovedError{account: d.accountID, api: d.apiURL, nowAccount: account, nowAPI: apiURL}
 }
 
 // confirmSend refuses a call that moved while its question was open, then records where a
@@ -128,12 +133,12 @@ func (r BackupReporter) movedNow() *AccountMovedError {
 
 // follow follows a job. A follow of a confirmation starts only with the confirmed sign-in.
 // When the follow fails and the saved sign-in moved meanwhile, the error says so too, because
-// the move explains a job that cannot be read.
+// the move explains a job that cannot be read. That error names no address of a request.
 func (r BackupReporter) follow(ctx context.Context, jobID string) (*jobs.JobStatus, error) {
 	job, err := jobs.FollowJobToWriterIf(ctx, jobID, r.Out, r.Confirmed.StillSaved)
 	if err != nil && movedSignIn(err) == nil {
 		if moved := r.movedNow(); moved != nil {
-			err = fmt.Errorf("%w. %w", err, moved)
+			err = fmt.Errorf("%w. %w", withoutRequestAddress(err), moved)
 		}
 	}
 	return job, err
@@ -167,7 +172,7 @@ func (r BackupReporter) stopOwners(moved *AccountMovedError, unsent []output.Bac
 // following. The delete itself went to the confirmed account.
 func (r BackupReporter) printUnfollowed(moved *AccountMovedError, accepted acceptedDelete, integrationID string) {
 	fmt.Fprintf(r.Out, "%s The delete of backup files was sent to account %s before the change, and this command did not follow its job to the end.\nBefore you run a command below, %s.\n",
-		moved.sentence(), output.Printable(moved.Account), moved.wayBack())
+		moved.sentence(), output.Printable(moved.account), moved.wayBack())
 	r.printAccepted(accepted, integrationID)
 }
 

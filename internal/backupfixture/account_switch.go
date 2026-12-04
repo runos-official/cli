@@ -1,6 +1,8 @@
 package backupfixture
 
 import (
+	"bytes"
+	"io"
 	"net/http"
 	"slices"
 	"strings"
@@ -42,7 +44,18 @@ const (
 	switchBack   = "switch to account " + AccountID
 	// offered starts the line of a delete command that the owner list offers.
 	offered = "    delete: "
+
+	// loopback starts the address of every fake, and of nothing that holds a credential.
+	loopback = "http://127.0.0.1:"
 )
+
+// urlCredentials are the parts of the API addresses with credentials that no report holds.
+var urlCredentials = []string{"confirmed-user", "confirmed-secret", "current-user", "current-secret"}
+
+// withCredential is address with a user and a password in front of its host.
+func withCredential(address, name string) string {
+	return strings.Replace(address, "://", "://"+name+"-user:"+name+"-secret@", 1)
+}
 
 func followed(jobID string) []string {
 	return []string{"GET /jobs/" + jobID, "GET /jobs/" + jobID + "/workitems"}
@@ -76,8 +89,23 @@ type Scenario struct {
 	EnvAccount bool
 	// LostJob makes the follow of the owner delete job fail: the job is not found.
 	LostJob bool
+	// LostDeleteJob makes the follow of the first delete by owner fail: the job is not found.
+	LostDeleteJob bool
+	// LostWorkItems makes the first read of the work items of that job fail, after the job
+	// itself was read in its final state.
+	LostWorkItems bool
 	// TwoPages gives the first deletion a second page of results.
 	TwoPages bool
+	// SwitchBack saves the confirmed sign-in again as soon as the report first names the
+	// change, as a second shell that switches back does.
+	SwitchBack bool
+	// URLCredentials puts a user and a password into the confirmed and into the new API
+	// address.
+	URLCredentials bool
+	// AndAPI changes the API address together with the account.
+	AndAPI bool
+	// OnlyCredential changes nothing but the credential inside the API address.
+	OnlyCredential bool
 	// Requests are all the requests that the account of the confirmation receives, in order.
 	Requests []string
 	// Holds and Lacks are texts of the report together with the error.
@@ -149,6 +177,49 @@ func SignInScenarios() []Scenario {
 			Requests: directAll,
 			Holds:    []string{movedAccount, "The rest of the results were not read", switchBack}},
 
+		// A change that the client saw stays seen: a switch back lets no later delete go out.
+		{Name: "switched back: after the follow of the first delete was refused", Kind: ClusterDeleteKind, SwitchBack: true,
+			SwitchAt: "POST " + DeletePath, Requests: sequence(sentCluster, postClusterOwner), Fails: true, Lacks: []string{keptCluster},
+			Holds: []string{movedAccount, noFurther, keptService, "1 of 2 backup deletes were not sent", "1 sent delete did not complete"}},
+		{Name: "switched back: after the read of the first deletion was refused", Kind: ClusterDeleteKind, SwitchBack: true,
+			SwitchAt: "GET /jobs/" + DeleteJobID,
+			Requests: sequence(sentCluster, postClusterOwner, followed(DeleteJobID)), Fails: true, Lacks: []string{keptCluster},
+			Holds: []string{movedAccount, "the deletion was not read", noFurther, keptService, "1 of 2 backup deletes were not sent"}},
+		{Name: "switched back: after a later page was refused", Kind: ClusterDeleteKind, SwitchBack: true, TwoPages: true,
+			SwitchAt: firstRead, Requests: sequence(sentCluster, postClusterOwner, followed(DeleteJobID), read("del-1")), Fails: true,
+			Holds: []string{movedAccount, "The rest of the results were not read", noFurther, keptService, "1 of 2 backup deletes were not sent"}},
+		{Name: "switched back: after a follow that failed", Kind: ClusterDeleteKind, SwitchBack: true, LostDeleteJob: true,
+			SwitchAt: "GET /jobs/" + DeleteJobID, Requests: sequence(sentCluster, postClusterOwner, "GET /jobs/"+DeleteJobID), Fails: true,
+			Holds: []string{movedAccount, noFurther, keptService, "1 of 2 backup deletes were not sent", "1 sent delete did not complete"}},
+		{Name: "switched back: after a follow that failed on a finished job", Kind: ClusterDeleteKind, SwitchBack: true, LostWorkItems: true,
+			SwitchAt: "GET /jobs/" + DeleteJobID + "/workitems",
+			Requests: sequence(sentCluster, postClusterOwner, followed(DeleteJobID)), Fails: true, Lacks: []string{keptCluster},
+			Holds: []string{movedAccount, noFurther, keptService, "1 of 2 backup deletes were not sent"}},
+		{Name: "account: during the follow of the last delete by owner", Kind: ClusterDeleteKind,
+			SwitchAt: "GET /jobs/" + SecondJobID,
+			Requests: sequence(sentCluster, postClusterOwner, followed(DeleteJobID), read("del-1"), postServiceOwner, followed(SecondJobID)),
+			Lacks:    []string{noFurther}, Holds: []string{movedAccount, "the deletion was not read"}},
+
+		// No report holds a credential of an API address.
+		{Name: "URL credentials: address changed during the cluster delete", Kind: ClusterDeleteKind, ToOtherAPI: true,
+			URLCredentials: true, SwitchAt: switchOnCluster, Requests: sequence(sentCluster), Fails: true, Lacks: urlCredentials,
+			Holds: []string{movedAddress + loopback, "The confirmation was for account " + AccountID + " at " + loopback,
+				switchBack + " at API address " + loopback, noFurther, keptService}},
+		{Name: "URL credentials: address changed before the first poll of a service delete", Kind: ServiceDeleteKind, ToOtherAPI: true,
+			URLCredentials: true, SwitchAt: switchOnService, Requests: sequence(sentService), Fails: true, Lacks: urlCredentials,
+			Holds: []string{movedAddress + loopback, "The confirmation was for account " + AccountID + " at " + loopback,
+				"did not follow delete job " + ServiceJobID, switchBack + " at API address " + loopback}},
+		{Name: "URL credentials: address changed before the first poll of a backup delete", Kind: BackupDeleteKind, ToOtherAPI: true,
+			URLCredentials: true, SwitchAt: "POST " + DeletePath, Requests: sequence(postDirect), Fails: true, Lacks: urlCredentials,
+			Holds: []string{movedAddress + loopback, "was sent to account " + AccountID, switchBack + " at API address " + loopback}},
+		{Name: "URL credentials: account and address changed", Kind: ClusterDeleteKind, AndAPI: true,
+			URLCredentials: true, SwitchAt: switchOnCluster, Requests: sequence(sentCluster), Fails: true, Lacks: urlCredentials,
+			Holds: []string{movedAccount, "The saved API address changed too. The confirmed request went to " + loopback,
+				switchBack + " at API address " + loopback}},
+		{Name: "URL credentials: only the credential changed", Kind: ClusterDeleteKind, OnlyCredential: true,
+			URLCredentials: true, SwitchAt: switchOnCluster, Requests: sequence(sentCluster), Fails: true, Lacks: urlCredentials,
+			Holds: []string{movedAddress + loopback, "differ in a part that is not shown", noFurther}},
+
 		{Name: "API address: during the cluster delete", Kind: ClusterDeleteKind, ToOtherAPI: true, SwitchAt: switchOnCluster,
 			Requests: sequence(sentCluster), Fails: true, Lacks: []string{offered},
 			Holds: []string{movedAddress, noFurther, keptCluster, keptService}},
@@ -166,6 +237,31 @@ type SignInRun struct {
 	// Conductor is the API of the confirmed call, and Other the API that a second shell can
 	// switch to.
 	Conductor, Other *Conductor
+	// switchBack saves the confirmed sign-in again.
+	switchBack func()
+}
+
+// Report returns the writer for the report of the run: w, behind the second shell of a
+// scenario that switches back.
+func (r SignInRun) Report(s Scenario, w io.Writer) io.Writer {
+	if !s.SwitchBack {
+		return w
+	}
+	return &switchingBack{w: w, switchBack: r.switchBack}
+}
+
+type switchingBack struct {
+	w          io.Writer
+	switchBack func()
+	done       bool
+}
+
+func (s *switchingBack) Write(p []byte) (int, error) {
+	if !s.done && bytes.Contains(p, []byte("The saved account changed to")) {
+		s.done = true
+		s.switchBack()
+	}
+	return s.w.Write(p)
 }
 
 // Prepare starts the fakes of a scenario, signs the test in and arms the change of the saved
@@ -175,6 +271,10 @@ func (s Scenario) Prepare(t *testing.T) SignInRun {
 	other := New(t)
 	c := New(t)
 	home := c.SetupSwitchableHome(t)
+	if s.URLCredentials {
+		c.URL, other.URL = withCredential(c.URL, "confirmed"), withCredential(other.URL, "current")
+		SaveSignIn(t, home, AccountID, c.URL)
+	}
 	if s.EnvAccount {
 		t.Setenv("RUNOS_ACCOUNT_ID", AccountID)
 	}
@@ -192,7 +292,12 @@ func (s Scenario) Prepare(t *testing.T) SignInRun {
 		c.On(http.MethodDelete, clusterDeletePath, http.StatusOK, BackupOwnersResult(t, true, nil, ClusterOwner(), ServiceOwner()))
 		c.Accept("del-1", DeleteJobID)
 		c.Accept("del-2", SecondJobID)
-		c.DeletionJob(t, DeleteJobID, "completed", first)
+		if s.LostWorkItems {
+			c.On(http.MethodGet, "/jobs/"+DeleteJobID+"/workitems", http.StatusInternalServerError, `{"error":"unavailable"}`)
+		}
+		if !s.LostDeleteJob {
+			c.DeletionJob(t, DeleteJobID, "completed", first)
+		}
 		c.DeletionJob(t, SecondJobID, "completed", second)
 	case ServiceDeleteKind:
 		c.On(http.MethodDelete, serviceDeletePath, http.StatusOK, `{"jobId":"`+ServiceJobID+`"}`)
@@ -209,12 +314,18 @@ func (s Scenario) Prepare(t *testing.T) SignInRun {
 	if s.SwitchAt != "" {
 		method, path, _ := strings.Cut(s.SwitchAt, " ")
 		account, apiURL := OtherAccountID, c.URL
-		if s.ToOtherAPI {
+		switch {
+		case s.ToOtherAPI:
 			account, apiURL = AccountID, other.URL
+		case s.AndAPI:
+			apiURL = other.URL
+		case s.OnlyCredential:
+			account, apiURL = AccountID, strings.Replace(c.URL, "confirmed-secret", "current-secret", 1)
 		}
 		c.When(method, path, func() { SaveSignIn(t, home, account, apiURL) })
 	}
-	return SignInRun{Conductor: c, Other: other}
+	confirmedURL := c.URL
+	return SignInRun{Conductor: c, Other: other, switchBack: func() { SaveSignIn(t, home, AccountID, confirmedURL) }}
 }
 
 // Check judges a finished run. text is the whole report together with the error, and failed

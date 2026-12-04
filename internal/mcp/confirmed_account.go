@@ -2,11 +2,16 @@ package mcp
 
 import (
 	"fmt"
+	"io"
 
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/dynacmd"
 	"github.com/runos-official/cli/internal/manifest"
 )
+
+// watchReport lets a test act while the report of a completed delete is written, between two
+// steps of the client. A var so that a test can replace it; production code never does.
+var watchReport = func(report io.Writer) io.Writer { return report }
 
 // signIn reads the saved config of one request and resolves its token. A request of a
 // confirmation is refused with a dynacmd.AccountMovedError when the saved sign-in left

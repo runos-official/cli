@@ -56,7 +56,7 @@ func (e *CommandExecutor) completeBackupDelete(cmdDef manifest.Command, args map
 	ctx, cancel := context.WithTimeout(context.Background(), backupWaitLimit)
 	defer cancel()
 	var report bytes.Buffer
-	reporter := dynacmd.BackupReporter{Manifest: e.manifest, Surface: mcpBackupSurface{e}, Out: &report, Confirmed: sent}
+	reporter := dynacmd.BackupReporter{Manifest: e.manifest, Surface: mcpBackupSurface{e}, Out: watchReport(&report), Confirmed: sent}
 	err := reporter.Complete(ctx, args, body)
 	text := result + "\n\n" + report.String()
 	if err != nil {

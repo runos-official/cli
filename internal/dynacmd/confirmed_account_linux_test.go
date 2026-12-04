@@ -13,7 +13,8 @@ import (
 // the confirmed owner delete is sent.
 func TestAnsweredOwnerDeleteKeepsItsSignIn(t *testing.T) {
 	for _, s := range backupfixture.SignInScenarios() {
-		if s.Kind != backupfixture.ClusterDeleteKind {
+		// A scenario that switches back needs a writer for the report, which --json sends to stderr.
+		if s.Kind != backupfixture.ClusterDeleteKind || s.SwitchBack {
 			continue
 		}
 		t.Run(s.Name, func(t *testing.T) {
