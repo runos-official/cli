@@ -41,13 +41,9 @@ func NewCommandExecutor(m *manifest.Manifest, baseURL string) *CommandExecutor {
 	}
 }
 
-// Execute runs a tool by name, mapping it to the corresponding manifest command and making the API request.
-func (e *CommandExecutor) Execute(toolName string, args map[string]any) (string, error) {
-	cmdDef := manifestCommandForTool(e.manifest, toolName)
-	if cmdDef == nil {
-		return "", fmt.Errorf("unknown command: %s", toolName)
-	}
-
+// call sends the one API request of a manifest command and returns the response. confirmed
+// and sent are those of signIn.
+func (e *CommandExecutor) call(cmdDef *manifest.Command, args map[string]any, confirmed dynacmd.Destination, sent *dynacmd.Destination) (string, error) {
 	// Story 347 M6 (finding 1440): refuse a bearer-secret-shaped grant
 	// subject before the endpoint or the body is built, over the raw
 	// args. internal/mcp builds its own request body (buildBody) and
@@ -60,25 +56,20 @@ func (e *CommandExecutor) Execute(toolName string, args map[string]any) (string,
 		return "", err
 	}
 
+	// The cluster is judged before the confirmation, because a call with no
+	// valid cluster has no target to confirm, and before any request
+	// (cluster_arg.go). cid is "" when the call names none.
+	cid, err := resolveClusterArg(args, manifestClusterRule(*cmdDef, args))
+	if err != nil {
+		return "", err
+	}
+
 	// Destructive parity with the CLI's --yes (A14). `confirm` is a
 	// tool-schema argument, not a manifest field, so it is read here and
 	// never reaches the wire: buildBody and the query builder both
 	// iterate the manifest's own fields.
 	if err := refuseUnconfirmedDestructive(*cmdDef, args); err != nil {
 		return "", err
-	}
-
-	// Extract cid from args if provided (will be used in endpoint building)
-	// cid can be in format "xyz" or "xyz (Cluster Name)" - extract short ID before space.
-	// Mirror the stripped value back into args so any body-field path that reads
-	// args["cid"] (e.g. account-scoped POSTs like cluster-domains/add where cid is a
-	// body field, not a path segment) sees the canonical short id, not the display
-	// label. Without this, conductor received "mycluster2 (Cluster-2 mycluster2)" as cid in the
-	// POST body and failed downstream lookups on the bogus id. Regression: I16-C.
-	cid, _ := args["cid"].(string)
-	cid = extractCID(cid)
-	if _, ok := args["cid"]; ok {
-		args["cid"] = cid
 	}
 
 	// `cluster-domains show --id runos` targets the synthetic per-cluster
@@ -95,19 +86,13 @@ func (e *CommandExecutor) Execute(toolName string, args map[string]any) (string,
 		}
 	}
 
-	// Get auth token
-	cfg, err := config.Load()
+	cfg, token, err := e.signIn(*cmdDef, confirmed, sent)
 	if err != nil {
-		return "", fmt.Errorf("failed to load config: %w", err)
-	}
-
-	token, err := e.getAuthToken(cfg)
-	if err != nil {
-		return "", fmt.Errorf("authentication required: run 'runos login' first")
+		return "", err
 	}
 
 	// Build endpoint URL with explicit cid if provided
-	endpoint, err := e.buildEndpointWithCID(cmdDef.Endpoint, args, cmdDef, cid)
+	endpoint, err := e.buildEndpointWithCID(cmdDef.Endpoint, args, cmdDef, cfg, cid)
 	if err != nil {
 		return "", err
 	}
@@ -237,14 +222,10 @@ func (e *CommandExecutor) getAuthToken(cfg *config.Config) (string, error) {
 	return auth.ResolveToken(cfg)
 }
 
-func (e *CommandExecutor) buildEndpointWithCID(endpoint string, args map[string]any, cmdDef *manifest.Command, cid string) (string, error) {
+// buildEndpointWithCID builds the request URL. cfg is the config that also signs the request,
+// so the account in the path and the credential come from one read.
+func (e *CommandExecutor) buildEndpointWithCID(endpoint string, args map[string]any, cmdDef *manifest.Command, cfg *config.Config, cid string) (string, error) {
 	result := endpoint
-
-	// Load config for account ID and default cluster ID
-	cfg, err := config.Load()
-	if err != nil {
-		return "", fmt.Errorf("failed to load config: %w", err)
-	}
 
 	// Substitute :aid with account ID. GetAccountID() prefers the
 	// RUNOS_ACCOUNT_ID env var so headless CI runs without a config
@@ -548,16 +529,4 @@ func appendMergeQuery(endpoint string) string {
 		return endpoint + "&merge=true"
 	}
 	return endpoint + "?merge=true"
-}
-
-// extractCID extracts the short cluster ID from a string that may be in
-// format "xyz (Cluster Name)". Returns the part before the first space.
-func extractCID(cid string) string {
-	if cid == "" {
-		return ""
-	}
-	if idx := strings.IndexByte(cid, ' '); idx > 0 {
-		return cid[:idx]
-	}
-	return cid
 }

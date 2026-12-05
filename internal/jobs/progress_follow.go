@@ -100,10 +100,9 @@ func followProgressFrom(ctx context.Context, svc *Service, jobID string, w io.Wr
 //     from a VCS deploy), so there is no real value to forward; a
 //     general-route-served follow's Type instead comes verbatim from
 //     Conductor.
-//   - Status can be "timed_out", a DeploymentProgress state the
-//     general route's JobStatus never published (JobStatus.IsTerminal
-//     does not recognise it). A consumer that switches on `.status`
-//     sees this one new member only for a progress-served follow.
+//   - Status can be "timed_out", which the progress contract publishes
+//     as a state of its own. A consumer that switches on `.status`
+//     must handle it.
 //
 // The mapping is also lossy in shape, not only value: there is no
 // work-item list, no per-item log, no teardown block, because the

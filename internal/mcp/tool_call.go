@@ -55,6 +55,18 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 		}
 		params.Arguments["version"] = version.Version
 		params.Arguments["os"] = runtime.GOOS
+		// A cid that names no cluster is a fault of this call, not a failed
+		// bootstrap: marking it failed would open the gate below.
+		if _, refusal := resolveClusterArg(params.Arguments, clusterRule{}); refusal != nil {
+			return &Response{
+				JSONRPC: "2.0",
+				ID:      req.ID,
+				Result: CallToolResult{
+					Content: []ContentBlock{{Type: "text", Text: refusal.Error()}},
+					IsError: true,
+				},
+			}
+		}
 		result, err := s.executor.Execute(params.Name, params.Arguments)
 		if err != nil {
 			// An attempt that failed is what downgrades the gate below. The
@@ -183,8 +195,11 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 	var result string
 	var err error
 
-	// Special handling for deploy (calls runos deploy subprocess)
-	if params.Name == "deploy" {
+	// A static tool judges cid here, before it starts a subprocess. Special
+	// handling for deploy (calls runos deploy subprocess) follows.
+	if refusal := s.refuseStaticClusterArg(params.Name, params.Arguments); refusal != nil {
+		err = refusal
+	} else if params.Name == "deploy" {
 		result, err = s.handleDeploy(params.Arguments)
 	} else if isManifestUpdateTool(params.Name) {
 		var changed bool

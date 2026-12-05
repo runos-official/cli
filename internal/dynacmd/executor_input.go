@@ -37,6 +37,10 @@ func (e *Executor) executeWithInput(cmdDef manifest.Command, positionalArgs []st
 	if err != nil {
 		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
+	// Before the token: to resolve it can refresh a sign-in and write the config.
+	if err := options.confirmed.StillSaved(cfg); err != nil {
+		return nil, err
+	}
 	token, err := e.getAuthToken(cfg)
 	if err != nil {
 		return nil, fmt.Errorf("authentication required: run 'runos login' first (%w)", err)

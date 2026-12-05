@@ -87,6 +87,8 @@ func unflattenBody(body map[string]any) map[string]any {
 
 type requestOptions struct {
 	includeEmptyJSONObject bool
+	// confirmed is the confirmation that the request belongs to. The zero value binds nothing.
+	confirmed Destination
 }
 
 // headerFieldNames returns the names of cmdDef's input fields declared

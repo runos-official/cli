@@ -27,7 +27,12 @@ Example:
 With --json, the human-readable progress lines route to stderr and a
 single JSON envelope describing the terminal job status emits on stdout
 when the job finishes, so CI pipelines can pipe stdout into jq while
-still observing progress via stderr.`,
+still observing progress via stderr.
+
+For a job that deletes backup files, the follow reads the deletion and
+prints every file with its outcome. It fails when a file remains. For a
+service delete that asked for its backup files, the follow prints the
+delete command of each backup owner and sends no delete.`,
 	Args:         cobra.ExactArgs(1),
 	SilenceUsage: true,
 	RunE:         runFollow,
@@ -68,6 +73,7 @@ func runFollow(cmd *cobra.Command, args []string) error {
 	// The one follow rule (story 491): the progress endpoint first, and
 	// the general follow only when its first read answers 404 or 403.
 	terminal, followErr := jobs.FollowJobProgressFirst(ctx, svc, jobID, followWriter)
+	followErr = reportFollowedBackups(terminal, jobID, followErr, followWriter)
 
 	if !jsonOutput {
 		return followErr

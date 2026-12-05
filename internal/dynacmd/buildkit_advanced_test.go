@@ -163,8 +163,8 @@ func TestBuildKitAdvancedFlagSynthesis(t *testing.T) {
 func TestBuildKitAdvancedFollowAndFileGates(t *testing.T) {
 	cmd := buildKitSetAdvancedConfigsCommand()
 
-	if !hasJobIdOutput(cmd) {
-		t.Error("hasJobIdOutput = false; --follow would not be wired despite the jobId output")
+	if !AnswersJob(cmd) {
+		t.Error("AnswersJob = false; --follow would not be wired despite the jobId output")
 	}
 	if cmd.Input == nil {
 		t.Error("Input is nil; -f/--file would not be registered")

@@ -138,7 +138,7 @@ type Builder struct {
 func NewBuilder(m *manifest.Manifest, executor *Executor) *Builder {
 	return &Builder{
 		manifest:     m,
-		executor:     executor,
+		executor:     executor.withManifest(m),
 		existingCmds: make(map[string]*cobra.Command),
 	}
 }
@@ -287,7 +287,7 @@ func (b *Builder) buildLeafCommand(name string, cmdDef manifest.Command) *cobra.
 		// characters on VM commands and made `runos vms --help` unreadable
 		// (A12). Long, below, keeps all of it.
 		Short: firstSentence(cmdDef.Description),
-		Long:  buildLongDescription(cmdDef),
+		Long:  longHelp(cmdDef),
 		// SilenceUsage on runtime errors: the user got far enough to dispatch,
 		// so the long usage block is noise. Without this, every API error
 		// (404, 409 dependents refusal, etc.) printed the full --help text
@@ -368,8 +368,8 @@ func (b *Builder) buildLeafCommand(name string, cmdDef manifest.Command) *cobra.
 				// `-f body.yaml` is the third way to supply a required
 				// positional field (alongside the positional slot and the
 				// `--<name>` flag). When the body file carries the field,
-				// the executor already prefers it for endpoint substitution
-				// (see executor.buildEndpoint), so the missing-arg check
+				// the executor uses it for the endpoint (buildEndpoint, and
+				// resolveClusterTarget for cid), so the missing-arg check
 				// must honour it too. Closes I6-D.
 				bodyFilePath, _ := c.Flags().GetString("file")
 				// Pre-validate the -f path so a typoed/unreadable file
@@ -518,6 +518,7 @@ func (b *Builder) buildLeafCommand(name string, cmdDef manifest.Command) *cobra.
 	if extras := extraFieldsFor(cmdDef.Command); len(extras) > 0 {
 		addFieldFlags(cmd, extras, cmdDef.Command)
 	}
+	addDeleteBackupsFlagHelp(cmd, cmdDef)
 
 	// Register -f / --file on every dynacmd command for uniform surface.
 	// Pre-I24-G the flag was gated on `hasNonPositionalInput` to avoid
@@ -621,7 +622,7 @@ func (b *Builder) buildLeafCommand(name string, cmdDef manifest.Command) *cobra.
 	cmd.Flags().BoolP("json", "j", false, "Output as JSON")
 
 	// Add --follow flag for commands that return jobs (detected by jobId in output)
-	if hasJobIdOutput(cmdDef) {
+	if AnswersJob(cmdDef) {
 		cmd.Flags().Bool("follow", false, "Follow job progress until completion")
 	}
 	// I14-E + I17-F: pod-logs readers (apps/logs and every
@@ -1348,16 +1349,4 @@ func showEnumOptions(cmd *cobra.Command, field manifest.Field) error {
 	}
 	fmt.Printf("\nUsage: %s <%s>\n", cmd.CommandPath(), field.Name)
 	return nil
-}
-
-func hasJobIdOutput(cmdDef manifest.Command) bool {
-	if cmdDef.Output == nil {
-		return false
-	}
-	for _, field := range cmdDef.Output.Fields {
-		if field.Name == "jobId" {
-			return true
-		}
-	}
-	return false
 }

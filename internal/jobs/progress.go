@@ -40,10 +40,8 @@ type ProgressStage struct {
 	Message    string  `json:"message"`
 }
 
-// progressTerminalStates mirrors the published state enum's terminal
-// members. Unlike JobStatus.IsTerminal, this also recognises
-// "timed_out", which the deployment-progress contract publishes as a
-// distinct terminal state.
+// isProgressTerminalState mirrors the published state enum's terminal
+// members, the same four that JobStatus.IsTerminal knows.
 func isProgressTerminalState(state string) bool {
 	switch state {
 	case "completed", "failed", "cancelled", "timed_out":

@@ -128,11 +128,12 @@ type WorkItemsResponse struct {
 	HasMore   bool       `json:"hasMore"`
 }
 
-// IsTerminal reports whether the job has reached a final state (completed or failed).
+// IsTerminal reports whether the job has reached a final state.
 func (j *JobStatus) IsTerminal() bool {
 	// A cancel is final on the server (conductor FCR 788): a step that finishes later keeps it
-	// cancelled, so a follow that kept polling would wait out its whole timeout.
-	return j.Status == "completed" || j.Status == "failed" || j.Status == "cancelled"
+	// cancelled, so a follow that kept polling would wait out its whole timeout. A timed out
+	// job is final for the same reason.
+	return j.Status == "completed" || j.Status == "failed" || j.Status == "cancelled" || j.Status == "timed_out"
 }
 
 // WorkItemLog is one log line emitted by an in-flight work item. Used by

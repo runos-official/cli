@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"net/http"
 	"net/url"
@@ -17,7 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"sync"
 	"time"
 	"unicode"
 
@@ -27,18 +25,18 @@ import (
 	"github.com/runos-official/cli/internal/apps"
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
-	"github.com/runos-official/cli/internal/jobs"
 	"github.com/runos-official/cli/internal/manifest"
 	"github.com/runos-official/cli/internal/output"
 
 	"github.com/spf13/cobra"
-	"gopkg.in/yaml.v3"
 )
 
 // Executor executes commands by calling the API
 type Executor struct {
 	baseURL    string
 	httpClient *http.Client
+	// manifest is the command list that the builder built from, or nil.
+	manifest *manifest.Manifest
 }
 
 // NewExecutor creates a new command executor.
@@ -214,27 +212,16 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 		return wrapPreNetwork(fmt.Errorf("authentication required: run 'runos login' first (%w)", err))
 	}
 
-	// Get cluster ID. Four sources in priority order, top wins:
-	//   1. --cid flag (explicit override).
-	//   2. positional [cid] arg, when the command's manifest declares cid
-	//      as a positional field (e.g. clusters/show). Without this, a
-	//      user typing `runos clusters show notreal` had the typo
-	//      silently swallowed and the default cluster's data returned
-	//      with exit 0. Regression target: I7-C / I7-D.
-	//   3. CLI config default (`runos config set cid <id>`).
-	//   4. (no source) -> buildEndpoint errors with "cluster ID required".
-	cid, _ := cmd.Flags().GetString("cid")
-	if cid == "" {
-		cid = positionalArgForField(args, cmdDef, "cid")
-	}
-	if cid == "" {
-		cid = cfg.GetDefaultClusterID()
-	}
-
 	// Collect input
-	body, err := e.collectInput(cmd, args, cmdDef)
+	body, err := collectInput(cmd, args, cmdDef)
 	if err != nil {
 		return wrapPreNetwork(fmt.Errorf("failed to collect input: %w", err))
+	}
+
+	// The cluster is read after the input, because the -f body file can name it.
+	cid := resolveClusterTarget(cmd, cmdDef, args, body, cfg).id
+	if err := e.confirmSend(cmd, cmdDef, cfg, cid); err != nil {
+		return wrapPreNetwork(err)
 	}
 
 	// `user/permissions` keys on the caller's own Firebase uid (the
@@ -287,7 +274,7 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 	// 400, which trips LLM/CI retries on what is really a typo. Empty
 	// cid is the account-scoped case and is checked separately by
 	// buildEndpoint when the endpoint declares `:cid`.
-	if err := validateClusterIDShape(cid); err != nil {
+	if err := ValidateClusterIDShape(cid); err != nil {
 		return wrapPreNetwork(err)
 	}
 
@@ -500,8 +487,13 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 		respBody = stripAdvisoryWarnings(respBody)
 	}
 
+	// An owner delete that asked for its backup files goes on to delete them.
+	if handled, err := e.finishOwnerAnswer(cmd, cmdDef, body, respBody, jsonOutput); handled {
+		return err
+	}
+
 	// Handle --follow flag for commands that return jobs (detected by jobId in output)
-	if hasJobIdOutput(cmdDef) {
+	if AnswersJob(cmdDef) {
 		follow, _ := cmd.Flags().GetBool("follow")
 		// Only follow when the response actually carries a jobId. Some commands
 		// are conditionally async: e.g. `nodes/delete` returns a jobId only with
@@ -516,7 +508,7 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 			if err := renderFollowResponse(cmdDef, respBody, jsonOutput); err != nil {
 				return err
 			}
-			return e.followJob(respBody, followProgressWriter(cmd, jsonOutput))
+			return e.followResponse(cmd, body, respBody, jsonOutput)
 		}
 	}
 
@@ -587,6 +579,7 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 	if err != nil {
 		return err
 	}
+	e.printAfterRender(cmd, args, cmdDef, body, respBody, jsonOutput)
 
 	// I14-E + I17-F: pod-logs readers (apps/logs and
 	// services/<type>/{id}/logs) with `--follow` poll every 2s and
@@ -1049,69 +1042,6 @@ func logEntryKey(it map[string]any) string {
 	return ts + "\x00" + pod + "\x00" + ctr + "\x00" + msg
 }
 
-// responseHasJobID reports whether a response body carries a non-empty jobId, so
-// --follow only engages on genuinely async responses. Some commands are
-// conditionally async (e.g. nodes/delete returns a jobId only with
-// --delete-cloud-instance) and otherwise return a synchronous result with no
-// job; following those would fail on a missing jobId for a call that succeeded.
-func responseHasJobID(respBody []byte) bool {
-	var r map[string]any
-	if err := json.Unmarshal(respBody, &r); err != nil {
-		return false
-	}
-	id, ok := r["jobId"].(string)
-	return ok && id != ""
-}
-
-// followProgressWriter picks where `--follow` progress lines go.
-//
-// Text mode: stdout. The progress IS the output of a followed command, so
-// sending it to stderr made `runos vms create --follow > log` write an
-// empty log and put the only useful text on the terminal (review 2 item
-// 17). JSON mode: stderr, so stdout stays one parseable document for a
-// caller piping into jq (goal 19 A3 / B11).
-func followProgressWriter(cmd *cobra.Command, jsonOutput bool) io.Writer {
-	if jsonOutput {
-		return cmd.ErrOrStderr()
-	}
-	return cmd.OutOrStdout()
-}
-
-// followJob polls the job named in respBody until it terminates,
-// writing one progress line per state change to progress.
-//
-// progress is a parameter rather than os.Stdout because the destination
-// depends on the output mode; see followProgressWriter.
-func (e *Executor) followJob(respBody []byte, progress io.Writer) error {
-	// Extract jobId from response
-	var response map[string]any
-	if err := json.Unmarshal(respBody, &response); err != nil {
-		return fmt.Errorf("failed to parse response: %w", err)
-	}
-
-	jobID, ok := response["jobId"].(string)
-	if !ok {
-		return fmt.Errorf("response does not contain jobId")
-	}
-
-	return jobs.FollowJobToWriter(jobID, progress)
-}
-
-// renderFollowResponse prints the dispatch response before `--follow`
-// starts polling.
-//
-// Pre-fix the follow branch returned straight into the poll loop, so the
-// response body was never rendered at all. Every id an async create
-// returns (vmid, sid, gid, imgid) was lost, and `--json` was silently
-// ignored: the caller got progress text on stdout and nothing to parse.
-// Regression target: goal 19 A3 / goal 21 B11.
-func renderFollowResponse(cmdDef manifest.Command, respBody []byte, jsonOutput bool) error {
-	if err := GuardCredentialResponse(cmdDef, respBody); err != nil {
-		return err
-	}
-	return output.NewFormatter(jsonOutput).Format(respBody, cmdDef.Output)
-}
-
 // getAuthToken resolves the bearer token for outgoing requests. Prefers
 // RUNOS_API_KEY when set (CI/CD path); otherwise falls back to the
 // Firebase refresh-token exchange that `runos login` set up.
@@ -1119,9 +1049,14 @@ func (e *Executor) getAuthToken(cfg *config.Config) (string, error) {
 	return auth.ResolveToken(cfg)
 }
 
-func (e *Executor) collectInput(cmd *cobra.Command, args []string, cmdDef manifest.Command) (map[string]any, error) {
+// collectInput builds the input of one call: the manifest defaults, then the -f body file,
+// then the flags and positionals. The destructive confirmation reads the call through it too.
+func collectInput(cmd *cobra.Command, args []string, cmdDef manifest.Command) (map[string]any, error) {
 	result := make(map[string]any)
 
+	if err := refuseEmptyCluster(cmd, args, cmdDef); err != nil {
+		return nil, err
+	}
 	if cmdDef.Input == nil {
 		return result, nil
 	}
@@ -1155,6 +1090,9 @@ func (e *Executor) collectInput(cmd *cobra.Command, args []string, cmdDef manife
 			return nil, fmt.Errorf("failed to load file: %w", err)
 		}
 		if err := refuseUnknownBodyFileKeys(filePath, fileData, cmdDef); err != nil {
+			return nil, err
+		}
+		if err := refuseInvalidFileSelectors(cmd, args, cmdDef, filePath, fileData); err != nil {
 			return nil, err
 		}
 		// Coerce each -f value against the matching manifest field's
@@ -1376,7 +1314,7 @@ func (e *Executor) buildEndpoint(endpoint string, args []string, cmdDef manifest
 	// Substitute :cid with cluster ID
 	if strings.Contains(result, ":cid") {
 		if cid == "" {
-			return "", fmt.Errorf("cluster ID required: use --cid flag or set default with 'runos config set cid <cluster-id>'")
+			return "", errClusterIDRequired()
 		}
 		result = strings.ReplaceAll(result, ":cid", url.PathEscape(cid))
 	}
@@ -1420,82 +1358,6 @@ func (e *Executor) buildEndpoint(endpoint string, args []string, cmdDef manifest
 	}
 
 	return e.baseURL + result, nil
-}
-
-// stdinYAMLBodyCap caps the bytes we'll slurp from stdin so a runaway
-// pipe can't consume unbounded memory. 10 MiB is well above any
-// reasonable manifest-driven body payload.
-const stdinYAMLBodyCap = 10 << 20
-
-// Cache stdin reads so the multiple call sites (PreRunE required-field
-// gate via bodyFileProvidesField / bodyFilePresentsField, and the
-// collectInput body merge) all see the same content. Without this, the
-// first reader consumes os.Stdin and subsequent readers see an empty
-// body. Regression target: I15-B.
-var (
-	stdinYAMLOnce sync.Once
-	stdinYAMLData map[string]any
-	stdinYAMLErr  error
-)
-
-// isStdinPath reports whether path is one of the conventional aliases
-// for "read from stdin": the kubectl-style `-` sentinel, or the
-// platform-specific filesystem links `/dev/stdin` / `/dev/fd/0` /
-// `/proc/self/fd/0`. I27-S/X root cause: pre-fix the cache was keyed
-// on `-` only, so a caller passing `-f /dev/stdin` (the obvious
-// kubectl-equivalent literal path) bypassed it. The missing-required
-// gate calls bodyFileProvidesField (loadYAMLFile internally) BEFORE
-// collectInput does, and the first read drained the herestring/pipe,
-// so collectInput's read got an empty file and the wire body sent
-// `null`. Conductor (correctly) returned a structured 400 on a real
-// empty body, but on a `null` body fell through to its internal-error
-// path and returned a bare 500. Aliasing every stdin shape to the
-// cached `-` branch closes the gap for every reasonable CI invocation.
-func isStdinPath(path string) bool {
-	switch path {
-	case "-", "/dev/stdin", "/dev/fd/0", "/proc/self/fd/0":
-		return true
-	}
-	return false
-}
-
-// loadYAMLFile parses the YAML body at path. The conventional `-`
-// path (and its filesystem aliases /dev/stdin, /dev/fd/0,
-// /proc/self/fd/0) reads from stdin (kubectl-style), enabling
-// `runos <cmd> -f - <<EOF` (or `-f /dev/stdin <<<`) pipes in CI
-// without an intermediate temp file. Repeated reads of any stdin
-// alias return cached content so PreRunE checks see the same body
-// as RunE (I27-S/X regression).
-func loadYAMLFile(path string) (map[string]any, error) {
-	if isStdinPath(path) {
-		stdinYAMLOnce.Do(func() {
-			data, err := io.ReadAll(io.LimitReader(os.Stdin, stdinYAMLBodyCap+1))
-			if err != nil {
-				stdinYAMLErr = fmt.Errorf("read stdin: %w", err)
-				return
-			}
-			if len(data) > stdinYAMLBodyCap {
-				stdinYAMLErr = fmt.Errorf("stdin body exceeds %d-byte cap", stdinYAMLBodyCap)
-				return
-			}
-			if err := yaml.Unmarshal(data, &stdinYAMLData); err != nil {
-				stdinYAMLErr = fmt.Errorf("parse stdin as YAML: %w", err)
-				return
-			}
-		})
-		return stdinYAMLData, stdinYAMLErr
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-
-	var result map[string]any
-	if err := yaml.Unmarshal(data, &result); err != nil {
-		return nil, err
-	}
-
-	return result, nil
 }
 
 // podLogsSinceCapSeconds is the upper bound on `--since` for pod-logs
@@ -1807,14 +1669,14 @@ func patchDeclaresBodyFields(cmdDef manifest.Command) bool {
 // crashes conductor with a 500 instead of a clean 400.
 const cidMaxLength = 64
 
-// validateClusterIDShape refuses a `--cid` (or default-cluster) value
+// ValidateClusterIDShape refuses a `--cid` (or default-cluster) value
 // that breaks the path-segment shape before the request hits the wire.
 // Issue 47: conductor returns 500 on a cid with a slash, control char,
 // or absurd length, which LLM/CI consumers misread as a transient
 // 5xx and retry. The pre-flight delivers a 4xx-style local refusal
 // instead. Empty cid is fine here — buildEndpoint produces the
 // "cluster ID required" error separately for endpoints that need one.
-func validateClusterIDShape(cid string) error {
+func ValidateClusterIDShape(cid string) error {
 	if cid == "" {
 		return nil
 	}
@@ -1950,8 +1812,8 @@ func validateInputValues(args []string, cmdDef manifest.Command, body map[string
 			}
 			if field.Required {
 				// Explicit "" positional is always a user error,
-				// even for `cid` where Execute's four-source
-				// fallback otherwise resolves the default cluster.
+				// even for `cid` where resolveClusterTarget would
+				// otherwise fall back to the default cluster.
 				// Pre-fix, `runos clusters show ""` silently
 				// targeted the configured default; CI scripts
 				// doing `runos clusters show "$CID"` with an
