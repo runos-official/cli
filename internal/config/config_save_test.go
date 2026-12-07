@@ -120,3 +120,47 @@ func TestSaveKeepsTheFileOwnerOnly(t *testing.T) {
 		t.Errorf("config.json mode = %o, want 600", mode)
 	}
 }
+
+func TestClearRoidSignInIfCurrentKeepsNewerConfig(t *testing.T) {
+	for _, replaceSignIn := range []bool{false, true} {
+		name := "same retired sign-in"
+		if replaceSignIn {
+			name = "new sign-in with matching identity and timestamp"
+		}
+		t.Run(name, func(t *testing.T) {
+			saveTestDir(t)
+			const issuer, person, when = "https://identity.example.com", "p_example", "2026-01-01T00:00:00Z"
+			pending := &Config{Roid: &RoidSignIn{Issuer: issuer, PersonID: person, SignedInAt: when}}
+			if err := pending.Save(); err != nil {
+				t.Fatal(err)
+			}
+			newer, err := LoadLocal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replaceSignIn {
+				newer.ApplyRoidLogin(issuer, person, "abcde", when)
+			}
+			newer.DefaultClusterID = "example-cluster"
+			if err := newer.Save(); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := pending.ClearRoidSignInIfCurrent(); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := LoadLocal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, got := range []*Config{saved, pending} {
+				if got.DefaultClusterID != newer.DefaultClusterID || got.AccountID != newer.AccountID {
+					t.Fatal("conditional cleanup discarded a newer config setting")
+				}
+				if (got.Roid != nil) != replaceSignIn {
+					t.Fatalf("Roid record presence = %v, want %v", got.Roid != nil, replaceSignIn)
+				}
+			}
+		})
+	}
+}

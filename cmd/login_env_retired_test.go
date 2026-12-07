@@ -58,7 +58,13 @@ func stubEndedSignIns(t *testing.T) *int {
 	return &ended
 }
 
-func runMove(cfg *config.Config, report signInReporter) (string, bool) {
+func runMove(t *testing.T, cfg *config.Config, report signInReporter) (string, bool) {
+	t.Helper()
+	if !config.Exists() {
+		if err := cfg.Save(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cmd := &cobra.Command{}
 	var stderr bytes.Buffer
 	cmd.SetErr(&stderr)
@@ -75,7 +81,7 @@ func TestABetaEnvironmentMovesToTheCDNDefaultAndEndsTheBetaSession(t *testing.T)
 	ended := stubEndedSignIns(t)
 	cfg := signedInOnBeta()
 
-	stderr, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}})
+	stderr, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}})
 
 	if !moved {
 		t.Fatal("a beta config was not moved")
@@ -108,7 +114,7 @@ func TestBetaURLsWithoutTheLabelMoveToo(t *testing.T) {
 	cfg := signedInOnBeta()
 	cfg.Env, cfg.EnvAPIURL = "", ""
 
-	if _, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}}); !moved || cfg.Env != "prod" || cfg.RefreshToken != "" {
+	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); !moved || cfg.Env != "prod" || cfg.RefreshToken != "" {
 		t.Fatalf("moved=%v cfg=%+v", moved, cfg)
 	}
 }
@@ -120,7 +126,7 @@ func TestACustomEnvironmentIsNeverMoved(t *testing.T) {
 	cfg := signedInOnBeta()
 	cfg.SetAPIURL("http://localhost:3025") // a hand-set URL that is not the beta entry
 
-	stderr, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}})
+	stderr, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}})
 
 	if moved || stderr != "" || *ended != 0 || cfg.ConductorURL != "http://localhost:3025" || cfg.RefreshToken != "refresh-1" {
 		t.Fatalf("moved=%v stderr=%q ended=%d cfg=%+v, want custom left alone", moved, stderr, *ended, cfg)
@@ -133,7 +139,7 @@ func TestAnAPIURLOverrideKeepsABetaConfigAsItIs(t *testing.T) {
 	calls := stubIssuerConfig(t, retiredCDN(), nil)
 	cfg := signedInOnBeta()
 
-	if _, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}}); moved || *calls != 0 || cfg.Env != "beta" {
+	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); moved || *calls != 0 || cfg.Env != "beta" {
 		t.Fatalf("moved=%v fetches=%d env=%q", moved, *calls, cfg.Env)
 	}
 }
@@ -144,7 +150,7 @@ func TestAnUnreadableCDNChangesNothing(t *testing.T) {
 	ended := stubEndedSignIns(t)
 	cfg := signedInOnBeta()
 
-	stderr, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}})
+	stderr, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}})
 
 	if moved || stderr != "" || *ended != 0 || cfg.Env != "beta" || cfg.RefreshToken != "refresh-1" || cfg.Roid == nil {
 		t.Fatalf("moved=%v stderr=%q ended=%d cfg=%+v", moved, stderr, *ended, cfg)
@@ -158,7 +164,7 @@ func TestAConfigOnTheDefaultEnvironmentNeverAsksTheCDN(t *testing.T) {
 	cfg.ApplyEnvironment("prod", "https://console.example.com", "https://api.example.com")
 	cfg.AuthIssuer = refreshIssuer
 
-	if _, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}}); moved || *calls != 0 {
+	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); moved || *calls != 0 {
 		t.Fatalf("moved=%v fetches=%d", moved, *calls)
 	}
 }
@@ -173,8 +179,8 @@ func TestTheSessionNoticeAppearsOnce(t *testing.T) {
 	var stdout bytes.Buffer
 	report := &jsonSignIn{out: &stdout}
 
-	first, _ := runMove(cfg, report)
-	second, moved := runMove(cfg, report)
+	first, _ := runMove(t, cfg, report)
+	second, moved := runMove(t, cfg, report)
 
 	if strings.Count(first, "\n") != 1 || second != "" || moved {
 		t.Fatalf("first=%q second=%q moved=%v", first, second, moved)
@@ -207,6 +213,9 @@ func TestTheNoticeComesBeforeTheRevokeAndASlowRevokeDoesNotStallLogin(t *testing
 	}
 	t.Cleanup(func() { endStoredRoidSignIn = previous; endSignInWait = previousWait })
 	cfg := signedInOnBeta()
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
 
 	returned := make(chan error, 1)
 	go func() {

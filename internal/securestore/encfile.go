@@ -24,6 +24,8 @@ const pbkdf2Iterations = 600_000
 // The leading dot keeps this entry outside the public item namespace.
 const keyCheckItem = ".key-check"
 
+const encryptedFileMode = 0o600
+
 type encItem struct {
 	Nonce []byte `json:"n"`
 	CT    []byte `json:"c"`
@@ -159,9 +161,19 @@ func (e *EncryptedFile) checkPassphrase(data *encFile) error {
 	return err
 }
 
-// CheckWrite validates the committed file before an operation that must save credentials.
+// CheckWrite validates the committed file and tests whether a staging file can be created.
 func (e *EncryptedFile) CheckWrite() error {
-	return e.withData(e.verifyItems)
+	return e.withData(func(data *encFile) error {
+		if err := e.verifyItems(data); err != nil {
+			return err
+		}
+		staged, err := stageAtomicFile(e.path, encryptedFileMode)
+		if err != nil {
+			return err
+		}
+		closeErr := staged.Close()
+		return errors.Join(closeErr, os.Remove(staged.Name()))
+	})
 }
 
 // Kind identifies the encrypted file backend.
@@ -267,5 +279,5 @@ func (e *EncryptedFile) commit(data *encFile) error {
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(e.path, raw, 0o600)
+	return WriteFileAtomic(e.path, raw, encryptedFileMode)
 }

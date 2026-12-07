@@ -63,23 +63,27 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	if err != nil || rc == nil {
 		return false, nil
 	}
-	if cfg.GetEnv() != retiredEnvironment && !onRetiredEntry(cfg, rc) {
-		return false, nil
-	}
 	target, ok := rc.Environments[rc.Default]
 	if !ok || rc.Default == retiredEnvironment {
 		return false, nil
 	}
 
-	before := cfg.Clone()
-	cfg.ClearSession()
-	cfg.Roid = before.Roid
-	cfg.ApplyEnvironment(rc.Default, target.Domains.Console, target.Domains.APIURL())
-	if err := cfg.ApplyEnvironmentAuth(target.Auth); err != nil {
-		cfg.AuthIssuer = ""
-	}
-	if err := cfg.Save(); err != nil {
-		*cfg = before
+	var before config.Config
+	moved, err := cfg.UpdateLocal(func(current *config.Config) bool {
+		env := current.GetEnv()
+		if env != retiredEnvironment && (env != config.EnvCustom || !onRetiredEntry(current, rc)) {
+			return false
+		}
+		before = current.Clone()
+		current.ClearSession()
+		current.Roid = before.Roid
+		current.ApplyEnvironment(rc.Default, target.Domains.Console, target.Domains.APIURL())
+		if err := current.ApplyEnvironmentAuth(target.Auth); err != nil {
+			current.AuthIssuer = ""
+		}
+		return true
+	})
+	if !moved || err != nil {
 		return false, nil
 	}
 
@@ -93,12 +97,8 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	if err := reportRoidSignOut(cmd, endSignInWithin(&before, endSignInWait)); err != nil {
 		return true, err
 	}
-	if cfg.Roid != nil {
-		cfg.Roid = nil
-		if err := cfg.Save(); err != nil {
-			cfg.Roid = before.Roid
-			return true, fmt.Errorf("could not save the completed sign-out: %w", err)
-		}
+	if err := cfg.ClearRoidSignInIfCurrent(); err != nil {
+		return true, fmt.Errorf("could not save the completed sign-out: %w", err)
 	}
 	return true, nil
 }

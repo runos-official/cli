@@ -61,7 +61,7 @@ func TestTheBetaMoveAgainstTheFixtureLandsOnProd(t *testing.T) {
 	cfg.ApplyEnvironment("beta", "https://console.beta.example.test", "https://api.beta.example.test")
 	cfg.RefreshToken = "refresh-1"
 
-	if _, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}}); !moved {
+	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); !moved {
 		t.Fatal("not moved")
 	}
 	if cfg.Env != "prod" || cfg.ConductorURL != "https://api.prod.example.test" || cfg.AuthIssuer != "https://id.prod.example.test" || cfg.RefreshToken != "" {
@@ -78,7 +78,7 @@ func TestADevConfigIsLeftOnDevByBothSteps(t *testing.T) {
 	cfg := &config.Config{}
 	cfg.ApplyEnvironment("dev", "https://console.dev.example.test", "https://api.dev.example.test")
 
-	if _, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}}); moved {
+	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); moved {
 		t.Fatal("dev was moved")
 	}
 	if _, err := useRoidSignIn(cfg, textSignIn{out: &bytes.Buffer{}}, &bytes.Buffer{}); err != nil || cfg.Env != "dev" || cfg.AuthIssuer != "https://id.dev.example.test" {

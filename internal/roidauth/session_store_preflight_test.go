@@ -3,10 +3,80 @@ package roidauth
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
+
+func TestEncryptedSessionRequiresWritableStagingBeforeIssuerCalls(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("requires an unprivileged user and Unix directory permissions")
+	}
+	for _, operation := range []struct {
+		name, endpoint string
+	}{
+		{name: "refresh", endpoint: "/cli/token"},
+		{name: "login", endpoint: "/device/authorize"},
+	} {
+		t.Run(operation.name, func(t *testing.T) {
+			issuer := newFakeRoid(t)
+			dir := t.TempDir()
+			path := filepath.Join(dir, "creds.enc")
+			store := openTestEncryptedStore(t, path)
+			session := newTestSession(t, issuer, store)
+
+			var attempt func() error
+			if operation.name == "refresh" {
+				id := login(t, issuer, session)
+				reader := newTestSession(t, issuer, openTestEncryptedStore(t, path))
+				reader.LockPath = session.LockPath
+				reader.Person = id.PersonID
+				attempt = func() error {
+					_, err := reader.Bearer()
+					return err
+				}
+			} else {
+				issuer.approve()
+				attempt = func() error {
+					_, err := session.Login(context.Background(), nil)
+					return err
+				}
+			}
+			if err := os.Chmod(dir, 0o500); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
+			if _, err := os.ReadFile(path); err != nil {
+				t.Fatalf("fixture credential file must remain readable: %v", err)
+			}
+			if err := attempt(); !errors.Is(err, os.ErrPermission) {
+				t.Errorf("read-only credential directory returned %v, want permission error", err)
+			}
+			if calls := len(issuer.hitsAt(issuer.srv.URL, operation.endpoint)); calls != 0 {
+				t.Errorf("read-only credential directory allowed %d issuer calls, want zero", calls)
+			}
+
+			if err := os.Chmod(dir, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := attempt(); err != nil {
+				t.Fatalf("retry after restoring write permission: %v", err)
+			}
+			if calls := len(issuer.hitsAt(issuer.srv.URL, operation.endpoint)); calls != 1 {
+				t.Fatalf("successful retry yielded %d total issuer calls, want one", calls)
+			}
+			entries, err := os.ReadDir(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(entries) != 2 {
+				t.Fatalf("credential file and lock should be the only files after retry: %v", entries)
+			}
+		})
+	}
+}
 
 func TestRefreshChecksEncryptedStoreBeforeExchange(t *testing.T) {
 	issuer := newFakeRoid(t)

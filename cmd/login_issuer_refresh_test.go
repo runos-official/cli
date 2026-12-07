@@ -181,7 +181,7 @@ func TestALocalConfigNeverReadsTheCDN(t *testing.T) {
 			calls := stubIssuerConfig(t, loadCDNFixture(t), nil)
 			cfg := &config.Config{ConsoleURL: base, ConductorURL: base}
 			stubEndedSignIns(t)
-			runMove(cfg, textSignIn{out: io.Discard})
+			runMove(t, cfg, textSignIn{out: io.Discard})
 			if _, err := useRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); err != nil || *calls != 0 {
 				t.Fatalf("err=%v fetches=%d, want none", err, *calls)
 			}
@@ -197,7 +197,7 @@ func TestTheCDNIsReadOnceForBothSteps(t *testing.T) {
 	stubEndedSignIns(t)
 	cfg := &config.Config{ConsoleURL: "https://console.prod.example.test", ConductorURL: "https://api.prod.example.test"}
 
-	runMove(cfg, textSignIn{out: io.Discard})
+	runMove(t, cfg, textSignIn{out: io.Discard})
 	if _, err := useRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
