@@ -63,8 +63,8 @@ roidLoginReporting signs in through roid, the RunOS identity service, for an env
 config names an auth issuer.
 
 The device flow runs against roid itself; nothing passes through conductor. Every token is bound
-to a fresh proof key, and the key and the refresh token go to the OS credential store. config.json
-records only the issuer and the person.
+to a fresh proof key, and the key and the refresh token go to the credential store. The config
+records the issuer, person and proof-key generation.
 
 A previous roid sign-in on this machine is NOT touched until the new one is approved, stored and
 saved. It used to be revoked first, so a check that was cancelled, expired or killed before approval
@@ -73,8 +73,12 @@ retired afterwards, so exactly one is live when this returns and a sign-in that 
 changes nothing.
 */
 func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInReporter, chatty, autoOpenBrowser bool, opts signInOptions) error {
+	ctx := cmd.Context()
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	previousAccountID := cfg.AccountID
-	held := holdPreviousRoidSignIn(cmd, cfg)
+	held := holdPreviousRoidSignIn(ctx, cmd, cfg)
 	fresh := cfg.Clone()
 	fresh.Roid = nil
 	session, err := auth.RoidSession(&fresh)
@@ -83,7 +87,8 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 		return err
 	}
 	session.OnPending = report.Pending
-	id, err := session.Login(context.Background(), func(d roidauth.DeviceStart) {
+	var account string
+	id, err := session.LoginAndPublish(ctx, func(d roidauth.DeviceStart) {
 		link := d.VerificationURIComplete
 		if link == "" {
 			link = d.VerificationURI
@@ -95,8 +100,25 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 		} else {
 			report.BrowserOpened(false, link)
 		}
+	}, func(id roidauth.Identity, previousGeneration, generation string, writeCredentials func() error) error {
+		if err := checkRoidApprover(held, id.PersonID, opts.requireSamePerson); err != nil {
+			return err
+		}
+		account = pickRoidAccount(previousAccountID, id.Accounts)
+		record := config.RoidSignIn{
+			Issuer: cfg.AuthIssuer, PersonID: id.PersonID, Generation: generation,
+			SignedInAt: time.Now().UTC().Format(time.RFC3339),
+		}
+		if err := cfg.PublishRoidLogin(record, previousGeneration, account, writeCredentials); err != nil {
+			return fmt.Errorf("could not save the sign-in: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errDifferentApprover) {
+			report.Failed("different_person", err.Error())
+			return err
+		}
 		var oe *roidauth.Error
 		reason := "failed"
 		if errors.As(err, &oe) {
@@ -105,18 +127,8 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 		report.Failed(reason, err.Error())
 		return fmt.Errorf("sign-in failed: %w", err)
 	}
-	if err := refuseDifferentPerson(held, session, id.PersonID, opts.requireSamePerson, cmd.ErrOrStderr()); err != nil {
-		report.Failed("different_person", err.Error())
-		return err
-	}
 	report.Authorized()
-
-	account := pickRoidAccount(previousAccountID, id.Accounts)
-	cfg.ApplyRoidLogin(cfg.AuthIssuer, id.PersonID, account, time.Now().UTC().Format(time.RFC3339))
-	if err := cfg.Save(); err != nil {
-		return fmt.Errorf("signed in, but could not save the config: %w", err)
-	}
-	held.retire(id.PersonID, cfg.AuthIssuer, cmd.ErrOrStderr())
+	held.retire(ctx, cmd.ErrOrStderr())
 	reportVPNAccountChange(cmd, previousAccountID, cfg.AccountID)
 	if chatty {
 		fmt.Fprintf(os.Stdout, "\nSigned in as %s.\n", id.PersonID)
@@ -133,80 +145,73 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 	return nil
 }
 
-// replaceableSignIn is what a new sign-in needs of the one it replaces. *roidauth.Session is one.
-type replaceableSignIn interface {
-	SignedInPerson() string
-	Release()
-	RevokeCaptured(token []byte) error
-	Logout() error
-}
+type finishRetirement func(ctx context.Context, updateConfig func(removed bool) error) error
 
-/*
-heldSignIn is the sign-in a new one will replace, kept live while the new one is being approved.
-
-refresh is its refresh token as it was BEFORE the new sign-in. The new sign-in of the same person on
-the same issuer writes to the same credential-store slots, so the old token is gone from the store
-once the new one is saved, while the server still holds its token family and must be told.
-*/
-type heldSignIn struct {
-	session replaceableSignIn
-	person  string
-	issuer  string
-	refresh []byte
-}
-
-// holdPreviousRoidSignIn opens the sign-in config.json records, the way endRoidSignIn does (against
-// the issuer it was made with), and reads its refresh token. It changes nothing. Nil when there is
-// no recorded sign-in or its store cannot be opened (the new sign-in then has nothing to retire).
-func holdPreviousRoidSignIn(cmd *cobra.Command, cfg *config.Config) *heldSignIn {
-	if cfg == nil || cfg.Roid == nil || cfg.Roid.PersonID == "" || cfg.Roid.Issuer == "" {
-		return nil
-	}
-	recorded := cfg.Clone()
-	recorded.AuthIssuer = cfg.Roid.Issuer
-	s, err := auth.RoidSession(&recorded)
+func captureRecordedRoidSignIn(ctx context.Context, cfg *config.Config) (finishRetirement, error) {
+	session, err := recordedRoidSession(cfg)
 	if err != nil {
-		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not open the credential store to read the previous sign-in: %v\n", err)
-		return nil
+		return nil, &roidauth.LogoutError{Local: err}
 	}
-	return &heldSignIn{session: s, person: cfg.Roid.PersonID, issuer: cfg.Roid.Issuer, refresh: s.CaptureRefresh()}
+	if session == nil {
+		return nil, nil
+	}
+	var verifyRecord func() error
+	if cfg.Roid.Generation == "" {
+		verifyRecord = func() error {
+			saved, err := config.LoadLocal()
+			if err != nil {
+				return err
+			}
+			if !cfg.MatchesRoidSignIn(saved) {
+				return errors.New("the recorded sign-in changed before cleanup")
+			}
+			return nil
+		}
+	}
+	retirement, err := session.CaptureRetirement(ctx, cfg.Roid.Generation, verifyRecord)
+	if err != nil {
+		return nil, &roidauth.LogoutError{Local: err}
+	}
+	return retirement.Finish, nil
 }
 
-// retire ends the held sign-in after the new one is approved, stored and saved. Best effort: a
-// revoke the server did not confirm is a warning, never a failed sign-in.
-func (h *heldSignIn) retire(newPerson, newIssuer string, warn io.Writer) {
-	if h == nil || h.session == nil {
+// heldSignIn identifies the original sign-in while a replacement is being approved.
+type heldSignIn struct {
+	person string
+	finish finishRetirement
+}
+
+// holdPreviousRoidSignIn captures the original generation before the browser approval starts.
+func holdPreviousRoidSignIn(ctx context.Context, cmd *cobra.Command, cfg *config.Config) *heldSignIn {
+	if cfg.Roid == nil || cfg.Roid.PersonID == "" {
+		return nil
+	}
+	finish, err := captureRecordedRoidSignIn(ctx, cfg)
+	if err != nil {
+		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not read the previous sign-in: %v\n", err)
+	}
+	return &heldSignIn{person: cfg.Roid.PersonID, finish: finish}
+}
+
+// retire ends the captured sign-in after the replacement is saved.
+func (h *heldSignIn) retire(ctx context.Context, warn io.Writer) {
+	if h == nil || h.finish == nil {
 		return
 	}
-	if h.person == newPerson && h.issuer == newIssuer {
-		// Same slots: the new secrets are there now, so only this process's memory is dropped and
-		// the old token family is revoked on the server. A Logout here would delete the new secrets.
-		h.session.Release()
-		if err := h.session.RevokeCaptured(h.refresh); err != nil {
-			fmt.Fprintf(warn, "Warning: %v\n", err)
-		}
-		return
-	}
-	// Other slots: they belong to the old sign-in alone.
-	if err := h.session.Logout(); err != nil {
+	if err := h.finish(ctx, nil); err != nil {
 		fmt.Fprintf(warn, "Warning: %v\n", err)
 	}
 }
 
 // errDifferentApprover is the plain refusal for a sign-in check approved by someone else.
-const errDifferentApprover = "you approved as a different account holder than the one signed in here. Nothing was changed. Open the sign-in link in the browser that is signed in as the right person, then try again"
+var errDifferentApprover = errors.New("you approved as a different account holder than the one signed in here. Nothing was changed. Open the sign-in link in the browser that is signed in as the right person, then try again")
 
-// refuseDifferentPerson is for the sign-in check a VPN session needs. When the approver is not the
-// person signed in here, it ends the NEW sign-in and returns the refusal, so the old sign-in and the
-// running tunnel stay exactly as they were. With require off, or nothing held, it does nothing.
-func refuseDifferentPerson(h *heldSignIn, newSession replaceableSignIn, newPerson string, require bool, warn io.Writer) error {
-	if !require || h == nil || h.person == "" || h.person == newPerson {
-		return nil
+// checkRoidApprover enforces the VPN reauthentication check before credential publication.
+func checkRoidApprover(h *heldSignIn, newPerson string, require bool) error {
+	if require && h != nil && h.person != "" && h.person != newPerson {
+		return errDifferentApprover
 	}
-	if err := newSession.Logout(); err != nil {
-		fmt.Fprintf(warn, "Warning: the sign-in made by the other person could not be fully ended: %v\n", err)
-	}
-	return errors.New(errDifferentApprover)
+	return nil
 }
 
 // endRoidSignIn lets callers discard the sign-in record after local cleanup.
@@ -216,16 +221,23 @@ func endRoidSignIn(cmd *cobra.Command, cfg *config.Config) error {
 
 // revokeRecordedRoidSignIn uses the issuer that issued the saved credentials.
 func revokeRecordedRoidSignIn(cfg *config.Config) error {
-	if cfg == nil || cfg.Roid == nil || cfg.Roid.PersonID == "" || cfg.Roid.Issuer == "" {
-		return nil
-	}
-	recorded := cfg.Clone()
-	recorded.AuthIssuer = cfg.Roid.Issuer
-	s, err := auth.RoidSession(&recorded)
+	s, err := recordedRoidSession(cfg)
 	if err != nil {
 		return &roidauth.LogoutError{Local: err}
 	}
+	if s == nil {
+		return nil
+	}
 	return s.Logout()
+}
+
+func recordedRoidSession(cfg *config.Config) (*roidauth.Session, error) {
+	if cfg == nil || cfg.Roid == nil || cfg.Roid.PersonID == "" || cfg.Roid.Issuer == "" {
+		return nil, nil
+	}
+	recorded := cfg.Clone()
+	recorded.AuthIssuer = cfg.Roid.Issuer
+	return auth.RoidSession(&recorded)
 }
 
 func reportRoidSignOut(cmd *cobra.Command, err error) error {

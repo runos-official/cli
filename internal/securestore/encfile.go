@@ -161,18 +161,29 @@ func (e *EncryptedFile) checkPassphrase(data *encFile) error {
 	return err
 }
 
-// CheckWrite validates the committed file and tests whether a staging file can be created.
-func (e *EncryptedFile) CheckWrite() error {
+// CheckWrite validates the committed file and stages a write with the given item sizes.
+// The probe uses dummy values and leaves the committed file intact.
+func (e *EncryptedFile) CheckWrite(itemSizes map[string]int) error {
 	return e.withData(func(data *encFile) error {
 		if err := e.verifyItems(data); err != nil {
 			return err
 		}
-		staged, err := stageAtomicFile(e.path, encryptedFileMode)
+		for name, size := range itemSizes {
+			sealed, err := e.encrypt(name, make([]byte, size))
+			if err != nil {
+				return err
+			}
+			data.Items[name] = sealed
+		}
+		raw, err := e.encode(data)
 		if err != nil {
 			return err
 		}
-		closeErr := staged.Close()
-		return errors.Join(closeErr, os.Remove(staged.Name()))
+		staged, err := prepareAtomicFile(e.path, raw, encryptedFileMode)
+		if err != nil {
+			return err
+		}
+		return os.Remove(staged)
 	})
 }
 
@@ -268,16 +279,20 @@ func (e *EncryptedFile) verifyItems(data *encFile) error {
 }
 
 func (e *EncryptedFile) commit(data *encFile) error {
-	if _, exists := data.Items[keyCheckItem]; !exists {
-		check, err := e.encrypt(keyCheckItem, nil)
-		if err != nil {
-			return err
-		}
-		data.Items[keyCheckItem] = check
-	}
-	raw, err := json.Marshal(data)
+	raw, err := e.encode(data)
 	if err != nil {
 		return err
 	}
 	return WriteFileAtomic(e.path, raw, encryptedFileMode)
+}
+
+func (e *EncryptedFile) encode(data *encFile) ([]byte, error) {
+	if _, exists := data.Items[keyCheckItem]; !exists {
+		check, err := e.encrypt(keyCheckItem, nil)
+		if err != nil {
+			return nil, err
+		}
+		data.Items[keyCheckItem] = check
+	}
+	return json.Marshal(data)
 }

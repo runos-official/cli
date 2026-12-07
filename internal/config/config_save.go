@@ -47,15 +47,22 @@ func (c *Config) ClearRoidSignInIfCurrent() error {
 	if c.Roid == nil {
 		return nil
 	}
-	expected, signedInAt := *c.Roid, c.SignedInAt
 	_, err := c.UpdateLocal(func(current *Config) bool {
-		if current.Roid == nil || *current.Roid != expected || current.SignedInAt != signedInAt {
+		if !c.MatchesRoidSignIn(current) {
 			return false
 		}
 		current.Roid = nil
 		return true
 	})
 	return err
+}
+
+// MatchesRoidSignIn compares the recorded Roid sign-in and its sign-in time.
+func (c *Config) MatchesRoidSignIn(other *Config) bool {
+	if c.Roid == nil || other.Roid == nil {
+		return c.Roid == other.Roid
+	}
+	return *c.Roid == *other.Roid && c.SignedInAt == other.SignedInAt
 }
 
 func lockConfig() (path string, unlock func(), err error) {

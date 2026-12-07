@@ -52,16 +52,23 @@ func (s *Session) Logout() error {
 	}
 	defer unlock()
 	result := &LogoutError{Revocation: s.revokeStoredSignIn()}
-	// Keep the refresh token available for a retry if the key cannot be removed.
-	for _, item := range []string{s.keyItem(), s.refreshItem()} {
-		if err := s.Store.Delete(item); err != nil && !errors.Is(err, securestore.ErrNotFound) {
-			result.Local = err
-			return result
-		}
+	if err := s.deleteSignIn(s.keyItem(), s.refreshItem()); err != nil {
+		result.Local = err
+		return result
 	}
 	s.Person = ""
 	if result.Revocation != nil {
 		return result
+	}
+	return nil
+}
+
+func (s *Session) deleteSignIn(keyItem, refreshItem string) error {
+	// Keep the refresh token available for a retry if the key cannot be removed.
+	for _, item := range []string{keyItem, refreshItem} {
+		if err := s.Store.Delete(item); err != nil && !errors.Is(err, securestore.ErrNotFound) {
+			return err
+		}
 	}
 	return nil
 }
