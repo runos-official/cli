@@ -2,6 +2,7 @@ package roidauth
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -11,7 +12,7 @@ import (
 	"github.com/runos-official/cli/internal/securestore"
 )
 
-// Retirement holds the credential generation selected when moving off an environment.
+// Retirement holds the credential generation selected for sign-out.
 type Retirement struct {
 	session              *Session
 	person               string
@@ -22,23 +23,35 @@ type Retirement struct {
 }
 
 // CaptureRetirement reads the current generation and its revocation token under the session lock.
-func (s *Session) CaptureRetirement(expectedGeneration string) (*Retirement, error) {
+// verifyRecord, when supplied, checks that a legacy sign-in record is still current.
+func (s *Session) CaptureRetirement(ctx context.Context, expectedGeneration string, verifyRecord func() error) (*Retirement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.Person == "" {
 		return nil, ErrNotSignedIn
 	}
-	unlock, err := filelock.Lock(s.LockPath)
+	unlock, err := filelock.LockContext(ctx, s.LockPath)
 	if err != nil {
 		return nil, err
 	}
 	defer unlock()
+	if verifyRecord != nil {
+		if err := verifyRecord(); err != nil {
+			return nil, err
+		}
+	}
 	key, err := s.readOptionalItem(s.keyItem())
 	if err != nil {
 		return nil, err
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	refresh, err := s.readOptionalItem(s.refreshItem())
 	if err != nil {
+		return nil, err
+	}
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	if expectedGeneration != "" && (len(key) != 0 || len(refresh) != 0) && credentialGeneration(key) != expectedGeneration {
@@ -57,11 +70,11 @@ func credentialGeneration(seed []byte) string {
 
 // Finish revokes the captured family. It deletes the slots only if they still belong
 // to that family. It calls updateConfig under the session lock with the same decision.
-func (r *Retirement) Finish(updateConfig func(removed bool) error) error {
+func (r *Retirement) Finish(ctx context.Context, updateConfig func(removed bool) error) error {
 	s := r.session
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	unlock, err := filelock.Lock(s.LockPath)
+	unlock, err := filelock.LockContext(ctx, s.LockPath)
 	if err != nil {
 		return &LogoutError{Local: err}
 	}
@@ -70,21 +83,30 @@ func (r *Retirement) Finish(updateConfig func(removed bool) error) error {
 	if err != nil {
 		return &LogoutError{Local: err}
 	}
+	if err := ctx.Err(); err != nil {
+		return &LogoutError{Local: err}
+	}
 	result := &LogoutError{}
 	if len(r.refresh) != 0 {
 		result.Revocation = s.Client.Logout(string(r.refresh))
+	}
+	if err := ctx.Err(); err != nil {
+		result.Local = err
+		return result
 	}
 	if current {
 		if err := s.deleteSignIn(r.keyItem, r.refreshItem); err != nil {
 			result.Local = err
 			return result
 		}
-		if s.Person == r.person {
-			defaultRegistry.remove(s.access)
-			s.access, s.key, s.accessExp, s.Person = "", nil, time.Time{}, ""
-		}
 	}
-	result.Local = updateConfig(current)
+	if s.Person == r.person && (current || s.key != nil && sha256.Sum256(s.key.Seed()) == r.generation) {
+		defaultRegistry.remove(s.access)
+		s.access, s.key, s.accessExp, s.Person = "", nil, time.Time{}, ""
+	}
+	if updateConfig != nil {
+		result.Local = updateConfig(current)
+	}
 	if result.Local != nil || result.Revocation != nil {
 		return result
 	}

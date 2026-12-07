@@ -3,7 +3,6 @@ package roidauth
 import (
 	"context"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 )
@@ -17,12 +16,12 @@ func TestEncryptedReplacementWorksThroughAnAlreadyOpenStore(t *testing.T) {
 	current := newTestSession(t, issuer, openTestEncryptedStore(t, path))
 	current.LockPath = lock
 	id := login(t, issuer, current)
-	old := current.CaptureRefresh()
-	if len(old) == 0 {
-		t.Fatal("no refresh token captured before replacement")
+	retirement, err := current.CaptureRetirement(context.Background(), "", nil)
+	if err != nil || len(retirement.refresh) == 0 {
+		t.Fatalf("capture the original sign-in: %v", err)
 	}
 	issuer.mu.Lock()
-	oldFamily := issuer.refresh[string(old)]
+	oldFamily := issuer.refresh[string(retirement.refresh)]
 	issuer.mu.Unlock()
 	reader := newTestSession(t, issuer, openTestEncryptedStore(t, path))
 	reader.LockPath = lock
@@ -31,9 +30,11 @@ func TestEncryptedReplacementWorksThroughAnAlreadyOpenStore(t *testing.T) {
 	replacement := newTestSession(t, issuer, openTestEncryptedStore(t, path))
 	replacement.LockPath = lock
 	login(t, issuer, replacement)
-	current.Release()
-	if err := current.RevokeCaptured(old); err != nil {
+	if err := retirement.Finish(context.Background(), nil); err != nil {
 		t.Fatal(err)
+	}
+	if current.SignedInPerson() != "" {
+		t.Error("retirement retained the old access token in memory")
 	}
 	if got, err := reader.Identity(); err != nil || got.PersonID != id.PersonID {
 		t.Fatalf("the open store did not use the replacement sign-in: %v", err)
@@ -78,26 +79,6 @@ func TestAnUnapprovedReplacementLeavesTheCurrentSignInWorking(t *testing.T) {
 	}
 }
 
-func TestReleaseForgetsTheSessionInMemoryAndKeepsTheStoredSecrets(t *testing.T) {
-	f := newFakeRoid(t)
-	store := newMemStore()
-	s := newTestSession(t, f, store)
-	login(t, f, s)
-	before := len(store.items)
-
-	s.Release()
-
-	if s.SignedInPerson() != "" {
-		t.Fatal("a released session still names a person")
-	}
-	if len(store.items) != before {
-		t.Fatalf("Release changed the store: %d items, want %d", len(store.items), before)
-	}
-	if f.logouts != 0 {
-		t.Fatal("Release called the server")
-	}
-}
-
 func TestTheOldTokenIsRevokedAfterTheSameCredentialStoreSlotsAreOverwritten(t *testing.T) {
 	f := newFakeRoid(t)
 	store := newMemStore()
@@ -106,15 +87,14 @@ func TestTheOldTokenIsRevokedAfterTheSameCredentialStoreSlotsAreOverwritten(t *t
 
 	// The token the new sign-in will replace, read before the new sign-in overwrites it. The
 	// same person signs in again, so the new secrets land in the same store slots.
-	old := current.CaptureRefresh()
-	if len(old) == 0 {
-		t.Fatal("no refresh token captured from a signed-in session")
+	retirement, err := current.CaptureRetirement(context.Background(), "", nil)
+	if err != nil || len(retirement.refresh) == 0 {
+		t.Fatalf("capture the original sign-in: %v", err)
 	}
 	replacement := newTestSession(t, f, store)
 	login(t, f, replacement)
 
-	current.Release()
-	if err := current.RevokeCaptured(old); err != nil {
+	if err := retirement.Finish(context.Background(), nil); err != nil {
 		t.Fatalf("revoke the old sign-in: %v", err)
 	}
 
@@ -142,8 +122,5 @@ func TestTheOldTokenIsRevokedAfterTheSameCredentialStoreSlotsAreOverwritten(t *t
 	f.mu.Unlock()
 	if revokedFamilies != 1 {
 		t.Fatalf("revoked families %d, want 1", revokedFamilies)
-	}
-	if strings.TrimSpace(string(old)) == "" {
-		t.Fatal("empty captured token")
 	}
 }

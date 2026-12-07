@@ -14,9 +14,17 @@ func (c *Config) PublishRoidLogin(record RoidSignIn, previousGeneration, account
 	if err != nil && !errors.Is(err, ErrConfigNotFound) {
 		return err
 	}
+	if current == nil {
+		fallback := c.Clone()
+		current = &fallback
+	}
+	// Credential item names include the issuer spelling used by the login.
+	if current.AuthIssuer != record.Issuer {
+		return errors.New("the authentication issuer changed during sign-in. Run 'runos login' again")
+	}
 	// Bind a legacy record before overwriting its shared slots. Even if the
 	// process stops before saving the new record, retirement can reject a mismatch.
-	if previousGeneration != "" && current != nil && current.Roid != nil &&
+	if previousGeneration != "" && current.Roid != nil &&
 		current.Roid.Issuer == record.Issuer && current.Roid.PersonID == record.PersonID &&
 		current.Roid.Generation == "" {
 		current.Roid.Generation = previousGeneration
@@ -27,12 +35,11 @@ func (c *Config) PublishRoidLogin(record RoidSignIn, previousGeneration, account
 	if err := writeCredentials(); err != nil {
 		return err
 	}
-	next := c.Clone()
-	next.ApplyRoidLogin(record.Issuer, record.PersonID, accountID, record.SignedInAt)
-	next.Roid.Generation = record.Generation
-	if err := next.saveLocked(path); err != nil {
+	current.ApplyRoidLogin(record.Issuer, record.PersonID, accountID, record.SignedInAt)
+	current.Roid.Generation = record.Generation
+	if err := current.saveLocked(path); err != nil {
 		return err
 	}
-	*c = next
+	*c = *current
 	return nil
 }

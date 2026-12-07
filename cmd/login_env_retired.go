@@ -1,13 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
 	"time"
 
 	"github.com/runos-official/cli/internal/config"
-	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/spf13/cobra"
 )
 
@@ -16,38 +16,51 @@ import (
 const retiredEnvironment = "beta"
 
 // prepareRetiredRoidSignIn captures the sign-in before cleanup can run concurrently with login.
-var prepareRetiredRoidSignIn = captureRetiredRoidSignIn
+var prepareRetiredRoidSignIn = captureRecordedRoidSignIn
 
 // endSignInWait bounds how long a sign-in waits for cleanup of the retired sign-in.
 var endSignInWait = 3 * time.Second
 
-type finishRetirement func(updateConfig func(removed bool) error) error
+var errRoidCleanupPending = errors.New("cleanup of the previous sign-in is still pending")
 
-func captureRetiredRoidSignIn(cfg *config.Config) (finishRetirement, error) {
-	session, err := recordedRoidSession(cfg)
-	if err != nil {
-		return nil, &roidauth.LogoutError{Local: err}
+func captureRetirementWithin(cfg *config.Config, wait time.Duration) (finishRetirement, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	type result struct {
+		finish finishRetirement
+		err    error
 	}
-	if session == nil {
-		return nil, nil
+	prepare := prepareRetiredRoidSignIn
+	done := make(chan result, 1)
+	go func() {
+		finish, err := prepare(ctx, cfg)
+		done <- result{finish, err}
+	}()
+	select {
+	case got := <-done:
+		if ctx.Err() == nil {
+			return got.finish, got.err
+		}
+	case <-ctx.Done():
 	}
-	retirement, err := session.CaptureRetirement(cfg.Roid.Generation)
-	if err != nil {
-		return nil, &roidauth.LogoutError{Local: err}
-	}
-	return retirement.Finish, nil
+	return nil, errRoidCleanupPending
 }
 
 func endSignInWithin(cfg *config.Config, finish finishRetirement, wait time.Duration) error {
 	if finish == nil {
 		return nil
 	}
+	ctx, cancel := context.WithTimeout(context.Background(), wait)
+	defer cancel()
+	if ctx.Err() != nil {
+		return errRoidCleanupPending
+	}
 	// The caller can time out while cleanup still holds the session lock.
 	// The cleanup goroutine owns its copy of the config in that case.
 	updated := cfg.Clone()
 	done := make(chan error, 1)
 	go func() {
-		done <- finish(func(removed bool) error {
+		done <- finish(ctx, func(removed bool) error {
 			if removed {
 				return updated.ClearRoidSignInIfCurrent()
 			}
@@ -59,8 +72,8 @@ func endSignInWithin(cfg *config.Config, finish finishRetirement, wait time.Dura
 	case err := <-done:
 		*cfg = updated
 		return err
-	case <-time.After(wait):
-		return errors.New("cleanup of the previous sign-in is still pending")
+	case <-ctx.Done():
+		return errRoidCleanupPending
 	}
 }
 
@@ -91,7 +104,9 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	}
 	// Select the recorded sign-in before the catalog read can overlap a replacement.
 	before := cfg.Clone()
-	finish, cleanupErr := prepareRetiredRoidSignIn(&before)
+	captureStarted := time.Now()
+	finish, cleanupErr := captureRetirementWithin(&before, endSignInWait)
+	cleanupRemaining := endSignInWait - time.Since(captureStarted)
 	rc, err := cdnConfig()
 	if err != nil || rc == nil {
 		return false, nil
@@ -130,7 +145,7 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 		n.Notice("environment_retired", message)
 	}
 	if cleanupErr == nil {
-		cleanupErr = endSignInWithin(cfg, finish, endSignInWait)
+		cleanupErr = endSignInWithin(cfg, finish, cleanupRemaining)
 	}
 	return true, reportRoidSignOut(cmd, cleanupErr)
 }

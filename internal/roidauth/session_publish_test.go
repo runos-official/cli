@@ -32,7 +32,10 @@ func TestLoginPublishesCredentialsWithTheRecordedGeneration(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			oldRefresh := old.CaptureRefresh()
+			oldRefresh, err := store.Get(old.refreshItem())
+			if err != nil {
+				t.Fatal(err)
+			}
 			oldGeneration := credentialGeneration(oldSeed)
 			cfg := &config.Config{AuthIssuer: issuer.srv.URL}
 			cfg.ApplyRoidLogin(cfg.AuthIssuer, id.PersonID, "acct1", "2026-01-01T00:00:00Z")
@@ -80,13 +83,14 @@ func TestLoginPublishesCredentialsWithTheRecordedGeneration(t *testing.T) {
 				if !errors.Is(err, fail) {
 					t.Fatalf("LoginAndPublish returned %v, want publication refusal", err)
 				}
-				seed, err := store.Get(old.keyItem())
-				if err != nil || !bytes.Equal(seed, oldSeed) || !bytes.Equal(old.CaptureRefresh(), oldRefresh) {
-					t.Errorf("failed publication did not preserve the previous pair: %v", err)
+				seed, keyErr := store.Get(old.keyItem())
+				refresh, refreshErr := store.Get(old.refreshItem())
+				if keyErr != nil || refreshErr != nil || !bytes.Equal(seed, oldSeed) || !bytes.Equal(refresh, oldRefresh) {
+					t.Errorf("failed publication did not preserve the previous pair: %v", errors.Join(keyErr, refreshErr))
 				}
 			} else if err != nil {
 				t.Fatal(err)
-			} else if _, err := old.CaptureRetirement(oldGeneration); err == nil {
+			} else if _, err := old.CaptureRetirement(context.Background(), oldGeneration, nil); err == nil {
 				t.Error("retirement accepted a replacement pair for the old recorded generation")
 			}
 
@@ -149,7 +153,7 @@ func TestLoginKeepsTheSessionLockUntilTheRecordIsSaved(t *testing.T) {
 	reader.Person, reader.LockPath = id.PersonID, old.LockPath
 	captureDone := make(chan error, 1)
 	go func() {
-		_, err := reader.CaptureRetirement(previousGeneration)
+		_, err := reader.CaptureRetirement(context.Background(), previousGeneration, nil)
 		captureDone <- err
 	}()
 	select {

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -50,8 +51,8 @@ func stubEndedSignIns(t *testing.T) *int {
 	t.Helper()
 	ended := 0
 	previous := prepareRetiredRoidSignIn
-	prepareRetiredRoidSignIn = func(*config.Config) (finishRetirement, error) {
-		return func(updateConfig func(bool) error) error {
+	prepareRetiredRoidSignIn = func(context.Context, *config.Config) (finishRetirement, error) {
+		return func(_ context.Context, updateConfig func(bool) error) error {
 			ended++
 			return updateConfig(true)
 		}, nil
@@ -208,8 +209,8 @@ func TestTheNoticeComesBeforeTheRevokeAndASlowRevokeDoesNotStallLogin(t *testing
 	cmd := &cobra.Command{}
 	var stderr safeBuffer
 	cmd.SetErr(&stderr)
-	prepareRetiredRoidSignIn = func(*config.Config) (finishRetirement, error) {
-		return func(func(bool) error) error {
+	prepareRetiredRoidSignIn = func(context.Context, *config.Config) (finishRetirement, error) {
+		return func(context.Context, func(bool) error) error {
 			shown <- stderr.String()
 			<-release // the retired host never answers
 			return nil
