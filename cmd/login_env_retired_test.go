@@ -50,7 +50,10 @@ func stubEndedSignIns(t *testing.T) *int {
 	t.Helper()
 	ended := 0
 	previous := endStoredRoidSignIn
-	endStoredRoidSignIn = func(*cobra.Command, *config.Config) { ended++ }
+	endStoredRoidSignIn = func(*config.Config) error {
+		ended++
+		return nil
+	}
 	t.Cleanup(func() { endStoredRoidSignIn = previous })
 	return &ended
 }
@@ -59,7 +62,10 @@ func runMove(cfg *config.Config, report signInReporter) (string, bool) {
 	cmd := &cobra.Command{}
 	var stderr bytes.Buffer
 	cmd.SetErr(&stderr)
-	moved := moveOffRetiredEnvironment(cmd, cfg, report)
+	moved, err := moveOffRetiredEnvironment(cmd, cfg, report)
+	if err != nil {
+		stderr.WriteString(err.Error())
+	}
 	return stderr.String(), moved
 }
 
@@ -194,19 +200,23 @@ func TestTheNoticeComesBeforeTheRevokeAndASlowRevokeDoesNotStallLogin(t *testing
 	cmd := &cobra.Command{}
 	var stderr safeBuffer
 	cmd.SetErr(&stderr)
-	endStoredRoidSignIn = func(*cobra.Command, *config.Config) {
+	endStoredRoidSignIn = func(*config.Config) error {
 		shown <- stderr.String()
 		<-release // the retired host never answers
+		return nil
 	}
 	t.Cleanup(func() { endStoredRoidSignIn = previous; endSignInWait = previousWait })
 	cfg := signedInOnBeta()
 
-	returned := make(chan bool, 1)
-	go func() { returned <- moveOffRetiredEnvironment(cmd, cfg, textSignIn{out: io.Discard}) }()
+	returned := make(chan error, 1)
+	go func() {
+		_, err := moveOffRetiredEnvironment(cmd, cfg, textSignIn{out: io.Discard})
+		returned <- err
+	}()
 	select {
-	case moved := <-returned:
-		if !moved {
-			t.Fatal("not moved")
+	case err := <-returned:
+		if err == nil || !strings.Contains(err.Error(), "runos logout") {
+			t.Fatalf("pending cleanup returned %v, want retry instructions", err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the sign-in is still waiting for the revoke after 2s; the wait must be bounded")
@@ -218,6 +228,10 @@ func TestTheNoticeComesBeforeTheRevokeAndASlowRevokeDoesNotStallLogin(t *testing
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the revoke never started")
+	}
+	saved, err := config.Load()
+	if err != nil || saved.Env != "prod" || saved.Roid == nil || saved.Roid.Issuer != "https://id.beta.example.com" {
+		t.Fatalf("timed-out cleanup lost the sign-in reference: %v", err)
 	}
 }
 

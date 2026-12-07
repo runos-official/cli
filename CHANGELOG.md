@@ -4,7 +4,7 @@
 
 ### Fixed
 
-- Concurrent CLI commands that use the encrypted credential file now refresh the sign-in in order. Each command reads the credentials saved by the previous command, and a later write preserves a completed sign-out.
+- Concurrent CLI commands now read the latest encrypted credentials before refreshing. The CLI checks the file before spending a refresh token. The file keeps its passphrase after sign-out. If local cleanup fails, the CLI keeps the sign-in record so you can retry with `runos logout`.
 
 ## v1.26.0
 

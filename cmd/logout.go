@@ -58,8 +58,7 @@ func runLogout(cmd *cobra.Command, args []string) error {
 	 is idempotent on the public key, so a forgotten key means the next `vpn up` enrols a brand new
 	 device and leaves the old row behind for ever. Measured on a live account 2026-08-31: it already
 	 carries three rows for one laptop, from earlier key wipes. Signing out must not add a fourth.
-	 The key is harmless on its own; it opens nothing without a session token, and this has just
-	 ended the session. Forgetting a key is what `runos vpn forget-key` is for.
+	 The key opens no tunnel without a session token. The command `runos vpn forget-key` removes it.
 	*/
 	// TunnelWasUp, not `Status != nil`. Every daemon that answers at all returns a status, so the
 	// old condition said "disconnected the VPN" on the ordinary machine where the service is
@@ -72,7 +71,9 @@ func runLogout(cmd *cobra.Command, args []string) error {
 
 	// A roid sign-in is revoked on the server and its secrets leave the credential store; clearing
 	// config.json alone would leave a live refresh token in the keychain.
-	endRoidSignIn(cmd, cfg)
+	if err := endRoidSignIn(cmd, cfg); err != nil {
+		return err
+	}
 
 	// The environment survives; everything about the person does not, the default cluster included.
 	// See Config.ClearSession.

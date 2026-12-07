@@ -21,6 +21,9 @@ import (
 // use Argon2id (golang.org/x/crypto).
 const pbkdf2Iterations = 600_000
 
+// The leading dot keeps this entry outside the public item namespace.
+const keyCheckItem = ".key-check"
+
 type encItem struct {
 	Nonce []byte `json:"n"`
 	CT    []byte `json:"c"`
@@ -53,10 +56,43 @@ func NewEncryptedFile(path string, passphrase []byte) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	data, err := openEncryptedFile(path)
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return nil, err
+	}
+	unlock, err := filelock.Lock(path + ".lock")
 	if err != nil {
 		return nil, err
 	}
+	data, err := readEncryptedFile(path)
+	if err == nil && len(data.Items) > 0 {
+		// An existing file already has committed key parameters.
+		unlock()
+		return newEncryptedFileHandle(path, passphrase, data)
+	}
+	defer unlock()
+	if errors.Is(err, os.ErrNotExist) {
+		salt := make([]byte, 16)
+		if _, err := rand.Read(salt); err != nil {
+			return nil, err
+		}
+		data = encFile{V: 1, Salt: salt, Iter: pbkdf2Iterations, Items: map[string]encItem{}}
+	} else if err != nil {
+		return nil, err
+	}
+
+	// An empty legacy file has no ciphertext to identify its previous key.
+	// Bind it to the passphrase used for the first successful open.
+	file, err := newEncryptedFileHandle(path, passphrase, data)
+	if err != nil {
+		return nil, err
+	}
+	if err := file.commit(&data); err != nil {
+		return nil, err
+	}
+	return file, nil
+}
+
+func newEncryptedFileHandle(path string, passphrase []byte, data encFile) (*EncryptedFile, error) {
 	key, err := pbkdf2.Key(sha256.New, string(passphrase), data.Salt, data.Iter, 32)
 	if err != nil {
 		return nil, err
@@ -69,29 +105,11 @@ func NewEncryptedFile(path string, passphrase []byte) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &EncryptedFile{path: path, salt: data.Salt, iter: data.Iter, aead: aead}, nil
-}
-
-func openEncryptedFile(path string) (encFile, error) {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return encFile{}, err
+	file := &EncryptedFile{path: path, salt: data.Salt, iter: data.Iter, aead: aead}
+	if err := file.checkPassphrase(&data); err != nil {
+		return nil, err
 	}
-	unlock, err := filelock.Lock(path + ".lock")
-	if err != nil {
-		return encFile{}, err
-	}
-	defer unlock()
-	data, err := readEncryptedFile(path)
-	if !errors.Is(err, os.ErrNotExist) {
-		return data, err
-	}
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		return encFile{}, err
-	}
-	data = encFile{V: 1, Salt: salt, Iter: pbkdf2Iterations, Items: map[string]encItem{}}
-	// Commit the key parameters before another process can open the file.
-	return data, writeEncryptedFile(path, &data)
+	return file, nil
 }
 
 func readEncryptedFile(path string) (encFile, error) {
@@ -126,7 +144,24 @@ func (e *EncryptedFile) withData(use func(*encFile) error) error {
 	if data.Iter != e.iter || !bytes.Equal(data.Salt, e.salt) {
 		return errors.New("securestore: encrypted file parameters changed since open")
 	}
+	if err := e.checkPassphrase(&data); err != nil {
+		return err
+	}
 	return use(&data)
+}
+
+func (e *EncryptedFile) checkPassphrase(data *encFile) error {
+	check, ok := data.Items[keyCheckItem]
+	if !ok {
+		return nil
+	}
+	_, err := e.decrypt(keyCheckItem, check)
+	return err
+}
+
+// CheckWrite validates the committed file before an operation that must save credentials.
+func (e *EncryptedFile) CheckWrite() error {
+	return e.withData(e.verifyItems)
 }
 
 // Kind identifies the encrypted file backend.
@@ -166,21 +201,32 @@ func (e *EncryptedFile) Set(item string, secret []byte) error {
 	if err := checkName("item", item); err != nil {
 		return err
 	}
-	nonce := make([]byte, e.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
+	sealed, err := e.encrypt(item, secret)
+	if err != nil {
 		return err
 	}
 	return e.withData(func(data *encFile) error {
 		if err := e.verifyItems(data); err != nil {
 			return err
 		}
-		data.Items[item] = encItem{Nonce: nonce, CT: e.aead.Seal(nil, nonce, secret, []byte(item))}
-		return writeEncryptedFile(e.path, data)
+		data.Items[item] = sealed
+		return e.commit(data)
 	})
+}
+
+func (e *EncryptedFile) encrypt(item string, secret []byte) (encItem, error) {
+	nonce := make([]byte, e.aead.NonceSize())
+	if _, err := rand.Read(nonce); err != nil {
+		return encItem{}, err
+	}
+	return encItem{Nonce: nonce, CT: e.aead.Seal(nil, nonce, secret, []byte(item))}, nil
 }
 
 // Delete removes the item from the latest file.
 func (e *EncryptedFile) Delete(item string) error {
+	if item == keyCheckItem {
+		return ErrNotFound
+	}
 	return e.withData(func(data *encFile) error {
 		if _, ok := data.Items[item]; !ok {
 			return ErrNotFound
@@ -189,7 +235,7 @@ func (e *EncryptedFile) Delete(item string) error {
 			return err
 		}
 		delete(data.Items, item)
-		return writeEncryptedFile(e.path, data)
+		return e.commit(data)
 	})
 }
 
@@ -197,6 +243,9 @@ func (e *EncryptedFile) verifyItems(data *encFile) error {
 	// Version 1 authenticates each item. Check every item before a mutation
 	// so a wrong passphrase or a corrupt item cannot replace committed data.
 	for name, it := range data.Items {
+		if name == keyCheckItem {
+			continue // withData has already authenticated this item.
+		}
 		secret, err := e.decrypt(name, it)
 		if err != nil {
 			return err
@@ -206,10 +255,17 @@ func (e *EncryptedFile) verifyItems(data *encFile) error {
 	return nil
 }
 
-func writeEncryptedFile(path string, data *encFile) error {
+func (e *EncryptedFile) commit(data *encFile) error {
+	if _, exists := data.Items[keyCheckItem]; !exists {
+		check, err := e.encrypt(keyCheckItem, nil)
+		if err != nil {
+			return err
+		}
+		data.Items[keyCheckItem] = check
+	}
 	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(path, raw, 0o600)
+	return WriteFileAtomic(e.path, raw, 0o600)
 }
