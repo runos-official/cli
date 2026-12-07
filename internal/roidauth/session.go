@@ -110,7 +110,7 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 	if err != nil {
 		return Identity{}, err
 	}
-	expiresAt := s.now().Add(time.Duration(tokens.ExpiresIn) * time.Second)
+	issuedAt := s.now()
 	id, err := s.Client.identity(tokens.AccessToken, key)
 	if err != nil {
 		return Identity{}, fmt.Errorf("signed in, but could not read who you are: %w", err)
@@ -133,7 +133,7 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 		_ = s.Store.Delete(s.refreshItem())
 		return Identity{}, err
 	}
-	s.publishAccess(tokens, key, expiresAt)
+	s.publishAccess(tokens, key, issuedAt)
 	return id, nil
 }
 
@@ -192,6 +192,9 @@ func (s *Session) Bearer() (string, error) {
 }
 
 func (s *Session) bearerWithKey() (access string, key *Key, err error) {
+	// A caller that had to wait can use a token that was outside the
+	// renewal margin when it started, provided the token is still valid.
+	requestedAt := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer func() {
@@ -225,7 +228,7 @@ func (s *Session) bearerWithKey() (access string, key *Key, err error) {
 	if err != nil {
 		return "", nil, err
 	}
-	record, err := s.readAccess(string(rt), key)
+	record, err := s.readAccess(string(rt), key, requestedAt)
 	if err != nil {
 		return "", nil, err
 	}
@@ -260,7 +263,7 @@ func (s *Session) renewAccess(rt string, key *Key) (string, error) {
 	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
 		return "", err
 	}
-	s.publishAccess(tokens, key, started.Add(time.Duration(tokens.ExpiresIn)*time.Second))
+	s.publishAccess(tokens, key, started)
 	return tokens.AccessToken, nil
 }
 

@@ -37,9 +37,17 @@ func TestAccessRecordIsBoundToTheCurrentSignIn(t *testing.T) {
 			s.LockPath = filepath.Join(t.TempDir(), "roid.lock")
 			return refresh, key, original
 		}, false},
-		{"another API", func(s *Session) (string, *Key, []byte) {
-			s.Client = NewClientWithAPI(issuer.srv.URL, "https://api.example.com")
-			return refresh, key, original
+		{"invalid API binding", func(*Session) (string, *Key, []byte) {
+			var record accessRecord
+			if err := json.Unmarshal(original, &record); err != nil {
+				t.Fatal(err)
+			}
+			record.APIContext = subjectHash("https://api.example.com")
+			raw, err := json.Marshal(record)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return refresh, key, raw
 		}, false},
 		{"another person", func(s *Session) (string, *Key, []byte) {
 			s.Person = "p_other"
@@ -74,11 +82,73 @@ func TestAccessRecordIsBoundToTheCurrentSignIn(t *testing.T) {
 			if err := reader.Store.Set(reader.accessItem(), raw); err != nil {
 				t.Fatal(err)
 			}
-			record, err := reader.readAccess(refresh, key)
+			record, err := reader.readAccess(refresh, key, reader.now())
 			if err != nil || (record.Token != "") != tc.valid {
 				t.Fatalf("cache hit = %t, want %t (error %v)", record.Token != "", tc.valid, err)
 			}
 		})
+	}
+}
+
+func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
+	issuer := newFakeRoid(t)
+	store := newMemStore()
+	first := newTestSession(t, issuer, store)
+	first.ProofHosts = []string{"direct.example.com"}
+	login(t, issuer, first)
+	refresh := string(first.CaptureRefresh())
+	original, err := first.readAccess(refresh, first.key, first.now())
+	if err != nil || original.Token == "" {
+		t.Fatalf("could not read issued access: %v", err)
+	}
+
+	second := newTestSession(t, issuer, store)
+	second.Person, second.LockPath = first.Person, first.LockPath
+	second.Client = NewClientWithAPI(issuer.srv.URL, "https://fronted.example.com")
+	second.ProofHosts = []string{"fronted.example.com"}
+	token, err := second.Bearer()
+	if err != nil || token != original.Token {
+		t.Fatalf("changed API mapping did not reuse family access: %v", err)
+	}
+	raw, err := store.Get(second.accessItem())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var record accessRecord
+	if err := json.Unmarshal(raw, &record); err != nil {
+		t.Fatal(err)
+	}
+	if record.APIContext == original.APIContext || record.Binding == original.Binding ||
+		!record.ExpiresAt.Equal(original.ExpiresAt) || !record.RenewAt.Equal(original.RenewAt) {
+		t.Fatal("API mapping did not update its binding and preserve the original deadlines")
+	}
+	for _, host := range []string{"direct.example.com", "fronted.example.com"} {
+		if _, ok := defaultRegistry.lookup(token, host); !ok {
+			t.Errorf("missing proof registration for %s", host)
+		}
+	}
+	if _, ok := defaultRegistry.lookup(token, "unconfigured.example.com"); ok {
+		t.Error("proof transport authorized an unconfigured target")
+	}
+}
+
+func TestAccessReusesShortTokenUntilItsOriginalExpiry(t *testing.T) {
+	issuer := newFakeRoid(t)
+	issuer.accessTTL = 25
+	s := newTestSession(t, issuer, newMemStore())
+	issuedAt := time.Now()
+	s.Client.Now = func() time.Time { return issuedAt }
+	login(t, issuer, s)
+	refresh, key := string(s.CaptureRefresh()), s.key
+	expiresAt := issuedAt.Add(25 * time.Second)
+	requestedAt := expiresAt.Add(-time.Second)
+	s.Client.Now = func() time.Time { return requestedAt }
+	if record, err := s.readAccess(refresh, key, requestedAt); err != nil || record.Token == "" || !record.ExpiresAt.Equal(expiresAt) {
+		t.Fatalf("short token could not be reused before absolute expiry: %v", err)
+	}
+	s.Client.Now = func() time.Time { return expiresAt }
+	if record, err := s.readAccess(refresh, key, requestedAt); err != nil || record.Token != "" {
+		t.Fatalf("waiting caller received expired access: %v", err)
 	}
 }
 

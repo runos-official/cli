@@ -29,7 +29,7 @@ func TestEncryptedSessionsReuseFreshAccessAcrossProcesses(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	for range 2 {
-		process := startRefreshProcess(t, ctx, dir, issuer.srv.URL, id.PersonID, "run")
+		process := startRefreshProcess(t, ctx, dir, issuer.srv.URL, issuer.srv.URL, id.PersonID, "run")
 		process.expect(t, "opened")
 		process.advance(t)
 		process.expect(t, "starting")
@@ -42,23 +42,48 @@ func TestEncryptedSessionsReuseFreshAccessAcrossProcesses(t *testing.T) {
 }
 
 func TestEncryptedSessionsUseTheCommittedRefreshAcrossProcesses(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		lifetime int
+		splitAPI bool
+	}{
+		{name: "same API", lifetime: 600},
+		{name: "short successor", lifetime: 25},
+		{name: "different API mappings", lifetime: 600, splitAPI: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exerciseConcurrentRefresh(t, tc.lifetime, tc.splitAPI)
+		})
+	}
+}
+
+func exerciseConcurrentRefresh(t *testing.T, lifetime int, splitAPI bool) {
+	t.Helper()
 	issuer := newFakeRoid(t)
-	issuer.accessTTL = int(accessSkew / time.Second)
+	secondAPI := issuer.srv.URL
+	if splitAPI {
+		issuer.allowBothIdentityOrigins = true
+		issuer.splitAPIHost()
+		secondAPI = issuer.api.URL
+	}
 	dir := t.TempDir()
 	path := filepath.Join(dir, "creds.enc")
 	store := openTestEncryptedStore(t, path)
 	session := newTestSession(t, issuer, store)
 	session.LockPath = filepath.Join(dir, "roid.lock")
 	id := login(t, issuer, session)
+	if err := store.Delete(session.accessItem()); err != nil {
+		t.Fatal(err)
+	}
 	issuer.mu.Lock()
-	issuer.accessTTL = 600
+	issuer.accessTTL = lifetime
 	issuer.mu.Unlock()
 	stale := openTestEncryptedStore(t, path)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	first := startRefreshProcess(t, ctx, dir, issuer.srv.URL, id.PersonID, "pause")
-	second := startRefreshProcess(t, ctx, dir, issuer.srv.URL, id.PersonID, "run")
+	first := startRefreshProcess(t, ctx, dir, issuer.srv.URL, issuer.srv.URL, id.PersonID, "pause")
+	second := startRefreshProcess(t, ctx, dir, issuer.srv.URL, secondAPI, id.PersonID, "run")
 	first.expect(t, "opened")
 	second.expect(t, "opened")
 	first.advance(t)
@@ -115,13 +140,13 @@ type refreshProcess struct {
 	lines *bufio.Scanner
 }
 
-func startRefreshProcess(t *testing.T, ctx context.Context, dir, issuer, person, mode string) *refreshProcess {
+func startRefreshProcess(t *testing.T, ctx context.Context, dir, issuer, apiURL, person, mode string) *refreshProcess {
 	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestEncryptedRefreshProcess$", "--", dir, issuer, person, mode)
+	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestEncryptedRefreshProcess$", "--", dir, issuer, apiURL, person, mode)
 	cmd.Stderr = os.Stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {
@@ -170,17 +195,21 @@ func (p *refreshProcess) wait(t *testing.T) {
 }
 
 func TestEncryptedRefreshProcess(t *testing.T) {
-	if len(os.Args) != 7 || os.Args[2] != "--" {
+	if len(os.Args) != 8 || os.Args[2] != "--" {
 		return
 	}
-	dir, issuer, person, mode := os.Args[3], os.Args[4], os.Args[5], os.Args[6]
+	dir, issuer, apiURL, person, mode := os.Args[3], os.Args[4], os.Args[5], os.Args[6], os.Args[7]
 	store := openTestEncryptedStore(t, filepath.Join(dir, "creds.enc"))
 	issuerURL, err := url.Parse(issuer)
 	if err != nil {
 		t.Fatal(err)
 	}
+	apiOrigin, err := url.Parse(apiURL)
+	if err != nil {
+		t.Fatal(err)
+	}
 	InstallProofTransport()
-	session := &Session{Issuer: issuer, Person: person, LockPath: filepath.Join(dir, "roid.lock"), Client: NewClient(issuer), ProofHosts: []string{issuerURL.Host}}
+	session := &Session{Issuer: issuer, Person: person, LockPath: filepath.Join(dir, "roid.lock"), Client: NewClientWithAPI(issuer, apiURL), ProofHosts: []string{issuerURL.Host, apiOrigin.Host}}
 	input := bufio.NewScanner(os.Stdin)
 	if mode == "pause" {
 		store = &pausedRefreshStore{Store: store, input: input, refreshItem: session.refreshItem()}
@@ -195,7 +224,7 @@ func TestEncryptedRefreshProcess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("sign-in check failed: %v", err)
 	}
-	result, err := api.NewClient(issuer).Do(http.MethodGet, "/v1/me", token, nil)
+	result, err := api.NewClient(apiURL).Do(http.MethodGet, "/v1/me", token, nil)
 	var identity Identity
 	if err != nil || !result.OK() || result.Decode(&identity) != nil || identity.PersonID != person {
 		t.Fatalf("protected identity read failed: %v", err)

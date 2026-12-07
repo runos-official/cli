@@ -35,6 +35,11 @@ func (r *registry) add(token string, key *Key, exp time.Time, hosts ...string) {
 		}
 	}
 	hs := map[string]bool{}
+	// A family token can be registered by separate configured mappings
+	// in one process. Keep the targets each mapping has authorized.
+	if previous, ok := r.entries[token]; ok && previous.exp.Equal(exp) && previous.key.Thumbprint() == key.Thumbprint() {
+		hs = previous.hosts
+	}
 	for _, h := range hosts {
 		if h != "" {
 			hs[h] = true
