@@ -3,7 +3,6 @@ package roidauth
 import (
 	"errors"
 	"strings"
-	"time"
 
 	"github.com/runos-official/cli/internal/filelock"
 	"github.com/runos-official/cli/internal/securestore"
@@ -44,16 +43,15 @@ func (s *Session) Logout() error {
 	if s.Store == nil {
 		return &LogoutError{Local: &securestore.NoSecureStoreError{Reason: "no secure store"}}
 	}
-	defaultRegistry.remove(s.access)
-	s.access, s.key, s.accessExp = "", nil, time.Time{}
+	s.forgetAccess()
 	unlock, err := filelock.Lock(s.LockPath)
 	if err != nil {
 		return &LogoutError{Local: err}
 	}
 	defer unlock()
 	result := &LogoutError{Revocation: s.revokeStoredSignIn()}
-	// Keep the refresh token available for a retry if the key cannot be removed.
-	for _, item := range []string{s.keyItem(), s.refreshItem()} {
+	// Keep the refresh token available until local cleanup succeeds.
+	for _, item := range []string{s.keyItem(), s.accessItem(), s.refreshItem()} {
 		if err := s.Store.Delete(item); err != nil && !errors.Is(err, securestore.ErrNotFound) {
 			result.Local = err
 			return result

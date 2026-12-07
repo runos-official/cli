@@ -30,6 +30,9 @@ func TestEncryptedSessionRequiresWritableStagingBeforeIssuerCalls(t *testing.T) 
 			var attempt func() error
 			if operation.name == "refresh" {
 				id := login(t, issuer, session)
+				if err := store.Delete(session.accessItem()); err != nil {
+					t.Fatal(err)
+				}
 				reader := newTestSession(t, issuer, openTestEncryptedStore(t, path))
 				reader.LockPath = session.LockPath
 				reader.Person = id.PersonID
@@ -84,6 +87,9 @@ func TestRefreshChecksEncryptedStoreBeforeExchange(t *testing.T) {
 	store := openTestEncryptedStore(t, path)
 	session := newTestSession(t, issuer, store)
 	id := login(t, issuer, session)
+	if err := store.Delete(session.accessItem()); err != nil {
+		t.Fatal(err)
+	}
 	repair := damageUnrelatedEncryptedItem(t, path, session)
 
 	reader := newTestSession(t, issuer, openTestEncryptedStore(t, path))

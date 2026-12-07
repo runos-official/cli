@@ -68,7 +68,7 @@ func (s *SecretService) Get(item string) ([]byte, error) {
 	}
 	out, err := exec.Command("secret-tool", append([]string{"lookup"}, a...)...).Output()
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 && len(out) == 0 {
+		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 && len(out) == 0 && len(ee.Stderr) == 0 {
 			return nil, ErrNotFound
 		}
 		return nil, fmt.Errorf("securestore: secret-tool lookup: %v", err)

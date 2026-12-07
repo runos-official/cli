@@ -81,9 +81,9 @@ func TestDeviceAndRefreshStayOnTheIssuer(t *testing.T) {
 			split(f)
 			s := loginSession(t, f)
 			login(t, f, s)
-			s.mu.Lock()
-			s.accessExp = s.now() // force a refresh
-			s.mu.Unlock()
+			if err := s.Store.Delete(s.accessItem()); err != nil {
+				t.Fatal(err)
+			}
 			if _, err := s.Bearer(); err != nil {
 				t.Fatal(err)
 			}
