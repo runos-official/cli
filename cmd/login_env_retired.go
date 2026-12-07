@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/runos-official/cli/internal/config"
+	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/spf13/cobra"
 )
 
@@ -14,20 +15,49 @@ import (
 // default at the next sign-in.
 const retiredEnvironment = "beta"
 
-// endStoredRoidSignIn ends the roid sign-in a config holds, and removes its stored secrets. A var so
-// tests stay off the credential store.
-var endStoredRoidSignIn = revokeRecordedRoidSignIn
+// prepareRetiredRoidSignIn captures the sign-in before cleanup can run concurrently with login.
+var prepareRetiredRoidSignIn = captureRetiredRoidSignIn
 
 // endSignInWait bounds how long a sign-in waits for cleanup of the retired sign-in.
 var endSignInWait = 3 * time.Second
 
-func endSignInWithin(cfg *config.Config, wait time.Duration) error {
+type finishRetirement func(updateConfig func(removed bool) error) error
+
+func captureRetiredRoidSignIn(cfg *config.Config) (finishRetirement, error) {
+	session, err := recordedRoidSession(cfg)
+	if err != nil {
+		return nil, &roidauth.LogoutError{Local: err}
+	}
+	if session == nil {
+		return nil, nil
+	}
+	retirement, err := session.CaptureRetirement()
+	if err != nil {
+		return nil, &roidauth.LogoutError{Local: err}
+	}
+	return retirement.Finish, nil
+}
+
+func endSignInWithin(cfg *config.Config, finish finishRetirement, wait time.Duration) error {
+	if finish == nil {
+		return nil
+	}
+	// The caller can time out while cleanup still holds the session lock.
+	// The cleanup goroutine owns its copy of the config in that case.
+	updated := cfg.Clone()
 	done := make(chan error, 1)
 	go func() {
-		done <- endStoredRoidSignIn(cfg)
+		done <- finish(func(removed bool) error {
+			if removed {
+				return updated.ClearRoidSignInIfCurrent()
+			}
+			_, err := updated.UpdateLocal(func(*config.Config) bool { return false })
+			return err
+		})
 	}()
 	select {
 	case err := <-done:
+		*cfg = updated
 		return err
 	case <-time.After(wait):
 		return errors.New("cleanup of the previous sign-in is still pending")
@@ -68,15 +98,19 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 		return false, nil
 	}
 
-	var before config.Config
+	before := cfg.Clone()
+	finish, cleanupErr := prepareRetiredRoidSignIn(&before)
 	moved, err := cfg.UpdateLocal(func(current *config.Config) bool {
 		env := current.GetEnv()
 		if env != retiredEnvironment && (env != config.EnvCustom || !onRetiredEntry(current, rc)) {
 			return false
 		}
-		before = current.Clone()
+		if !before.MatchesRoidSignIn(current) {
+			return false
+		}
+		retired := current.Roid
 		current.ClearSession()
-		current.Roid = before.Roid
+		current.Roid = retired
 		current.ApplyEnvironment(rc.Default, target.Domains.Console, target.Domains.APIURL())
 		if err := current.ApplyEnvironmentAuth(target.Auth); err != nil {
 			current.AuthIssuer = ""
@@ -94,13 +128,10 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	if n, ok := report.(signInNoticer); ok {
 		n.Notice("environment_retired", message)
 	}
-	if err := reportRoidSignOut(cmd, endSignInWithin(&before, endSignInWait)); err != nil {
-		return true, err
+	if cleanupErr == nil {
+		cleanupErr = endSignInWithin(cfg, finish, endSignInWait)
 	}
-	if err := cfg.ClearRoidSignInIfCurrent(); err != nil {
-		return true, fmt.Errorf("could not save the completed sign-out: %w", err)
-	}
-	return true, nil
+	return true, reportRoidSignOut(cmd, cleanupErr)
 }
 
 // onRetiredEntry reports whether the config's console and API URLs are the CDN's entry for the

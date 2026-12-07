@@ -159,14 +159,12 @@ type heldSignIn struct {
 // the issuer it was made with), and reads its refresh token. It changes nothing. Nil when there is
 // no recorded sign-in or its store cannot be opened (the new sign-in then has nothing to retire).
 func holdPreviousRoidSignIn(cmd *cobra.Command, cfg *config.Config) *heldSignIn {
-	if cfg == nil || cfg.Roid == nil || cfg.Roid.PersonID == "" || cfg.Roid.Issuer == "" {
-		return nil
-	}
-	recorded := cfg.Clone()
-	recorded.AuthIssuer = cfg.Roid.Issuer
-	s, err := auth.RoidSession(&recorded)
+	s, err := recordedRoidSession(cfg)
 	if err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not open the credential store to read the previous sign-in: %v\n", err)
+		return nil
+	}
+	if s == nil {
 		return nil
 	}
 	return &heldSignIn{session: s, person: cfg.Roid.PersonID, issuer: cfg.Roid.Issuer, refresh: s.CaptureRefresh()}
@@ -216,16 +214,23 @@ func endRoidSignIn(cmd *cobra.Command, cfg *config.Config) error {
 
 // revokeRecordedRoidSignIn uses the issuer that issued the saved credentials.
 func revokeRecordedRoidSignIn(cfg *config.Config) error {
-	if cfg == nil || cfg.Roid == nil || cfg.Roid.PersonID == "" || cfg.Roid.Issuer == "" {
-		return nil
-	}
-	recorded := cfg.Clone()
-	recorded.AuthIssuer = cfg.Roid.Issuer
-	s, err := auth.RoidSession(&recorded)
+	s, err := recordedRoidSession(cfg)
 	if err != nil {
 		return &roidauth.LogoutError{Local: err}
 	}
+	if s == nil {
+		return nil
+	}
 	return s.Logout()
+}
+
+func recordedRoidSession(cfg *config.Config) (*roidauth.Session, error) {
+	if cfg == nil || cfg.Roid == nil || cfg.Roid.PersonID == "" || cfg.Roid.Issuer == "" {
+		return nil, nil
+	}
+	recorded := cfg.Clone()
+	recorded.AuthIssuer = cfg.Roid.Issuer
+	return auth.RoidSession(&recorded)
 }
 
 func reportRoidSignOut(cmd *cobra.Command, err error) error {

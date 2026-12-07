@@ -4,136 +4,213 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"slices"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
+	"github.com/runos-official/cli/internal/filelock"
 	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/runos-official/cli/internal/securestore"
 	"github.com/spf13/cobra"
 )
 
 func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
-	isolateConfigEnv(t)
-	const (
-		person     = "p_replacement"
-		refresh    = "synthetic replacement refresh"
-		access     = "synthetic replacement access"
-		passphrase = "synthetic replacement passphrase"
-	)
-	t.Setenv(auth.PassphraseEnvVar, passphrase)
-	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var request struct {
-			RefreshToken string `json:"refresh_token"`
-		}
-		if r.Method != http.MethodPost || r.URL.Path != "/cli/token" ||
-			json.NewDecoder(r.Body).Decode(&request) != nil || request.RefreshToken != refresh ||
-			r.Header.Get(roidauth.ProofHeader) == "" {
-			http.Error(w, "unexpected synthetic refresh request", http.StatusBadRequest)
-			return
-		}
-		respondJSON(w, http.StatusOK, `{"access_token":"`+access+`","refresh_token":"synthetic successor","expires_in":600}`)
-	}))
-	t.Cleanup(issuer.Close)
-	rc := retiredCDN()
-	target := rc.Environments[rc.Default]
-	target.Auth.Issuer = issuer.URL
-	rc.Environments[rc.Default] = target
-	stubIssuerConfig(t, rc, nil)
+	for _, test := range []struct {
+		name            string
+		replaced, saved bool
+	}{
+		{name: "credentials written before config save", replaced: true},
+		{name: "replacement config saved", replaced: true, saved: true},
+		{name: "retired sign-in removed"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			isolateConfigEnv(t)
+			const (
+				person     = "p_replacement"
+				retired    = "synthetic retired refresh"
+				refresh    = "synthetic replacement refresh"
+				access     = "synthetic replacement access"
+				passphrase = "synthetic replacement passphrase"
+			)
+			t.Setenv(auth.PassphraseEnvVar, passphrase)
+			var issuerMu sync.Mutex
+			var revoked []string
+			issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				issuerMu.Lock()
+				defer issuerMu.Unlock()
+				var request struct {
+					Token        string `json:"token"`
+					RefreshToken string `json:"refresh_token"`
+				}
+				if r.Method != http.MethodPost || json.NewDecoder(r.Body).Decode(&request) != nil {
+					http.Error(w, "unexpected request", http.StatusBadRequest)
+					return
+				}
+				switch r.URL.Path {
+				case "/cli/logout":
+					revoked = append(revoked, request.Token)
+					respondJSON(w, http.StatusOK, `{"status":"revoked"}`)
+				case "/cli/token":
+					if request.RefreshToken != refresh || r.Header.Get(roidauth.ProofHeader) == "" ||
+						slices.Contains(revoked, refresh) {
+						http.Error(w, "replacement refresh refused", http.StatusBadRequest)
+						return
+					}
+					respondJSON(w, http.StatusOK, `{"access_token":"`+access+`","refresh_token":"synthetic successor","expires_in":600}`)
+				default:
+					http.NotFound(w, r)
+				}
+			}))
+			t.Cleanup(issuer.Close)
+			rc := retiredCDN()
+			target := rc.Environments[rc.Default]
+			target.Auth.Issuer = issuer.URL
+			rc.Environments[rc.Default] = target
+			stubIssuerConfig(t, rc, nil)
 
-	started := make(chan struct{})
-	release := make(chan struct{})
-	var resume sync.Once
-	unblock := func() { resume.Do(func() { close(release) }) }
-	defer unblock()
-	previous, previousWait := endStoredRoidSignIn, endSignInWait
-	endSignInWait = 15 * time.Second
-	endStoredRoidSignIn = func(*config.Config) error {
-		close(started)
-		<-release
-		return nil
-	}
-	t.Cleanup(func() { endStoredRoidSignIn, endSignInWait = previous, previousWait })
+			old := signedInOnBeta()
+			old.Roid = &config.RoidSignIn{Issuer: issuer.URL, PersonID: person}
+			dir, err := config.Dir()
+			if err != nil {
+				t.Fatal(err)
+			}
+			store, err := securestore.NewEncryptedFile(filepath.Join(dir, "roid-credentials.enc"), []byte(passphrase))
+			if err != nil {
+				t.Fatal(err)
+			}
+			issuerHash := sha256.Sum256([]byte(issuer.URL))
+			base := hex.EncodeToString(issuerHash[:6]) + "." + person
+			writePair := func(token string) {
+				t.Helper()
+				unlock, err := filelock.Lock(filepath.Join(dir, "roid.lock"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+				key, err := roidauth.NewKey()
+				if err != nil {
+					t.Fatal(err)
+				}
+				if err := store.Set(base+".refresh", []byte(token)); err != nil {
+					t.Fatal(err)
+				}
+				if err := store.Set(base+".key", key.Seed()); err != nil {
+					t.Fatal(err)
+				}
+			}
+			writePair(retired)
+			if err := old.Save(); err != nil {
+				t.Fatal(err)
+			}
 
-	old := signedInOnBeta()
-	if err := old.Save(); err != nil {
-		t.Fatal(err)
-	}
-	done := make(chan error, 1)
-	go func() {
-		cmd := &cobra.Command{}
-		cmd.SetErr(io.Discard)
-		_, err := moveOffRetiredEnvironment(cmd, old, textSignIn{out: io.Discard})
-		done <- err
-	}()
-	select {
-	case <-started:
-	case <-time.After(5 * time.Second):
-		t.Fatal("retired cleanup did not start")
-	}
+			started := make(chan struct{})
+			release := make(chan struct{})
+			var resume sync.Once
+			unblock := func() { resume.Do(func() { close(release) }) }
+			defer unblock()
+			previous, previousWait := prepareRetiredRoidSignIn, endSignInWait
+			endSignInWait = 5 * time.Second
+			prepareRetiredRoidSignIn = func(cfg *config.Config) (finishRetirement, error) {
+				finish, err := previous(cfg)
+				if err != nil {
+					return nil, err
+				}
+				return func(updateConfig func(bool) error) error {
+					close(started)
+					<-release
+					return finish(updateConfig)
+				}, nil
+			}
+			t.Cleanup(func() { prepareRetiredRoidSignIn, endSignInWait = previous, previousWait })
 
-	newer, err := config.Load()
-	if err != nil || newer.Env != rc.Default {
-		t.Fatalf("retirement did not publish the default environment: %v", err)
-	}
-	dir, err := config.Dir()
-	if err != nil {
-		t.Fatal(err)
-	}
-	store, err := securestore.NewEncryptedFile(filepath.Join(dir, "roid-credentials.enc"), []byte(passphrase))
-	if err != nil {
-		t.Fatal(err)
-	}
-	key, err := roidauth.NewKey()
-	if err != nil {
-		t.Fatal(err)
-	}
-	issuerHash := sha256.Sum256([]byte(issuer.URL))
-	base := hex.EncodeToString(issuerHash[:6]) + "." + person
-	if err := store.Set(base+".refresh", []byte(refresh)); err != nil {
-		t.Fatal(err)
-	}
-	if err := store.Set(base+".key", key.Seed()); err != nil {
-		t.Fatal(err)
-	}
-	newer.ApplyRoidLogin(issuer.URL, person, "abcde", "2026-01-01T00:00:00Z")
-	newer.DefaultClusterID = "example-cluster"
-	if err := newer.Save(); err != nil {
-		t.Fatal(err)
-	}
+			done := make(chan error, 1)
+			go func() {
+				cmd := &cobra.Command{}
+				cmd.SetErr(io.Discard)
+				_, err := moveOffRetiredEnvironment(cmd, old, textSignIn{out: io.Discard})
+				done <- err
+			}()
+			select {
+			case <-started:
+			case <-time.After(5 * time.Second):
+				t.Fatal("retired cleanup did not start")
+			}
+			current, err := config.Load()
+			if err != nil || current.Env != rc.Default {
+				t.Fatalf("retirement did not publish the default environment: %v", err)
+			}
+			current.DefaultClusterID = "example-cluster"
+			if test.replaced {
+				writePair(refresh)
+			}
+			if test.saved {
+				current.ApplyRoidLogin(issuer.URL, person, "acct-new", "2026-01-01T00:00:00Z")
+				current.DefaultClusterID = "example-cluster"
+			}
+			if err := current.Save(); err != nil {
+				t.Fatal(err)
+			}
 
-	unblock()
-	select {
-	case err := <-done:
-		if err != nil {
-			t.Fatal(err)
-		}
-	case <-time.After(5 * time.Second):
-		t.Fatal("retired cleanup did not finish")
-	}
-	persisted, err := config.Load()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if persisted.Roid == nil || *persisted.Roid != *newer.Roid ||
-		persisted.AccountID != newer.AccountID || persisted.DefaultClusterID != newer.DefaultClusterID {
-		t.Fatal("retired cleanup overwrote the newer sign-in or account context")
-	}
-	if old.Roid == nil || *old.Roid != *newer.Roid {
-		t.Fatal("the command kept a stale in-memory config")
-	}
-	session, err := auth.RoidSession(persisted)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if token, err := session.Bearer(); err != nil || token != access {
-		t.Fatalf("the replacement credentials do not refresh: %v", err)
+			unblock()
+			select {
+			case err := <-done:
+				if err != nil {
+					t.Fatal(err)
+				}
+			case <-time.After(5 * time.Second):
+				t.Fatal("retired cleanup did not finish")
+			}
+			issuerMu.Lock()
+			revokedRetiredOnly := slices.Equal(revoked, []string{retired})
+			issuerMu.Unlock()
+			if !revokedRetiredOnly {
+				t.Errorf("issuer did not receive exactly one revocation for the retired family")
+			}
+			persisted, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if persisted.DefaultClusterID != current.DefaultClusterID || persisted.AccountID != current.AccountID {
+				t.Error("cleanup overwrote other saved settings")
+			}
+			if !test.replaced {
+				if persisted.Roid != nil || old.Roid != nil {
+					t.Error("cleanup kept the retired sign-in record")
+				}
+				for _, item := range []string{base + ".refresh", base + ".key"} {
+					if _, err := store.Get(item); !errors.Is(err, securestore.ErrNotFound) {
+						t.Errorf("cleanup kept a retired credential: %v", err)
+					}
+				}
+				return
+			}
+			if persisted.Roid == nil || *persisted.Roid != *current.Roid ||
+				old.Roid == nil || *old.Roid != *current.Roid {
+				t.Error("cleanup cleared the sign-in while its credential slots held a replacement")
+			}
+			if !test.saved {
+				current.ApplyRoidLogin(issuer.URL, person, "acct-new", "2026-01-01T00:00:00Z")
+				if err := current.Save(); err != nil {
+					t.Fatal(err)
+				}
+				persisted = current
+			}
+			session, err := auth.RoidSession(persisted)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if token, err := session.Bearer(); err != nil || token != access {
+				t.Errorf("the replacement credentials do not refresh: %v", err)
+			}
+		})
 	}
 }
 

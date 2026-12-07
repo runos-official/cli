@@ -2,11 +2,13 @@ package roidauth
 
 import (
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -27,6 +29,8 @@ var ErrSessionEnded = errors.New("your sign-in has ended: run 'runos login' to s
 
 // accessSkew renews an access token this long before roid would refuse it.
 const accessSkew = 30 * time.Second
+
+const representativeRefreshBytes = 64
 
 var personIDShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 
@@ -87,7 +91,7 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 	if s.Store == nil {
 		return Identity{}, &securestore.NoSecureStoreError{Reason: "no secure store"}
 	}
-	if err := s.checkCredentialWrite(); err != nil {
+	if err := s.checkLoginPrerequisites(); err != nil {
 		return Identity{}, err
 	}
 	key, err := NewKey()
@@ -210,7 +214,7 @@ func (s *Session) Bearer() (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := s.checkCredentialWrite(); err != nil {
+	if err := s.checkCredentialWrite(map[string]int{s.refreshItem(): max(len(rt), representativeRefreshBytes)}); err != nil {
 		return "", err
 	}
 	tokens, err := s.Client.Refresh(string(rt), key)
@@ -234,9 +238,27 @@ func (s *Session) Bearer() (string, error) {
 	return tokens.AccessToken, nil
 }
 
-func (s *Session) checkCredentialWrite() error {
-	if store, ok := s.Store.(interface{ CheckWrite() error }); ok {
-		if err := store.CheckWrite(); err != nil {
+func (s *Session) checkLoginPrerequisites() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock, err := filelock.Lock(s.LockPath)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+
+	// The person is unknown before authorization. Allow space for two new
+	// items with the longest supported name, outside the real item namespace.
+	base := "." + strings.Repeat("x", 12+63)
+	return s.checkCredentialWrite(map[string]int{
+		base + ".refresh": representativeRefreshBytes,
+		base + ".key":     ed25519.SeedSize,
+	})
+}
+
+func (s *Session) checkCredentialWrite(itemSizes map[string]int) error {
+	if store, ok := s.Store.(interface{ CheckWrite(map[string]int) error }); ok {
+		if err := store.CheckWrite(itemSizes); err != nil {
 			return fmt.Errorf("could not validate the credential store: %w", err)
 		}
 	}
