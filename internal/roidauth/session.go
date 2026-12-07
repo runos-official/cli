@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/runos-official/cli/internal/filelock"
 	"github.com/runos-official/cli/internal/securestore"
 )
 
@@ -38,8 +39,8 @@ type Session struct {
 	// Login and after Logout.
 	Person string
 	Store  securestore.Store
-	// LockPath orders refreshes across CLI processes. Without it two
-	// processes that read the same refresh token revoke their own family.
+	// LockPath orders credential changes across CLI processes.
+	// Take this lock with mu held, before calling the store.
 	LockPath string
 	Client   *Client
 	// ProofHosts are the hosts (host:port) the proof transport may send
@@ -108,13 +109,13 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 	if !personIDShape.MatchString(id.PersonID) {
 		return Identity{}, fmt.Errorf("the identity service returned an unexpected person id")
 	}
-	unlock, err := lockFile(s.LockPath)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock, err := filelock.Lock(s.LockPath)
 	if err != nil {
 		return Identity{}, err
 	}
 	defer unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.Person = id.PersonID
 	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
 		return Identity{}, err
@@ -186,7 +187,7 @@ func (s *Session) Bearer() (string, error) {
 	if s.Person == "" || s.Store == nil {
 		return "", ErrNotSignedIn
 	}
-	unlock, err := lockFile(s.LockPath)
+	unlock, err := filelock.Lock(s.LockPath)
 	if err != nil {
 		return "", err
 	}
@@ -248,7 +249,7 @@ func (s *Session) Logout() error {
 	if s.Person == "" || s.Store == nil {
 		return nil
 	}
-	unlock, err := lockFile(s.LockPath)
+	unlock, err := filelock.Lock(s.LockPath)
 	if err != nil {
 		return err
 	}

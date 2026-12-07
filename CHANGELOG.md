@@ -1,5 +1,11 @@
 # Changelog
 
+## v1.26.1
+
+### Fixed
+
+- Concurrent CLI commands that use the encrypted credential file now refresh the sign-in in order. Each command reads the credentials saved by the previous command, and a later write preserves a completed sign-out.
+
 ## v1.26.0
 
 ### Added

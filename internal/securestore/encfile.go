@@ -1,6 +1,7 @@
 package securestore
 
 import (
+	"bytes"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/pbkdf2"
@@ -10,7 +11,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"sync"
+	"path/filepath"
+
+	"github.com/runos-official/cli/internal/filelock"
 )
 
 // pbkdf2Iterations follows the OWASP 2023 figure for PBKDF2-HMAC-SHA256.
@@ -35,37 +38,26 @@ type encFile struct {
 // swapped, under a key from PBKDF2 of the passphrase. Writes are atomic.
 type EncryptedFile struct {
 	path string
-	mu   sync.Mutex
+	salt []byte
+	iter int
 	aead cipher.AEAD
-	data encFile
 }
 
-// NewEncryptedFile opens or creates the file. Opening an existing file
-// with the wrong passphrase fails on the first Get.
+// NewEncryptedFile opens or creates the file. Reading or changing a stored
+// item requires the passphrase that protects its ciphertext.
 func NewEncryptedFile(path string, passphrase []byte) (Store, error) {
 	if len(passphrase) == 0 {
 		return nil, errors.New("securestore: empty passphrase")
 	}
-	ef := &EncryptedFile{path: path}
-	raw, err := os.ReadFile(path)
-	switch {
-	case errors.Is(err, os.ErrNotExist):
-		salt := make([]byte, 16)
-		if _, err := rand.Read(salt); err != nil {
-			return nil, err
-		}
-		ef.data = encFile{V: 1, Salt: salt, Iter: pbkdf2Iterations, Items: map[string]encItem{}}
-	case err != nil:
+	path, err := filepath.Abs(path)
+	if err != nil {
 		return nil, err
-	default:
-		if err := json.Unmarshal(raw, &ef.data); err != nil || ef.data.V != 1 || len(ef.data.Salt) < 16 || ef.data.Iter < 100_000 {
-			return nil, fmt.Errorf("securestore: unreadable encrypted file: %v", err)
-		}
-		if ef.data.Items == nil {
-			ef.data.Items = map[string]encItem{}
-		}
 	}
-	key, err := pbkdf2.Key(sha256.New, string(passphrase), ef.data.Salt, ef.data.Iter, 32)
+	data, err := openEncryptedFile(path)
+	if err != nil {
+		return nil, err
+	}
+	key, err := pbkdf2.Key(sha256.New, string(passphrase), data.Salt, data.Iter, 32)
 	if err != nil {
 		return nil, err
 	}
@@ -73,23 +65,94 @@ func NewEncryptedFile(path string, passphrase []byte) (Store, error) {
 	if err != nil {
 		return nil, err
 	}
-	if ef.aead, err = cipher.NewGCM(block); err != nil {
+	aead, err := cipher.NewGCM(block)
+	if err != nil {
 		return nil, err
 	}
-	return ef, nil
+	return &EncryptedFile{path: path, salt: data.Salt, iter: data.Iter, aead: aead}, nil
 }
 
+func openEncryptedFile(path string) (encFile, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return encFile{}, err
+	}
+	unlock, err := filelock.Lock(path + ".lock")
+	if err != nil {
+		return encFile{}, err
+	}
+	defer unlock()
+	data, err := readEncryptedFile(path)
+	if !errors.Is(err, os.ErrNotExist) {
+		return data, err
+	}
+	salt := make([]byte, 16)
+	if _, err := rand.Read(salt); err != nil {
+		return encFile{}, err
+	}
+	data = encFile{V: 1, Salt: salt, Iter: pbkdf2Iterations, Items: map[string]encItem{}}
+	// Commit the key parameters before another process can open the file.
+	return data, writeEncryptedFile(path, &data)
+}
+
+func readEncryptedFile(path string) (encFile, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return encFile{}, err
+	}
+	var data encFile
+	if err := json.Unmarshal(raw, &data); err != nil {
+		return encFile{}, fmt.Errorf("securestore: unreadable encrypted file: %w", err)
+	}
+	if data.V != 1 || len(data.Salt) < 16 || data.Iter < 100_000 {
+		return encFile{}, errors.New("securestore: unsupported encrypted file parameters")
+	}
+	if data.Items == nil {
+		data.Items = map[string]encItem{}
+	}
+	return data, nil
+}
+
+func (e *EncryptedFile) withData(use func(*encFile) error) error {
+	// Lock the sibling file because the credential file changes inode on write.
+	unlock, err := filelock.Lock(e.path + ".lock")
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	data, err := readEncryptedFile(e.path)
+	if err != nil {
+		return err
+	}
+	if data.Iter != e.iter || !bytes.Equal(data.Salt, e.salt) {
+		return errors.New("securestore: encrypted file parameters changed since open")
+	}
+	return use(&data)
+}
+
+// Kind identifies the encrypted file backend.
 func (e *EncryptedFile) Kind() string { return "encrypted-file" }
 
+// Get reads the item from the latest committed file.
 func (e *EncryptedFile) Get(item string) ([]byte, error) {
 	if err := checkName("item", item); err != nil {
 		return nil, err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	it, ok := e.data.Items[item]
-	if !ok {
-		return nil, ErrNotFound
+	var secret []byte
+	err := e.withData(func(data *encFile) error {
+		it, ok := data.Items[item]
+		if !ok {
+			return ErrNotFound
+		}
+		var err error
+		secret, err = e.decrypt(item, it)
+		return err
+	})
+	return secret, err
+}
+
+func (e *EncryptedFile) decrypt(item string, it encItem) ([]byte, error) {
+	if len(it.Nonce) != e.aead.NonceSize() {
+		return nil, errors.New("securestore: invalid encrypted item nonce")
 	}
 	pt, err := e.aead.Open(nil, it.Nonce, it.CT, []byte(item))
 	if err != nil {
@@ -98,6 +161,7 @@ func (e *EncryptedFile) Get(item string) ([]byte, error) {
 	return pt, nil
 }
 
+// Set commits the item along with the other items in the latest file.
 func (e *EncryptedFile) Set(item string, secret []byte) error {
 	if err := checkName("item", item); err != nil {
 		return err
@@ -106,26 +170,46 @@ func (e *EncryptedFile) Set(item string, secret []byte) error {
 	if _, err := rand.Read(nonce); err != nil {
 		return err
 	}
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	e.data.Items[item] = encItem{Nonce: nonce, CT: e.aead.Seal(nil, nonce, secret, []byte(item))}
-	return e.flushLocked()
+	return e.withData(func(data *encFile) error {
+		if err := e.verifyItems(data); err != nil {
+			return err
+		}
+		data.Items[item] = encItem{Nonce: nonce, CT: e.aead.Seal(nil, nonce, secret, []byte(item))}
+		return writeEncryptedFile(e.path, data)
+	})
 }
 
+// Delete removes the item from the latest file.
 func (e *EncryptedFile) Delete(item string) error {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	if _, ok := e.data.Items[item]; !ok {
-		return ErrNotFound
-	}
-	delete(e.data.Items, item)
-	return e.flushLocked()
+	return e.withData(func(data *encFile) error {
+		if _, ok := data.Items[item]; !ok {
+			return ErrNotFound
+		}
+		if err := e.verifyItems(data); err != nil {
+			return err
+		}
+		delete(data.Items, item)
+		return writeEncryptedFile(e.path, data)
+	})
 }
 
-func (e *EncryptedFile) flushLocked() error {
-	raw, err := json.Marshal(e.data)
+func (e *EncryptedFile) verifyItems(data *encFile) error {
+	// Version 1 authenticates each item. Check every item before a mutation
+	// so a wrong passphrase or a corrupt item cannot replace committed data.
+	for name, it := range data.Items {
+		secret, err := e.decrypt(name, it)
+		if err != nil {
+			return err
+		}
+		clear(secret)
+	}
+	return nil
+}
+
+func writeEncryptedFile(path string, data *encFile) error {
+	raw, err := json.Marshal(data)
 	if err != nil {
 		return err
 	}
-	return WriteFileAtomic(e.path, raw, 0o600)
+	return WriteFileAtomic(path, raw, 0o600)
 }

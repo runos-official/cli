@@ -1,6 +1,6 @@
 //go:build windows
 
-package roidauth
+package filelock
 
 import (
 	"os"
@@ -8,12 +8,9 @@ import (
 	"golang.org/x/sys/windows"
 )
 
-// lockFile takes an exclusive LockFileEx lock on path, the Windows form of
+// lock takes an exclusive LockFileEx lock on path, the Windows form of
 // the flock the unix build takes.
-func lockFile(path string) (func(), error) {
-	if path == "" {
-		return func() {}, nil
-	}
+func lock(path string) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err

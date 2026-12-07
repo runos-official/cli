@@ -2,10 +2,49 @@ package roidauth
 
 import (
 	"context"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestEncryptedReplacementWorksThroughAnAlreadyOpenStore(t *testing.T) {
+	issuer := newFakeRoid(t)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "creds.enc")
+	lock := filepath.Join(dir, "roid.lock")
+
+	current := newTestSession(t, issuer, openTestEncryptedStore(t, path))
+	current.LockPath = lock
+	id := login(t, issuer, current)
+	old := current.CaptureRefresh()
+	if len(old) == 0 {
+		t.Fatal("no refresh token captured before replacement")
+	}
+	issuer.mu.Lock()
+	oldFamily := issuer.refresh[string(old)]
+	issuer.mu.Unlock()
+	reader := newTestSession(t, issuer, openTestEncryptedStore(t, path))
+	reader.LockPath = lock
+	reader.Person = id.PersonID
+
+	replacement := newTestSession(t, issuer, openTestEncryptedStore(t, path))
+	replacement.LockPath = lock
+	login(t, issuer, replacement)
+	current.Release()
+	if err := current.RevokeCaptured(old); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := reader.Identity(); err != nil || got.PersonID != id.PersonID {
+		t.Fatalf("the open store did not use the replacement sign-in: %v", err)
+	}
+	issuer.mu.Lock()
+	revoked, oldRevoked := len(issuer.revoked), issuer.revoked[oldFamily]
+	issuer.mu.Unlock()
+	if revoked != 1 || !oldRevoked {
+		t.Fatalf("replacement revoked %d families, want exactly the old family", revoked)
+	}
+}
 
 // A new sign-in must not end the current one until the person has approved the new one. A
 // sign-in that is cancelled, expires or is killed before approval has to leave the person signed in.
