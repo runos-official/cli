@@ -1,18 +1,15 @@
 //go:build unix
 
-package roidauth
+package filelock
 
 import (
 	"os"
 	"syscall"
 )
 
-// lockFile takes an exclusive flock on path. Each call opens its own file
+// lock takes an exclusive flock on path. Each call opens its own file
 // description, so the lock also orders goroutines in one process.
-func lockFile(path string) (func(), error) {
-	if path == "" {
-		return func() {}, nil
-	}
+func lock(path string) (func(), error) {
 	f, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
 		return nil, err

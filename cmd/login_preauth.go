@@ -58,7 +58,9 @@ func runPreauth(cmd *cobra.Command, args []string) error {
 	}
 
 	session := deviceAuthSession(resp, signIn)
-	endRoidSignIn(cmd, cfg)
+	if err := endRoidSignIn(cmd, cfg); err != nil {
+		return err
+	}
 	memberships, _ := sessionMemberships(cfg, session)
 	commitBrowserSession(cfg, session, memberships)
 	if err := cfg.Save(); err != nil {

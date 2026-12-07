@@ -130,7 +130,10 @@ func interactiveLoginReportingWith(cmd *cobra.Command, report signInReporter, ch
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
-	moveOffRetiredEnvironment(cmd, cfg, report)
+	if _, err := moveOffRetiredEnvironment(cmd, cfg, report); err != nil {
+		report.Failed("credential_store", err.Error())
+		return err
+	}
 	useRoid, err := useRoidSignIn(cfg, report, cmd.ErrOrStderr())
 	if err != nil {
 		return err
@@ -146,7 +149,10 @@ func interactiveLoginReportingWith(cmd *cobra.Command, report signInReporter, ch
 	if err != nil {
 		return err
 	}
-	endRoidSignIn(cmd, cfg) // a Firebase sign-in replaces any roid sign-in; revoke it, do not orphan it
+	if err := endRoidSignIn(cmd, cfg); err != nil {
+		report.Failed("credential_store", err.Error())
+		return err
+	}
 	memberships, _ := sessionMemberships(cfg, session)
 	commitBrowserSession(cfg, session, memberships)
 	if err := cfg.Save(); err != nil {
@@ -337,7 +343,9 @@ func loginWithAPIKey(cmd *cobra.Command, apiKey string) error {
 	}
 
 	previousAccountID := cfg.AccountID
-	endRoidSignIn(cmd, cfg)
+	if err := endRoidSignIn(cmd, cfg); err != nil {
+		return err
+	}
 	cfg.ApplyAPIKeyLogin(aid, strings.TrimSpace(apiKey), time.Now().UTC().Format(time.RFC3339))
 	if err := cfg.Save(); err != nil {
 		return fmt.Errorf("failed to save credentials: %w", err)

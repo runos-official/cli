@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/runos-official/cli/internal/filelock"
 	"github.com/runos-official/cli/internal/securestore"
 )
 
@@ -38,8 +39,8 @@ type Session struct {
 	// Login and after Logout.
 	Person string
 	Store  securestore.Store
-	// LockPath orders refreshes across CLI processes. Without it two
-	// processes that read the same refresh token revoke their own family.
+	// LockPath orders credential changes across CLI processes.
+	// Take this lock with mu held, before calling the store.
 	LockPath string
 	Client   *Client
 	// ProofHosts are the hosts (host:port) the proof transport may send
@@ -86,6 +87,9 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 	if s.Store == nil {
 		return Identity{}, &securestore.NoSecureStoreError{Reason: "no secure store"}
 	}
+	if err := s.checkCredentialWrite(); err != nil {
+		return Identity{}, err
+	}
 	key, err := NewKey()
 	if err != nil {
 		return Identity{}, err
@@ -108,13 +112,13 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 	if !personIDShape.MatchString(id.PersonID) {
 		return Identity{}, fmt.Errorf("the identity service returned an unexpected person id")
 	}
-	unlock, err := lockFile(s.LockPath)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	unlock, err := filelock.Lock(s.LockPath)
 	if err != nil {
 		return Identity{}, err
 	}
 	defer unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	s.Person = id.PersonID
 	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
 		return Identity{}, err
@@ -186,7 +190,7 @@ func (s *Session) Bearer() (string, error) {
 	if s.Person == "" || s.Store == nil {
 		return "", ErrNotSignedIn
 	}
-	unlock, err := lockFile(s.LockPath)
+	unlock, err := filelock.Lock(s.LockPath)
 	if err != nil {
 		return "", err
 	}
@@ -204,6 +208,9 @@ func (s *Session) Bearer() (string, error) {
 	}
 	key, err := KeyFromSeed(seed)
 	if err != nil {
+		return "", err
+	}
+	if err := s.checkCredentialWrite(); err != nil {
 		return "", err
 	}
 	tokens, err := s.Client.Refresh(string(rt), key)
@@ -227,6 +234,15 @@ func (s *Session) Bearer() (string, error) {
 	return tokens.AccessToken, nil
 }
 
+func (s *Session) checkCredentialWrite() error {
+	if store, ok := s.Store.(interface{ CheckWrite() error }); ok {
+		if err := store.CheckWrite(); err != nil {
+			return fmt.Errorf("could not validate the credential store: %w", err)
+		}
+	}
+	return nil
+}
+
 // Identity reads who this session signs in as.
 func (s *Session) Identity() (Identity, error) {
 	access, err := s.Bearer()
@@ -237,35 +253,4 @@ func (s *Session) Identity() (Identity, error) {
 	key := s.key
 	s.mu.Unlock()
 	return s.Client.identity(access, key)
-}
-
-// Logout revokes the token family on the server, then deletes the local
-// secrets whatever the server said. A failed server revoke is returned so
-// the command can say the server did not confirm it.
-func (s *Session) Logout() error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.Person == "" || s.Store == nil {
-		return nil
-	}
-	unlock, err := lockFile(s.LockPath)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	var serverErr error
-	if rt, err := s.Store.Get(s.refreshItem()); err == nil {
-		serverErr = s.Client.Logout(string(rt))
-	}
-	for _, it := range []string{s.refreshItem(), s.keyItem()} {
-		if err := s.Store.Delete(it); err != nil && !errors.Is(err, securestore.ErrNotFound) {
-			return err
-		}
-	}
-	defaultRegistry.remove(s.access)
-	s.access, s.key, s.accessExp, s.Person = "", nil, time.Time{}, ""
-	if serverErr != nil {
-		return fmt.Errorf("signed out on this machine, but the server did not confirm the revoke: %w", serverErr)
-	}
-	return nil
 }
