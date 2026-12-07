@@ -46,18 +46,21 @@ func TestEncryptedSessionsUseTheCommittedRefreshAcrossProcesses(t *testing.T) {
 		name     string
 		lifetime int
 		splitAPI bool
+		pause    string
 	}{
-		{name: "same API", lifetime: 600},
-		{name: "short successor", lifetime: 25},
-		{name: "different API mappings", lifetime: 600, splitAPI: true},
+		{name: "same API", lifetime: 600, pause: "pause"},
+		{name: "short successor", lifetime: 25, pause: "pause"},
+		{name: "different API mappings", lifetime: 600, splitAPI: true, pause: "pause"},
+		{name: "still valid after delayed refresh commit", lifetime: 31, pause: "pause-refresh-write"},
+		{name: "still valid after delayed access publication", lifetime: 31, pause: "pause-access-write"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			exerciseConcurrentRefresh(t, tc.lifetime, tc.splitAPI)
+			exerciseConcurrentRefresh(t, tc.lifetime, tc.splitAPI, tc.pause)
 		})
 	}
 }
 
-func exerciseConcurrentRefresh(t *testing.T, lifetime int, splitAPI bool) {
+func exerciseConcurrentRefresh(t *testing.T, lifetime int, splitAPI bool, pause string) {
 	t.Helper()
 	issuer := newFakeRoid(t)
 	secondAPI := issuer.srv.URL
@@ -82,13 +85,17 @@ func exerciseConcurrentRefresh(t *testing.T, lifetime int, splitAPI bool) {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	first := startRefreshProcess(t, ctx, dir, issuer.srv.URL, issuer.srv.URL, id.PersonID, "pause")
+	first := startRefreshProcess(t, ctx, dir, issuer.srv.URL, issuer.srv.URL, id.PersonID, pause)
 	second := startRefreshProcess(t, ctx, dir, issuer.srv.URL, secondAPI, id.PersonID, "run")
 	first.expect(t, "opened")
 	second.expect(t, "opened")
 	first.advance(t)
 	first.expect(t, "starting")
 	first.expect(t, "locked")
+	if pause != "pause" {
+		// Let a 31-second token enter its 30-second margin while its write is held.
+		time.Sleep(2 * time.Second)
+	}
 	second.advance(t)
 	second.expect(t, "starting")
 	first.advance(t)
@@ -211,8 +218,13 @@ func TestEncryptedRefreshProcess(t *testing.T) {
 	InstallProofTransport()
 	session := &Session{Issuer: issuer, Person: person, LockPath: filepath.Join(dir, "roid.lock"), Client: NewClientWithAPI(issuer, apiURL), ProofHosts: []string{issuerURL.Host, apiOrigin.Host}}
 	input := bufio.NewScanner(os.Stdin)
-	if mode == "pause" {
-		store = &pausedRefreshStore{Store: store, input: input, refreshItem: session.refreshItem()}
+	switch mode {
+	case "pause":
+		store = &pausedRefreshStore{Store: store, input: input, readItem: session.refreshItem()}
+	case "pause-refresh-write":
+		store = &pausedRefreshStore{Store: store, input: input, writeItem: session.refreshItem()}
+	case "pause-access-write":
+		store = &pausedRefreshStore{Store: store, input: input, writeItem: session.accessItem()}
 	}
 	session.Store = store
 	fmt.Println("opened")
@@ -234,16 +246,34 @@ func TestEncryptedRefreshProcess(t *testing.T) {
 
 type pausedRefreshStore struct {
 	securestore.Store
-	input       *bufio.Scanner
-	refreshItem string
+	input     *bufio.Scanner
+	readItem  string
+	writeItem string
 }
 
 func (s *pausedRefreshStore) Get(item string) ([]byte, error) {
-	if item == s.refreshItem {
-		fmt.Println("locked")
-		if !s.input.Scan() {
-			return nil, errors.New("helper did not get the commit signal")
+	if item == s.readItem {
+		if err := s.pause(); err != nil {
+			return nil, err
 		}
 	}
 	return s.Store.Get(item)
+}
+
+func (s *pausedRefreshStore) Set(item string, secret []byte) error {
+	if item == s.writeItem {
+		s.writeItem = ""
+		if err := s.pause(); err != nil {
+			return err
+		}
+	}
+	return s.Store.Set(item, secret)
+}
+
+func (s *pausedRefreshStore) pause() error {
+	fmt.Println("locked")
+	if !s.input.Scan() {
+		return errors.New("helper did not get the commit signal")
+	}
+	return nil
 }

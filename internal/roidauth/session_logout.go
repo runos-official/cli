@@ -49,6 +49,7 @@ func (s *Session) Logout() error {
 		return &LogoutError{Local: err}
 	}
 	defer unlock()
+	defaultRegistry.invalidate(s.proofScope())
 	result := &LogoutError{Revocation: s.revokeStoredSignIn()}
 	// Keep the refresh token available until local cleanup succeeds.
 	for _, item := range []string{s.keyItem(), s.accessItem(), s.refreshItem()} {

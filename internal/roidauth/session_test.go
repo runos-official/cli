@@ -237,7 +237,7 @@ func TestProofTransportSignsOnlyThisSessionsTokenToAllowedHosts(t *testing.T) {
 	defer other.Close()
 	reg := &registry{}
 	apiURL, _ := url.Parse(api.URL)
-	reg.add(at, s.key, time.Now().Add(time.Minute), apiURL.Host)
+	reg.add(s, at, s.key, time.Now().Add(time.Minute), apiURL.Host)
 	client := &http.Client{Transport: &proofTransport{base: http.DefaultTransport, reg: reg}}
 
 	send := func(target, token string) {
@@ -294,7 +294,7 @@ func TestAProofMadeForTheAPICannotBeSpentAtRoid(t *testing.T) {
 	defer api.Close()
 	reg := &registry{}
 	apiURL, _ := url.Parse(api.URL)
-	reg.add(at, s.key, time.Now().Add(time.Minute), apiURL.Host)
+	reg.add(s, at, s.key, time.Now().Add(time.Minute), apiURL.Host)
 	client := &http.Client{Transport: &proofTransport{base: http.DefaultTransport, reg: reg}}
 	req, _ := http.NewRequest("GET", api.URL+"/v1/apps?page=2#x", nil)
 	req.Header.Set("Authorization", "Bearer "+at)

@@ -73,15 +73,12 @@ func (s *Session) keyItem() string     { return s.itemBase() + ".key" }
 // remember registers an access token with the proof transport. The caller
 // holds s.mu.
 func (s *Session) remember(record accessRecord, key *Key) {
-	if s.key != nil && s.key.Thumbprint() != key.Thumbprint() {
-		s.forgetAccess()
-	}
 	s.access, s.key = record.Token, key
-	defaultRegistry.add(record.Token, key, record.ExpiresAt, s.ProofHosts...)
+	defaultRegistry.add(s, record.Token, key, record.ExpiresAt, s.ProofHosts...)
 }
 
 func (s *Session) forgetAccess() {
-	defaultRegistry.remove(s.access)
+	defaultRegistry.removeOwner(s)
 	s.access, s.key = "", nil
 }
 
@@ -125,6 +122,9 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 		return Identity{}, err
 	}
 	defer unlock()
+	if s.Person != id.PersonID {
+		s.forgetAccess()
+	}
 	s.Person = id.PersonID
 	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
 		return Identity{}, err
@@ -133,7 +133,7 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 		_ = s.Store.Delete(s.refreshItem())
 		return Identity{}, err
 	}
-	s.publishAccess(tokens, key, issuedAt)
+	s.remember(s.publishAccess(tokens, key, issuedAt), key)
 	return id, nil
 }
 
@@ -192,8 +192,7 @@ func (s *Session) Bearer() (string, error) {
 }
 
 func (s *Session) bearerWithKey() (access string, key *Key, err error) {
-	// A caller that had to wait can use a token that was outside the
-	// renewal margin when it started, provided the token is still valid.
+	// A waiter can use a still-valid token published while it waited.
 	requestedAt := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -212,16 +211,21 @@ func (s *Session) bearerWithKey() (access string, key *Key, err error) {
 	defer unlock()
 	rt, err := s.Store.Get(s.refreshItem())
 	if errors.Is(err, securestore.ErrNotFound) {
+		defaultRegistry.invalidate(s.proofScope())
 		return "", nil, ErrNotSignedIn
 	}
 	if err != nil {
 		return "", nil, fmt.Errorf("could not read your sign-in from the credential store: %w", err)
 	}
 	if len(rt) == 0 {
+		defaultRegistry.invalidate(s.proofScope())
 		return "", nil, ErrNotSignedIn
 	}
 	seed, err := s.Store.Get(s.keyItem())
 	if err != nil {
+		if errors.Is(err, securestore.ErrNotFound) {
+			defaultRegistry.invalidate(s.proofScope())
+		}
 		return "", nil, fmt.Errorf("could not read your sign-in key from the credential store: %w", err)
 	}
 	key, err = KeyFromSeed(seed)
@@ -234,7 +238,9 @@ func (s *Session) bearerWithKey() (access string, key *Key, err error) {
 	}
 	if record.Token != "" {
 		s.remember(record, key)
-		return record.Token, key, nil
+		if s.now().Before(record.ExpiresAt) {
+			return record.Token, key, nil
+		}
 	}
 	access, err = s.renewAccess(string(rt), key)
 	return access, key, err
@@ -254,6 +260,7 @@ func (s *Session) renewAccess(rt string, key *Key) (string, error) {
 			_ = s.Store.Delete(s.refreshItem())
 			_ = s.Store.Delete(s.keyItem())
 			_ = s.Store.Delete(s.accessItem())
+			defaultRegistry.invalidate(s.proofScope())
 			return "", fmt.Errorf("%w (%s)", ErrSessionEnded, oe.Description)
 		}
 		return "", err
@@ -263,8 +270,12 @@ func (s *Session) renewAccess(rt string, key *Key) (string, error) {
 	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
 		return "", err
 	}
-	s.publishAccess(tokens, key, started)
-	return tokens.AccessToken, nil
+	record := s.publishAccess(tokens, key, started)
+	s.remember(record, key)
+	if !s.now().Before(record.ExpiresAt) {
+		return "", errors.New("the access token expired before it could be used. Retry the command")
+	}
+	return record.Token, nil
 }
 
 func (s *Session) checkCredentialWrite() error {

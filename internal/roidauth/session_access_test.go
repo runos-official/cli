@@ -1,6 +1,7 @@
 package roidauth
 
 import (
+	"bytes"
 	"encoding/base64"
 	"encoding/json"
 	"errors"
@@ -106,6 +107,10 @@ func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
 	second.Person, second.LockPath = first.Person, first.LockPath
 	second.Client = NewClientWithAPI(issuer.srv.URL, "https://fronted.example.com")
 	second.ProofHosts = []string{"fronted.example.com"}
+	originalRaw, err := store.Get(first.accessItem())
+	if err != nil {
+		t.Fatal(err)
+	}
 	token, err := second.Bearer()
 	if err != nil || token != original.Token {
 		t.Fatalf("changed API mapping did not reuse family access: %v", err)
@@ -114,13 +119,16 @@ func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var record accessRecord
-	if err := json.Unmarshal(raw, &record); err != nil {
-		t.Fatal(err)
+	if !bytes.Equal(raw, originalRaw) {
+		t.Fatal("an API mapping change rewrote the protected access record")
 	}
-	if record.APIContext == original.APIContext || record.Binding == original.Binding ||
-		!record.ExpiresAt.Equal(original.ExpiresAt) || !record.RenewAt.Equal(original.RenewAt) {
-		t.Fatal("API mapping did not update its binding and preserve the original deadlines")
+	record, err := second.readAccess(refresh, first.key, second.now())
+	if err != nil || record.Token != token {
+		t.Fatalf("access record could not be bound to the second mapping: %v", err)
+	}
+	if record.APIContext != original.APIContext || record.Binding != original.Binding ||
+		!record.ExpiresAt.Equal(original.ExpiresAt) || !record.PublishedAt.Equal(original.PublishedAt) {
+		t.Fatal("API mapping did not preserve the recorded publication and expiry")
 	}
 	for _, host := range []string{"direct.example.com", "fronted.example.com"} {
 		if _, ok := defaultRegistry.lookup(token, host); !ok {
@@ -132,7 +140,7 @@ func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
 	}
 }
 
-func TestAccessReusesShortTokenUntilItsOriginalExpiry(t *testing.T) {
+func TestAccessMarginUsesConfirmedPublicationAndAbsoluteExpiry(t *testing.T) {
 	issuer := newFakeRoid(t)
 	issuer.accessTTL = 25
 	s := newTestSession(t, issuer, newMemStore())
@@ -141,14 +149,22 @@ func TestAccessReusesShortTokenUntilItsOriginalExpiry(t *testing.T) {
 	login(t, issuer, s)
 	refresh, key := string(s.CaptureRefresh()), s.key
 	expiresAt := issuedAt.Add(25 * time.Second)
-	requestedAt := expiresAt.Add(-time.Second)
-	s.Client.Now = func() time.Time { return requestedAt }
-	if record, err := s.readAccess(refresh, key, requestedAt); err != nil || record.Token == "" || !record.ExpiresAt.Equal(expiresAt) {
-		t.Fatalf("short token could not be reused before absolute expiry: %v", err)
-	}
-	s.Client.Now = func() time.Time { return expiresAt }
-	if record, err := s.readAccess(refresh, key, requestedAt); err != nil || record.Token != "" {
-		t.Fatalf("waiting caller received expired access: %v", err)
+	for _, tc := range []struct {
+		name       string
+		start, now time.Time
+		wantToken  bool
+	}{
+		{"published during wait", issuedAt.Add(-time.Second), expiresAt.Add(-time.Second), true},
+		{"published before request", issuedAt.Add(time.Second), expiresAt.Add(-time.Second), false},
+		{"expired during wait", issuedAt.Add(-time.Second), expiresAt, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s.Client.Now = func() time.Time { return tc.now }
+			record, err := s.readAccess(refresh, key, tc.start)
+			if err != nil || (record.Token != "") != tc.wantToken {
+				t.Fatalf("cache hit = %t, want %t (error %v)", record.Token != "", tc.wantToken, err)
+			}
+		})
 	}
 }
 
@@ -224,6 +240,47 @@ func TestAccessWriteFailurePreservesCommittedRefresh(t *testing.T) {
 	}
 	if calls := len(issuer.hitsAt(issuer.srv.URL, "/cli/token")); calls != 2 {
 		t.Fatalf("issuer saw %d exchanges, want two successful renewals", calls)
+	}
+}
+
+type publicationFaultStore struct {
+	securestore.Store
+	accessItem string
+	failed     bool
+}
+
+func (s *publicationFaultStore) Set(item string, secret []byte) error {
+	if item == s.accessItem {
+		var record accessRecord
+		if json.Unmarshal(secret, &record) == nil && !record.PublishedAt.IsZero() {
+			s.failed = true
+			return errors.New("synthetic publication stamp write failure")
+		}
+	}
+	return s.Store.Set(item, secret)
+}
+
+func TestPublicationStampWriteFailureKeepsCommittedAccess(t *testing.T) {
+	issuer := newFakeRoid(t)
+	store := newMemStore()
+	session := newTestSession(t, issuer, store)
+	login(t, issuer, session)
+	if err := store.Delete(session.accessItem()); err != nil {
+		t.Fatal(err)
+	}
+	fault := &publicationFaultStore{Store: store, accessItem: session.accessItem()}
+	session.Store = fault
+	access, err := session.Bearer()
+	if err != nil || access == "" || !fault.failed {
+		t.Fatalf("could not obtain access when the publication stamp failed: %v", err)
+	}
+	reader := newTestSession(t, issuer, store)
+	reader.Person, reader.LockPath = session.Person, session.LockPath
+	if reused, err := reader.Bearer(); reused != access || err != nil {
+		t.Fatalf("reader did not find the committed access: %v", err)
+	}
+	if calls := len(issuer.hitsAt(issuer.srv.URL, "/cli/token")); calls != 1 {
+		t.Fatalf("issuer saw %d exchanges, want one renewal", calls)
 	}
 }
 
