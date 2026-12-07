@@ -91,18 +91,14 @@ func TestRetiringNothingIsSafe(t *testing.T) {
 // The sign-in check for a VPN session (vpn up) is for the person who is signed in. Approving it as
 // someone else is refused: the new sign-in is ended, and the old one and the tunnel stay as they were.
 
-func TestADifferentApproverIsRefusedAndTheNewSignInIsEnded(t *testing.T) {
+func TestADifferentApproverIsRefused(t *testing.T) {
 	old := &stubSignIn{person: "p_alice"}
-	fresh := &stubSignIn{person: "p_bob"}
 	held := &heldSignIn{session: old, person: "p_alice", issuer: "https://id.example.test", refresh: []byte("rt_old")}
 
-	err := refuseDifferentPerson(held, fresh, "p_bob", true, &bytes.Buffer{})
+	err := checkRoidApprover(held, "p_bob", true)
 
 	if err == nil || !strings.Contains(err.Error(), "different account holder") {
 		t.Fatalf("error %v, want a plain refusal", err)
-	}
-	if got := fresh.did(); got != "logout" {
-		t.Fatalf("new sign-in calls %q, want logout (it must not stay live)", got)
 	}
 	if got := old.did(); got != "" {
 		t.Fatalf("the old sign-in was touched: %q", got)
@@ -111,30 +107,27 @@ func TestADifferentApproverIsRefusedAndTheNewSignInIsEnded(t *testing.T) {
 
 func TestTheSameApproverIsNotRefused(t *testing.T) {
 	old := &stubSignIn{person: "p_alice"}
-	fresh := &stubSignIn{person: "p_alice"}
 	held := &heldSignIn{session: old, person: "p_alice", issuer: "https://id.example.test", refresh: []byte("rt_old")}
 
-	if err := refuseDifferentPerson(held, fresh, "p_alice", true, &bytes.Buffer{}); err != nil {
+	if err := checkRoidApprover(held, "p_alice", true); err != nil {
 		t.Fatalf("refused the same person: %v", err)
 	}
-	if fresh.did() != "" || old.did() != "" {
-		t.Fatalf("a refusal check changed something: new %q old %q", fresh.did(), old.did())
+	if old.did() != "" {
+		t.Fatalf("a refusal check changed the old sign-in: %q", old.did())
 	}
 }
 
 func TestPlainLoginAllowsADifferentPerson(t *testing.T) {
 	old := &stubSignIn{person: "p_alice"}
-	fresh := &stubSignIn{person: "p_bob"}
 	held := &heldSignIn{session: old, person: "p_alice", issuer: "https://id.example.test", refresh: []byte("rt_old")}
 
-	if err := refuseDifferentPerson(held, fresh, "p_bob", false, &bytes.Buffer{}); err != nil {
+	if err := checkRoidApprover(held, "p_bob", false); err != nil {
 		t.Fatalf("`runos login` refused a different person: %v", err)
 	}
 }
 
 func TestThereIsNothingToCompareWhenNobodyWasSignedIn(t *testing.T) {
-	fresh := &stubSignIn{person: "p_bob"}
-	if err := refuseDifferentPerson(nil, fresh, "p_bob", true, &bytes.Buffer{}); err != nil {
+	if err := checkRoidApprover(nil, "p_bob", true); err != nil {
 		t.Fatalf("refused with no previous sign-in: %v", err)
 	}
 }

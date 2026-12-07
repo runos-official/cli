@@ -31,7 +31,7 @@ func captureRetiredRoidSignIn(cfg *config.Config) (finishRetirement, error) {
 	if session == nil {
 		return nil, nil
 	}
-	retirement, err := session.CaptureRetirement()
+	retirement, err := session.CaptureRetirement(cfg.Roid.Generation)
 	if err != nil {
 		return nil, &roidauth.LogoutError{Local: err}
 	}
@@ -89,6 +89,9 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	default:
 		return false, nil
 	}
+	// Select the recorded sign-in before the catalog read can overlap a replacement.
+	before := cfg.Clone()
+	finish, cleanupErr := prepareRetiredRoidSignIn(&before)
 	rc, err := cdnConfig()
 	if err != nil || rc == nil {
 		return false, nil
@@ -98,8 +101,6 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 		return false, nil
 	}
 
-	before := cfg.Clone()
-	finish, cleanupErr := prepareRetiredRoidSignIn(&before)
 	moved, err := cfg.UpdateLocal(func(current *config.Config) bool {
 		env := current.GetEnv()
 		if env != retiredEnvironment && (env != config.EnvCustom || !onRetiredEntry(current, rc)) {

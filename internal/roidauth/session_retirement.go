@@ -3,6 +3,7 @@ package roidauth
 import (
 	"bytes"
 	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -21,7 +22,7 @@ type Retirement struct {
 }
 
 // CaptureRetirement reads the current generation and its revocation token under the session lock.
-func (s *Session) CaptureRetirement() (*Retirement, error) {
+func (s *Session) CaptureRetirement(expectedGeneration string) (*Retirement, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.Person == "" {
@@ -40,10 +41,18 @@ func (s *Session) CaptureRetirement() (*Retirement, error) {
 	if err != nil {
 		return nil, err
 	}
+	if expectedGeneration != "" && (len(key) != 0 || len(refresh) != 0) && credentialGeneration(key) != expectedGeneration {
+		return nil, errors.New("the stored credentials do not match the recorded sign-in")
+	}
 	return &Retirement{
 		session: s, person: s.Person, keyItem: s.keyItem(), refreshItem: s.refreshItem(),
 		generation: sha256.Sum256(key), hasKey: len(key) != 0, refresh: bytes.Clone(refresh),
 	}, nil
+}
+
+func credentialGeneration(seed []byte) string {
+	digest := sha256.Sum256(seed)
+	return hex.EncodeToString(digest[:])
 }
 
 // Finish revokes the captured family. It deletes the slots only if they still belong

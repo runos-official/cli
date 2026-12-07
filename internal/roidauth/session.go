@@ -69,8 +69,12 @@ func (s *Session) now() time.Time {
 // itemBase names this session's store items. The issuer is part of the
 // name, so a sign-in to one environment never answers for another.
 func (s *Session) itemBase() string {
+	return s.itemBaseFor(s.Person)
+}
+
+func (s *Session) itemBaseFor(person string) string {
 	h := sha256.Sum256([]byte(s.Issuer))
-	return hex.EncodeToString(h[:6]) + "." + s.Person
+	return hex.EncodeToString(h[:6]) + "." + person
 }
 
 func (s *Session) refreshItem() string { return s.itemBase() + ".refresh" }
@@ -88,6 +92,11 @@ func (s *Session) remember(t Tokens, key *Key) {
 // returns who signed in. show gets the code and link to put in front of
 // the person.
 func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, error) {
+	return s.LoginAndPublish(ctx, show, nil)
+}
+
+// LoginAndPublish runs a device sign-in and publishes its credentials and record under one lock.
+func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart), publish LoginPublisher) (Identity, error) {
 	if s.Store == nil {
 		return Identity{}, &securestore.NoSecureStoreError{Reason: "no secure store"}
 	}
@@ -116,22 +125,12 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 	if !personIDShape.MatchString(id.PersonID) {
 		return Identity{}, fmt.Errorf("the identity service returned an unexpected person id")
 	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	unlock, err := filelock.Lock(s.LockPath)
-	if err != nil {
+	if err := s.publishLogin(id, tokens, key, publish); err != nil {
+		if revokeErr := s.Client.Logout(tokens.RefreshToken); revokeErr != nil {
+			err = errors.Join(err, fmt.Errorf("could not revoke the unfinished sign-in: %w", revokeErr))
+		}
 		return Identity{}, err
 	}
-	defer unlock()
-	s.Person = id.PersonID
-	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
-		return Identity{}, err
-	}
-	if err := s.Store.Set(s.keyItem(), key.Seed()); err != nil {
-		_ = s.Store.Delete(s.refreshItem())
-		return Identity{}, err
-	}
-	s.remember(tokens, key)
 	return id, nil
 }
 

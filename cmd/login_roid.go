@@ -63,8 +63,8 @@ roidLoginReporting signs in through roid, the RunOS identity service, for an env
 config names an auth issuer.
 
 The device flow runs against roid itself; nothing passes through conductor. Every token is bound
-to a fresh proof key, and the key and the refresh token go to the OS credential store. config.json
-records only the issuer and the person.
+to a fresh proof key, and the key and the refresh token go to the credential store. The config
+records the issuer, person and proof-key generation.
 
 A previous roid sign-in on this machine is NOT touched until the new one is approved, stored and
 saved. It used to be revoked first, so a check that was cancelled, expired or killed before approval
@@ -83,7 +83,8 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 		return err
 	}
 	session.OnPending = report.Pending
-	id, err := session.Login(context.Background(), func(d roidauth.DeviceStart) {
+	var account string
+	id, err := session.LoginAndPublish(context.Background(), func(d roidauth.DeviceStart) {
 		link := d.VerificationURIComplete
 		if link == "" {
 			link = d.VerificationURI
@@ -95,8 +96,25 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 		} else {
 			report.BrowserOpened(false, link)
 		}
+	}, func(id roidauth.Identity, previousGeneration, generation string, writeCredentials func() error) error {
+		if err := checkRoidApprover(held, id.PersonID, opts.requireSamePerson); err != nil {
+			return err
+		}
+		account = pickRoidAccount(previousAccountID, id.Accounts)
+		record := config.RoidSignIn{
+			Issuer: cfg.AuthIssuer, PersonID: id.PersonID, Generation: generation,
+			SignedInAt: time.Now().UTC().Format(time.RFC3339),
+		}
+		if err := cfg.PublishRoidLogin(record, previousGeneration, account, writeCredentials); err != nil {
+			return fmt.Errorf("could not save the sign-in: %w", err)
+		}
+		return nil
 	})
 	if err != nil {
+		if errors.Is(err, errDifferentApprover) {
+			report.Failed("different_person", err.Error())
+			return err
+		}
 		var oe *roidauth.Error
 		reason := "failed"
 		if errors.As(err, &oe) {
@@ -105,17 +123,7 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 		report.Failed(reason, err.Error())
 		return fmt.Errorf("sign-in failed: %w", err)
 	}
-	if err := refuseDifferentPerson(held, session, id.PersonID, opts.requireSamePerson, cmd.ErrOrStderr()); err != nil {
-		report.Failed("different_person", err.Error())
-		return err
-	}
 	report.Authorized()
-
-	account := pickRoidAccount(previousAccountID, id.Accounts)
-	cfg.ApplyRoidLogin(cfg.AuthIssuer, id.PersonID, account, time.Now().UTC().Format(time.RFC3339))
-	if err := cfg.Save(); err != nil {
-		return fmt.Errorf("signed in, but could not save the config: %w", err)
-	}
 	held.retire(id.PersonID, cfg.AuthIssuer, cmd.ErrOrStderr())
 	reportVPNAccountChange(cmd, previousAccountID, cfg.AccountID)
 	if chatty {
@@ -192,19 +200,14 @@ func (h *heldSignIn) retire(newPerson, newIssuer string, warn io.Writer) {
 }
 
 // errDifferentApprover is the plain refusal for a sign-in check approved by someone else.
-const errDifferentApprover = "you approved as a different account holder than the one signed in here. Nothing was changed. Open the sign-in link in the browser that is signed in as the right person, then try again"
+var errDifferentApprover = errors.New("you approved as a different account holder than the one signed in here. Nothing was changed. Open the sign-in link in the browser that is signed in as the right person, then try again")
 
-// refuseDifferentPerson is for the sign-in check a VPN session needs. When the approver is not the
-// person signed in here, it ends the NEW sign-in and returns the refusal, so the old sign-in and the
-// running tunnel stay exactly as they were. With require off, or nothing held, it does nothing.
-func refuseDifferentPerson(h *heldSignIn, newSession replaceableSignIn, newPerson string, require bool, warn io.Writer) error {
-	if !require || h == nil || h.person == "" || h.person == newPerson {
-		return nil
+// checkRoidApprover enforces the VPN reauthentication check before credential publication.
+func checkRoidApprover(h *heldSignIn, newPerson string, require bool) error {
+	if require && h != nil && h.person != "" && h.person != newPerson {
+		return errDifferentApprover
 	}
-	if err := newSession.Logout(); err != nil {
-		fmt.Fprintf(warn, "Warning: the sign-in made by the other person could not be fully ended: %v\n", err)
-	}
-	return errors.New(errDifferentApprover)
+	return nil
 }
 
 // endRoidSignIn lets callers discard the sign-in record after local cleanup.

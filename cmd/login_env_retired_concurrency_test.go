@@ -24,9 +24,10 @@ import (
 
 func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 	for _, test := range []struct {
-		name            string
-		replaced, saved bool
+		name                           string
+		replaced, saved, duringCatalog bool
 	}{
+		{name: "credentials written during catalog read", replaced: true, duringCatalog: true},
 		{name: "credentials written before config save", replaced: true},
 		{name: "replacement config saved", replaced: true, saved: true},
 		{name: "retired sign-in removed"},
@@ -88,27 +89,31 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 			}
 			issuerHash := sha256.Sum256([]byte(issuer.URL))
 			base := hex.EncodeToString(issuerHash[:6]) + "." + person
-			writePair := func(token string) {
-				t.Helper()
+			writePair := func(token string) error {
 				unlock, err := filelock.Lock(filepath.Join(dir, "roid.lock"))
 				if err != nil {
-					t.Fatal(err)
+					return err
 				}
 				defer unlock()
 				key, err := roidauth.NewKey()
 				if err != nil {
-					t.Fatal(err)
+					return err
 				}
 				if err := store.Set(base+".refresh", []byte(token)); err != nil {
-					t.Fatal(err)
+					return err
 				}
-				if err := store.Set(base+".key", key.Seed()); err != nil {
-					t.Fatal(err)
-				}
+				return store.Set(base+".key", key.Seed())
 			}
-			writePair(retired)
+			if err := writePair(retired); err != nil {
+				t.Fatal(err)
+			}
 			if err := old.Save(); err != nil {
 				t.Fatal(err)
+			}
+			if test.duringCatalog {
+				fetchCDNConfig = func(time.Duration) (*config.RemoteConfig, error) {
+					return rc, writePair(refresh)
+				}
 			}
 
 			started := make(chan struct{})
@@ -148,8 +153,10 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				t.Fatalf("retirement did not publish the default environment: %v", err)
 			}
 			current.DefaultClusterID = "example-cluster"
-			if test.replaced {
-				writePair(refresh)
+			if test.replaced && !test.duringCatalog {
+				if err := writePair(refresh); err != nil {
+					t.Fatal(err)
+				}
 			}
 			if test.saved {
 				current.ApplyRoidLogin(issuer.URL, person, "acct-new", "2026-01-01T00:00:00Z")
@@ -201,7 +208,11 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				if err := current.Save(); err != nil {
 					t.Fatal(err)
 				}
-				persisted = current
+				persisted, err = config.Load()
+				if err != nil || persisted.Roid == nil || *persisted.Roid != *current.Roid ||
+					persisted.AccountID != current.AccountID || persisted.DefaultClusterID != current.DefaultClusterID {
+					t.Fatalf("replacement config did not survive publication: %v", err)
+				}
 			}
 			session, err := auth.RoidSession(persisted)
 			if err != nil {
