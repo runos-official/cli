@@ -186,6 +186,14 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				t.Fatal(err)
 			}
 
+			var replacementReader *roidauth.Session
+			if test.slowRevocation {
+				// Open the store before testing whether the later refresh can use the session lock.
+				replacementReader, err = auth.RoidSession(current)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			unblock()
 			if test.slowRevocation {
 				select {
@@ -195,13 +203,9 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				}
 				refreshed := make(chan error, 1)
 				go func() {
-					session, err := auth.RoidSession(current)
-					if err == nil {
-						var token string
-						token, err = session.Bearer()
-						if err == nil && token != access {
-							err = errors.New("replacement did not receive its access token")
-						}
+					token, err := replacementReader.Bearer()
+					if err == nil && token != access {
+						err = errors.New("replacement did not receive its access token")
 					}
 					refreshed <- err
 				}()
