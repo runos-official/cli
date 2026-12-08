@@ -51,16 +51,23 @@ func (s *Session) Logout() error {
 	defer unlock()
 	defaultRegistry.invalidate(s.proofScope())
 	result := &LogoutError{Revocation: s.revokeStoredSignIn()}
-	// Keep the refresh token available until local cleanup succeeds.
-	for _, item := range []string{s.keyItem(), s.accessItem(), s.refreshItem()} {
-		if err := s.Store.Delete(item); err != nil && !errors.Is(err, securestore.ErrNotFound) {
-			result.Local = err
-			return result
-		}
+	if err := s.deleteSignIn(s.keyItem(), s.refreshItem()); err != nil {
+		result.Local = err
+		return result
 	}
 	s.Person = ""
 	if result.Revocation != nil {
 		return result
+	}
+	return nil
+}
+
+func (s *Session) deleteSignIn(keyItem, refreshItem string) error {
+	// Keep the refresh token available until local cleanup succeeds.
+	for _, item := range []string{keyItem, strings.TrimSuffix(keyItem, ".key") + ".access", refreshItem} {
+		if err := s.Store.Delete(item); err != nil && !errors.Is(err, securestore.ErrNotFound) {
+			return err
+		}
 	}
 	return nil
 }

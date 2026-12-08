@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -49,12 +50,14 @@ func signedInOnBeta() *config.Config {
 func stubEndedSignIns(t *testing.T) *int {
 	t.Helper()
 	ended := 0
-	previous := endStoredRoidSignIn
-	endStoredRoidSignIn = func(*config.Config) error {
-		ended++
-		return nil
+	previous := prepareRetiredRoidSignIn
+	prepareRetiredRoidSignIn = func(context.Context, *config.Config) (finishRetirement, error) {
+		return func(_ context.Context, updateConfig func(bool) error) error {
+			ended++
+			return updateConfig(true)
+		}, nil
 	}
-	t.Cleanup(func() { endStoredRoidSignIn = previous })
+	t.Cleanup(func() { prepareRetiredRoidSignIn = previous })
 	return &ended
 }
 
@@ -200,18 +203,20 @@ func TestTheNoticeComesBeforeTheRevokeAndASlowRevokeDoesNotStallLogin(t *testing
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	shown := make(chan string, 1)
-	previous := endStoredRoidSignIn
+	previous := prepareRetiredRoidSignIn
 	previousWait := endSignInWait
 	endSignInWait = 50 * time.Millisecond
 	cmd := &cobra.Command{}
 	var stderr safeBuffer
 	cmd.SetErr(&stderr)
-	endStoredRoidSignIn = func(*config.Config) error {
-		shown <- stderr.String()
-		<-release // the retired host never answers
-		return nil
+	prepareRetiredRoidSignIn = func(context.Context, *config.Config) (finishRetirement, error) {
+		return func(context.Context, func(bool) error) error {
+			shown <- stderr.String()
+			<-release // the retired host never answers
+			return nil
+		}, nil
 	}
-	t.Cleanup(func() { endStoredRoidSignIn = previous; endSignInWait = previousWait })
+	t.Cleanup(func() { prepareRetiredRoidSignIn = previous; endSignInWait = previousWait })
 	cfg := signedInOnBeta()
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)

@@ -53,6 +53,7 @@ func TestEncryptedSessionsUseTheCommittedRefreshAcrossProcesses(t *testing.T) {
 		{name: "different API mappings", lifetime: 600, splitAPI: true, pause: "pause"},
 		{name: "still valid after delayed refresh commit", lifetime: 31, pause: "pause-refresh-write"},
 		{name: "still valid after delayed access publication", lifetime: 31, pause: "pause-access-write"},
+		{name: "delayed access publication with a failed stamp", lifetime: 31, pause: "pause-access-write-fail-stamp"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exerciseConcurrentRefresh(t, tc.lifetime, tc.splitAPI, tc.pause)
@@ -223,16 +224,20 @@ func TestEncryptedRefreshProcess(t *testing.T) {
 		store = &pausedRefreshStore{Store: store, input: input, readItem: session.refreshItem()}
 	case "pause-refresh-write":
 		store = &pausedRefreshStore{Store: store, input: input, writeItem: session.refreshItem()}
-	case "pause-access-write":
-		store = &pausedRefreshStore{Store: store, input: input, writeItem: session.accessItem()}
+	case "pause-access-write", "pause-access-write-fail-stamp":
+		store = &pausedRefreshStore{Store: store, input: input, writeItem: session.accessItem(), failStamp: mode == "pause-access-write-fail-stamp"}
 	}
 	session.Store = store
 	fmt.Println("opened")
 	if !input.Scan() {
 		t.Fatal("helper did not get the start signal")
 	}
+	request, err := session.observeAccessRequest()
+	if err != nil {
+		t.Fatal(err)
+	}
 	fmt.Println("starting")
-	token, err := session.Bearer()
+	token, _, err := session.bearerFor(request)
 	if err != nil {
 		t.Fatalf("sign-in check failed: %v", err)
 	}
@@ -246,9 +251,11 @@ func TestEncryptedRefreshProcess(t *testing.T) {
 
 type pausedRefreshStore struct {
 	securestore.Store
-	input     *bufio.Scanner
-	readItem  string
-	writeItem string
+	input         *bufio.Scanner
+	readItem      string
+	writeItem     string
+	committedItem string
+	failStamp     bool
 }
 
 func (s *pausedRefreshStore) Get(item string) ([]byte, error) {
@@ -261,13 +268,20 @@ func (s *pausedRefreshStore) Get(item string) ([]byte, error) {
 }
 
 func (s *pausedRefreshStore) Set(item string, secret []byte) error {
+	if s.failStamp && item == s.committedItem {
+		return errors.New("synthetic failure after the access write committed")
+	}
 	if item == s.writeItem {
 		s.writeItem = ""
 		if err := s.pause(); err != nil {
 			return err
 		}
 	}
-	return s.Store.Set(item, secret)
+	if err := s.Store.Set(item, secret); err != nil {
+		return err
+	}
+	s.committedItem = item
+	return nil
 }
 
 func (s *pausedRefreshStore) pause() error {

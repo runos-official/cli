@@ -189,7 +189,7 @@ func TestRoidStatusUsesTheConfiguredProfileAuthority(t *testing.T) {
 			}
 
 			response.Store(http.StatusOK)
-			if err := session.RevokeCaptured(session.CaptureRefresh()); err != nil || !revoked.Load() {
+			if err := session.Client.Logout("rt_fixture"); err != nil || !revoked.Load() {
 				t.Fatalf("fixture did not confirm family revocation: %v", err)
 			}
 			assertRoidStatusRefusal(t, statusJSON(t))

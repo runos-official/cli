@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -17,7 +18,7 @@ func TestAccessRecordIsBoundToTheCurrentSignIn(t *testing.T) {
 	store := newMemStore()
 	session := newTestSession(t, issuer, store)
 	login(t, issuer, session)
-	refresh := string(session.CaptureRefresh())
+	refresh := testStoredRefresh(t, session)
 	key := session.key
 	original, err := store.Get(session.accessItem())
 	if err != nil {
@@ -83,7 +84,7 @@ func TestAccessRecordIsBoundToTheCurrentSignIn(t *testing.T) {
 			if err := reader.Store.Set(reader.accessItem(), raw); err != nil {
 				t.Fatal(err)
 			}
-			record, err := reader.readAccess(refresh, key, reader.now())
+			record, err := reader.readAccess(refresh, key, reader.now(), "")
 			if err != nil || (record.Token != "") != tc.valid {
 				t.Fatalf("cache hit = %t, want %t (error %v)", record.Token != "", tc.valid, err)
 			}
@@ -97,8 +98,8 @@ func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
 	first := newTestSession(t, issuer, store)
 	first.ProofHosts = []string{"direct.example.com"}
 	login(t, issuer, first)
-	refresh := string(first.CaptureRefresh())
-	original, err := first.readAccess(refresh, first.key, first.now())
+	refresh := testStoredRefresh(t, first)
+	original, err := first.readAccess(refresh, first.key, first.now(), "")
 	if err != nil || original.Token == "" {
 		t.Fatalf("could not read issued access: %v", err)
 	}
@@ -122,12 +123,12 @@ func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
 	if !bytes.Equal(raw, originalRaw) {
 		t.Fatal("an API mapping change rewrote the protected access record")
 	}
-	record, err := second.readAccess(refresh, first.key, second.now())
+	record, err := second.readAccess(refresh, first.key, second.now(), "")
 	if err != nil || record.Token != token {
 		t.Fatalf("access record could not be bound to the second mapping: %v", err)
 	}
 	if record.APIContext != original.APIContext || record.Binding != original.Binding ||
-		!record.ExpiresAt.Equal(original.ExpiresAt) || !record.PublishedAt.Equal(original.PublishedAt) {
+		!record.ExpiresAt.Equal(original.ExpiresAt) || !record.IssuedAt.Equal(original.IssuedAt) {
 		t.Fatal("API mapping did not preserve the recorded publication and expiry")
 	}
 	for _, host := range []string{"direct.example.com", "fronted.example.com"} {
@@ -147,7 +148,7 @@ func TestAccessMarginUsesConfirmedPublicationAndAbsoluteExpiry(t *testing.T) {
 	issuedAt := time.Now()
 	s.Client.Now = func() time.Time { return issuedAt }
 	login(t, issuer, s)
-	refresh, key := string(s.CaptureRefresh()), s.key
+	refresh, key := testStoredRefresh(t, s), s.key
 	expiresAt := issuedAt.Add(25 * time.Second)
 	for _, tc := range []struct {
 		name       string
@@ -160,7 +161,7 @@ func TestAccessMarginUsesConfirmedPublicationAndAbsoluteExpiry(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s.Client.Now = func() time.Time { return tc.now }
-			record, err := s.readAccess(refresh, key, tc.start)
+			record, err := s.readAccess(refresh, key, tc.start, "")
 			if err != nil || (record.Token != "") != tc.wantToken {
 				t.Fatalf("cache hit = %t, want %t (error %v)", record.Token != "", tc.wantToken, err)
 			}
@@ -222,14 +223,14 @@ func TestAccessWriteFailurePreservesCommittedRefresh(t *testing.T) {
 	store := newMemStore()
 	session := newTestSession(t, issuer, store)
 	login(t, issuer, session)
-	original := string(session.CaptureRefresh())
+	original := testStoredRefresh(t, session)
 	originalAccess := session.access
 	if err := store.Set(session.accessItem(), []byte("damaged cache record")); err != nil {
 		t.Fatal(err)
 	}
 	session.Store = accessFaultStore{Store: store, writeItem: session.accessItem(), err: errors.New("synthetic cache write failure")}
 	access, err := session.Bearer()
-	if err != nil || access == "" || access == originalAccess || string(session.CaptureRefresh()) == original {
+	if err != nil || access == "" || access == originalAccess || testStoredRefresh(t, session) == original {
 		t.Fatalf("renewal did not return the new access and commit its successor: %v", err)
 	}
 
@@ -243,45 +244,38 @@ func TestAccessWriteFailurePreservesCommittedRefresh(t *testing.T) {
 	}
 }
 
-type publicationFaultStore struct {
-	securestore.Store
-	accessItem string
-	failed     bool
-}
-
-func (s *publicationFaultStore) Set(item string, secret []byte) error {
-	if item == s.accessItem {
-		var record accessRecord
-		if json.Unmarshal(secret, &record) == nil && !record.PublishedAt.IsZero() {
-			s.failed = true
-			return errors.New("synthetic publication stamp write failure")
-		}
-	}
-	return s.Store.Set(item, secret)
-}
-
-func TestPublicationStampWriteFailureKeepsCommittedAccess(t *testing.T) {
+func TestRenewalRequiresPublicationWitness(t *testing.T) {
 	issuer := newFakeRoid(t)
-	store := newMemStore()
-	session := newTestSession(t, issuer, store)
+	session := newTestSession(t, issuer, newMemStore())
 	login(t, issuer, session)
-	if err := store.Delete(session.accessItem()); err != nil {
+	if err := session.Store.Delete(session.accessItem()); err != nil {
 		t.Fatal(err)
 	}
-	fault := &publicationFaultStore{Store: store, accessItem: session.accessItem()}
-	session.Store = fault
-	access, err := session.Bearer()
-	if err != nil || access == "" || !fault.failed {
-		t.Fatalf("could not obtain access when the publication stamp failed: %v", err)
+	path := session.LockPath + ".publication.lock"
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
 	}
-	reader := newTestSession(t, issuer, store)
-	reader.Person, reader.LockPath = session.Person, session.LockPath
-	if reused, err := reader.Bearer(); reused != access || err != nil {
-		t.Fatalf("reader did not find the committed access: %v", err)
+	if _, err := session.Bearer(); err == nil {
+		t.Fatal("renewal proceeded without the publication lock")
 	}
-	if calls := len(issuer.hitsAt(issuer.srv.URL, "/cli/token")); calls != 1 {
-		t.Fatalf("issuer saw %d exchanges, want one renewal", calls)
+	if calls := len(issuer.hitsAt(issuer.srv.URL, "/cli/token")); calls != 0 {
+		t.Fatalf("unavailable publication lock allowed %d exchanges", calls)
 	}
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := session.Bearer(); err != nil {
+		t.Fatalf("retry after repairing the publication lock: %v", err)
+	}
+}
+
+func testStoredRefresh(t *testing.T, session *Session) string {
+	t.Helper()
+	raw, err := session.Store.Get(session.refreshItem())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }
 
 func TestRefreshWriteFailureDoesNotPublishAccess(t *testing.T) {
