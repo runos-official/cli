@@ -46,12 +46,10 @@ func captureRetirementWithin(cfg *config.Config, wait time.Duration) (finishReti
 	return nil, errRoidCleanupPending
 }
 
-func endSignInWithin(cfg *config.Config, finish finishRetirement, wait time.Duration) error {
+func endSignInWithin(ctx context.Context, cfg *config.Config, finish finishRetirement) error {
 	if finish == nil {
 		return nil
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), wait)
-	defer cancel()
 	if ctx.Err() != nil {
 		return errRoidCleanupPending
 	}
@@ -60,12 +58,8 @@ func endSignInWithin(cfg *config.Config, finish finishRetirement, wait time.Dura
 	updated := cfg.Clone()
 	done := make(chan error, 1)
 	go func() {
-		done <- finish(ctx, func(removed bool) error {
-			if removed {
-				return updated.ClearRoidSignInIfCurrent()
-			}
-			_, err := updated.UpdateLocal(func(*config.Config) bool { return false })
-			return err
+		done <- finish(ctx, func(remove func() error) error {
+			return updated.CompleteRoidRetirement(ctx, remove)
 		})
 	}()
 	select {
@@ -107,6 +101,9 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	captureStarted := time.Now()
 	finish, cleanupErr := captureRetirementWithin(&before, endSignInWait)
 	cleanupRemaining := endSignInWait - time.Since(captureStarted)
+	if cleanupErr != nil && before.GetEnv() == retiredEnvironment {
+		return false, retiredEnvironmentMoveError(cleanupErr)
+	}
 	rc, err := cdnConfig()
 	if err != nil || rc == nil {
 		return false, nil
@@ -115,8 +112,18 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	if !ok || rc.Default == retiredEnvironment {
 		return false, nil
 	}
+	if before.GetEnv() == config.EnvCustom && !onRetiredEntry(&before, rc) {
+		return false, nil
+	}
+	if cleanupErr != nil {
+		return false, retiredEnvironmentMoveError(cleanupErr)
+	}
 
-	moved, err := cfg.UpdateLocal(func(current *config.Config) bool {
+	// The catalog has its own timeout. Spend the rest of the cleanup budget on local
+	// publication and retirement together.
+	ctx, cancel := context.WithTimeout(context.Background(), cleanupRemaining)
+	defer cancel()
+	moved, err := cfg.UpdateLocalContext(ctx, func(current *config.Config) bool {
 		env := current.GetEnv()
 		if env != retiredEnvironment && (env != config.EnvCustom || !onRetiredEntry(current, rc)) {
 			return false
@@ -133,7 +140,10 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 		}
 		return true
 	})
-	if !moved || err != nil {
+	if err != nil {
+		return false, retiredEnvironmentMoveError(err)
+	}
+	if !moved {
 		return false, nil
 	}
 
@@ -144,10 +154,11 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	if n, ok := report.(signInNoticer); ok {
 		n.Notice("environment_retired", message)
 	}
-	if cleanupErr == nil {
-		cleanupErr = endSignInWithin(cfg, finish, cleanupRemaining)
-	}
-	return true, reportRoidSignOut(cmd, cleanupErr)
+	return true, reportRoidSignOut(cmd, endSignInWithin(ctx, cfg, finish))
+}
+
+func retiredEnvironmentMoveError(err error) error {
+	return fmt.Errorf("could not move off the retired environment. Run 'runos login' again to retry: %w", err)
 }
 
 // onRetiredEntry reports whether the config's console and API URLs are the CDN's entry for the

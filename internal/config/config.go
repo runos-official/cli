@@ -3,6 +3,7 @@ package config
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -394,14 +395,30 @@ func FetchRemoteConfigWithin(timeout time.Duration) (*RemoteConfig, error) {
 	return &rc, nil
 }
 
-// InitFromRemote fetches the remote config and applies the default environment.
+// InitFromRemote initializes a missing local config from the remote default environment.
 func InitFromRemote() (*Config, error) {
 	rc, err := FetchRemoteConfig()
 	if err != nil {
 		return nil, err
 	}
 
-	return applyRemoteEnv(rc, rc.Default)
+	path, unlock, err := lockConfig()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	cfg, err := loadLocal(path)
+	if !errors.Is(err, ErrConfigNotFound) {
+		return cfg, err
+	}
+	cfg = &Config{}
+	if err := configureRemoteEnv(cfg, rc, rc.Default); err != nil {
+		return nil, err
+	}
+	if err := cfg.saveLocked(path); err != nil {
+		return nil, fmt.Errorf("failed to save config: %w", err)
+	}
+	return cfg, nil
 }
 
 // InitFromRemoteEnv fetches the remote config and applies the named environment.
@@ -420,6 +437,21 @@ var authNoticeWriter io.Writer = os.Stderr
 
 // applyRemoteEnv creates or updates the local config from a remote environment entry.
 func applyRemoteEnv(rc *RemoteConfig, envName string) (*Config, error) {
+	// Load existing config to preserve auth state when switching environments.
+	cfg, _ := Load()
+	if cfg == nil {
+		cfg = &Config{}
+	}
+	if err := configureRemoteEnv(cfg, rc, envName); err != nil {
+		return nil, err
+	}
+	if err := cfg.Save(); err != nil {
+		return nil, fmt.Errorf("failed to save config: %w", err)
+	}
+	return cfg, nil
+}
+
+func configureRemoteEnv(cfg *Config, rc *RemoteConfig, envName string) error {
 	env, ok := rc.Environments[envName]
 	if !ok {
 		// List available environments in error message
@@ -428,23 +460,11 @@ func applyRemoteEnv(rc *RemoteConfig, envName string) (*Config, error) {
 			available = append(available, k)
 		}
 		sort.Strings(available)
-		return nil, fmt.Errorf("unknown environment: %s (available: %v)", envName, available)
+		return fmt.Errorf("unknown environment: %s (available: %v)", envName, available)
 	}
-
-	// Load existing config to preserve auth state when switching environments
-	cfg, _ := Load()
-	if cfg == nil {
-		cfg = &Config{}
-	}
-
 	cfg.ApplyEnvironment(envName, env.Domains.Console, env.Domains.APIURL())
 	if err := cfg.ApplyEnvironmentAuth(env.Auth); err != nil {
 		fmt.Fprintf(authNoticeWriter, "Note: the %s environment names an identity-service issuer this CLI will not use (%v). Signing in through Firebase.\n", envName, err)
 	}
-
-	if err := cfg.Save(); err != nil {
-		return nil, fmt.Errorf("failed to save config: %w", err)
-	}
-
-	return cfg, nil
+	return nil
 }

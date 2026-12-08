@@ -52,9 +52,9 @@ func stubEndedSignIns(t *testing.T) *int {
 	ended := 0
 	previous := prepareRetiredRoidSignIn
 	prepareRetiredRoidSignIn = func(context.Context, *config.Config) (finishRetirement, error) {
-		return func(_ context.Context, updateConfig func(bool) error) error {
+		return func(_ context.Context, complete func(func() error) error) error {
 			ended++
-			return updateConfig(true)
+			return complete(func() error { return nil })
 		}, nil
 	}
 	t.Cleanup(func() { prepareRetiredRoidSignIn = previous })
@@ -210,7 +210,7 @@ func TestTheNoticeComesBeforeTheRevokeAndASlowRevokeDoesNotStallLogin(t *testing
 	var stderr safeBuffer
 	cmd.SetErr(&stderr)
 	prepareRetiredRoidSignIn = func(context.Context, *config.Config) (finishRetirement, error) {
-		return func(context.Context, func(bool) error) error {
+		return func(context.Context, func(func() error) error) error {
 			shown <- stderr.String()
 			<-release // the retired host never answers
 			return nil

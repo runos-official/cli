@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -144,12 +145,7 @@ var configKeyAliases = map[string]string{
 }
 
 // configSettableKeys is the canonical list of keys `runos config set`
-// accepts, in display order. Used both by the "unknown config key"
-// error message and by tests so they can't drift apart. The actual
-// switch in runConfigSet stays the source of truth for which keys are
-// implemented; this slice mirrors it. `env` and `account-id` are
-// deliberately omitted: they're populated by `runos config env <name>`
-// and the auth flow respectively, not by direct set.
+// accepts, in display order.
 var configSettableKeys = []string{"cid", "console-url", "api-url", "auth-issuer"}
 
 // configGettableKeys lists every key `runos config get` knows about.
@@ -253,68 +249,39 @@ func configSetUnknownKeyError(rawKey, normalizedKey string) error {
 // tests stub the CDN fetch.
 var initDefaultConfig = config.InitFromRemote
 
-// baseConfigForSet loads the config that `config set` writes to. With no
-// file it first writes the default environment, the same thing first-run
-// setup does, so a set of one key never leaves a file without the URLs
-// every other command and login need.
-func baseConfigForSet() (*config.Config, error) {
-	if config.Exists() {
-		cfg, err := config.Load()
-		if err != nil {
-			return nil, fmt.Errorf("failed to load config: %w", err)
-		}
-		return cfg, nil
-	}
-	cfg, err := initDefaultConfig()
-	if err != nil {
-		return nil, fmt.Errorf("no config file exists and the default environment could not be fetched or saved: %w\nCheck network access and that ~/.runos is writable, then retry", err)
-	}
-	return cfg, nil
-}
-
 func runConfigSet(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 	key := normalizeConfigKey(args[0])
 	value := args[1]
 
-	// Validate before any write so a typo cannot create a file or poison
-	// one. Validation rules stay byte-identical to today: unknown and
-	// read-only keys keep their existing errors.
-	switch key {
-	case "cid", "console-url", "api-url", "auth-issuer":
-		if err := validateConfigSet(key, value); err != nil {
-			return err
-		}
-	default:
+	if !slices.Contains(configSettableKeys, key) {
 		return configSetUnknownKeyError(args[0], key)
 	}
-
-	cfg, err := baseConfigForSet()
-	if err != nil {
+	if err := validateConfigSet(key, value); err != nil {
 		return err
 	}
-
-	switch key {
-	case "cid":
-		cfg.DefaultClusterID = value
-	case "console-url":
-		cfg.ConsoleURL = value
-	case "api-url":
-		// SetAPIURL, not a bare assignment: a URL that diverges from the
-		// one `config env <name>` wrote makes the stored env label a lie,
-		// so setting one clears the other.
-		cfg.SetAPIURL(value)
-	case "auth-issuer":
-		// The issuer is environment state like the URLs. A sign-in made
-		// against another issuer stops counting (Config.HasRoidSignIn).
-		issuer := value
-		if issuer == authIssuerFirebase {
-			issuer = ""
+	if !config.Exists() {
+		if _, err := initDefaultConfig(); err != nil {
+			return fmt.Errorf("no config file exists and the default environment could not be fetched or saved: %w\nCheck network access and that ~/.runos is writable, then retry", err)
 		}
-		cfg.AuthIssuer = config.CanonicalIssuer(issuer)
 	}
-
-	if err := cfg.Save(); err != nil {
+	var cfg config.Config
+	if _, err := cfg.UpdateLocal(func(current *config.Config) bool {
+		switch key {
+		case "cid":
+			current.DefaultClusterID = value
+		case "console-url":
+			current.ConsoleURL = value
+		case "api-url":
+			current.SetAPIURL(value)
+		case "auth-issuer":
+			current.AuthIssuer = ""
+			if value != authIssuerFirebase {
+				current.AuthIssuer = config.CanonicalIssuer(value)
+			}
+		}
+		return true
+	}); err != nil {
 		return fmt.Errorf("failed to save config: %w", err)
 	}
 

@@ -2,6 +2,7 @@ package api
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -145,6 +146,11 @@ type Request struct {
 // the calls Do cannot express, such as an OAuth endpoint that takes a form
 // body and a proof header.
 func (c *Client) Send(r Request) (*Result, error) {
+	return c.SendContext(context.Background(), r)
+}
+
+// SendContext performs Send with the caller's cancellation and deadline.
+func (c *Client) SendContext(ctx context.Context, r Request) (*Result, error) {
 	if r.JSON != nil && r.Form != nil {
 		return nil, fmt.Errorf("a request carries one body: JSON or a form, not both")
 	}
@@ -161,7 +167,7 @@ func (c *Client) Send(r Request) (*Result, error) {
 		reader, contentType = strings.NewReader(r.Form.Encode()), "application/x-www-form-urlencoded"
 	}
 
-	req, err := http.NewRequest(r.Method, strings.TrimRight(c.baseURL, "/")+r.Path, reader)
+	req, err := http.NewRequestWithContext(ctx, r.Method, strings.TrimRight(c.baseURL, "/")+r.Path, reader)
 	if err != nil {
 		return nil, fmt.Errorf("could not build the request: %w", err)
 	}

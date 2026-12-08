@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -121,7 +122,7 @@ func TestSaveKeepsTheFileOwnerOnly(t *testing.T) {
 	}
 }
 
-func TestClearRoidSignInIfCurrentKeepsNewerConfig(t *testing.T) {
+func TestCompleteRoidRetirementKeepsNewerConfig(t *testing.T) {
 	for _, replaceSignIn := range []bool{false, true} {
 		name := "same retired sign-in"
 		if replaceSignIn {
@@ -146,7 +147,7 @@ func TestClearRoidSignInIfCurrentKeepsNewerConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			if err := pending.ClearRoidSignInIfCurrent(); err != nil {
+			if err := pending.CompleteRoidRetirement(context.Background(), func() error { return nil }); err != nil {
 				t.Fatal(err)
 			}
 			saved, err := LoadLocal()
@@ -162,5 +163,32 @@ func TestClearRoidSignInIfCurrentKeepsNewerConfig(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+func TestDefaultInitializationPreservesPublishedSignIn(t *testing.T) {
+	saveTestDir(t)
+	catalog := filepath.Join(t.TempDir(), "environments.json")
+	const remote = `{"default":"prod","environments":{"prod":{"domains":{"console":"https://console.example.com","api":"https://api.example.com"}}}}`
+	if err := os.WriteFile(catalog, []byte(remote), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RUNOS_ENVIRONMENTS_FILE", catalog)
+	const issuer = "https://identity.example.com"
+	published := &Config{AuthIssuer: issuer}
+	published.ApplyRoidLogin(issuer, "p_example", "acct-example", "2026-01-01T00:00:00Z")
+	if err := published.Save(); err != nil {
+		t.Fatal(err)
+	}
+	// A first-run command can have already observed a missing file before publication.
+	if _, err := InitFromRemote(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadLocal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.HasRoidSignIn() || !published.MatchesRoidSignIn(got) || got.AccountID != published.AccountID {
+		t.Fatal("initialization replaced the authority of the sign-in already on disk")
 	}
 }

@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -22,7 +23,18 @@ func (c *Config) Save() error {
 // UpdateLocal reads the current config and applies update under the same lock as Save.
 // An update that returns true commits the change. The receiver takes the current config.
 func (c *Config) UpdateLocal(update func(*Config) bool) (bool, error) {
-	path, unlock, err := lockConfig()
+	return c.UpdateLocalContext(context.Background(), update)
+}
+
+// UpdateLocalContext applies an update to the current config within the lock deadline.
+func (c *Config) UpdateLocalContext(ctx context.Context, update func(*Config) bool) (bool, error) {
+	return c.updateLocal(ctx, func(current *Config) (bool, error) {
+		return update(current), nil
+	})
+}
+
+func (c *Config) updateLocal(ctx context.Context, update func(*Config) (bool, error)) (bool, error) {
+	path, unlock, err := lockConfigContext(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -31,7 +43,13 @@ func (c *Config) UpdateLocal(update func(*Config) bool) (bool, error) {
 	if err != nil {
 		return false, err
 	}
-	changed := update(current)
+	if err := ctx.Err(); err != nil {
+		return false, err
+	}
+	changed, err := update(current)
+	if err != nil {
+		return false, err
+	}
 	if changed {
 		if err := current.saveLocked(path); err != nil {
 			return false, err
@@ -41,18 +59,21 @@ func (c *Config) UpdateLocal(update func(*Config) bool) (bool, error) {
 	return changed, nil
 }
 
-// ClearRoidSignInIfCurrent clears the receiver's Roid record if it still matches the saved sign-in.
-// The receiver takes the latest config so the caller can continue with any newer sign-in.
-func (c *Config) ClearRoidSignInIfCurrent() error {
-	if c.Roid == nil {
-		return nil
-	}
-	_, err := c.UpdateLocal(func(current *Config) bool {
-		if !c.MatchesRoidSignIn(current) {
-			return false
+// CompleteRoidRetirement waits for the config lock before removing the captured credentials.
+// It clears a matching record and loads the latest config. A nil remove only reloads the config.
+func (c *Config) CompleteRoidRetirement(ctx context.Context, remove func() error) error {
+	_, err := c.updateLocal(ctx, func(current *Config) (bool, error) {
+		if remove == nil {
+			return false, nil
+		}
+		if err := remove(); err != nil {
+			return false, err
+		}
+		if c.Roid == nil || !c.MatchesRoidSignIn(current) {
+			return false, nil
 		}
 		current.Roid = nil
-		return true
+		return true, nil
 	})
 	return err
 }
@@ -66,6 +87,10 @@ func (c *Config) MatchesRoidSignIn(other *Config) bool {
 }
 
 func lockConfig() (path string, unlock func(), err error) {
+	return lockConfigContext(context.Background())
+}
+
+func lockConfigContext(ctx context.Context) (path string, unlock func(), err error) {
 	path, err = configPath()
 	if err != nil {
 		return "", nil, err
@@ -74,7 +99,7 @@ func lockConfig() (path string, unlock func(), err error) {
 		return "", nil, err
 	}
 	// Keep the lock on a sibling because Save replaces the config file.
-	unlock, err = filelock.Lock(path + ".lock")
+	unlock, err = filelock.LockContext(ctx, path+".lock")
 	return path, unlock, err
 }
 
