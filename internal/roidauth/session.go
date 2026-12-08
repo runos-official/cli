@@ -152,14 +152,6 @@ func (s *Session) Bearer() (string, error) {
 }
 
 func (s *Session) bearerWithKey() (access string, key *Key, err error) {
-	request, err := s.observeAccessRequest()
-	if err != nil {
-		return "", nil, err
-	}
-	return s.bearerFor(request)
-}
-
-func (s *Session) bearerFor(request accessRequest) (access string, key *Key, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer func() {
@@ -198,7 +190,7 @@ func (s *Session) bearerFor(request accessRequest) (access string, key *Key, err
 	if err != nil {
 		return "", nil, err
 	}
-	record, err := s.readAccess(string(rt), key, request.at, request.active)
+	record, err := s.readAccess(string(rt), key)
 	if err != nil {
 		return "", nil, err
 	}
@@ -216,11 +208,6 @@ func (s *Session) renewAccess(rt string, key *Key) (string, error) {
 	if err := s.checkCredentialWrite(map[string]int{s.refreshItem(): max(len(rt), representativeRefreshBytes)}); err != nil {
 		return "", err
 	}
-	publication, release, err := s.beginAccessPublication()
-	if err != nil {
-		return "", err
-	}
-	defer release()
 	started := s.now()
 	tokens, err := s.Client.Refresh(rt, key)
 	if err != nil {
@@ -239,7 +226,7 @@ func (s *Session) renewAccess(rt string, key *Key) (string, error) {
 	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
 		return "", err
 	}
-	record := s.publishAccess(tokens, key, started, publication)
+	record := s.publishAccess(tokens, key, started)
 	s.remember(record, key)
 	if !s.now().Before(record.ExpiresAt) {
 		return "", errors.New("the access token expired before it could be used. Retry the command")

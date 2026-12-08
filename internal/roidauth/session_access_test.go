@@ -5,7 +5,6 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -84,7 +83,7 @@ func TestAccessRecordIsBoundToTheCurrentSignIn(t *testing.T) {
 			if err := reader.Store.Set(reader.accessItem(), raw); err != nil {
 				t.Fatal(err)
 			}
-			record, err := reader.readAccess(refresh, key, reader.now(), "")
+			record, err := reader.readAccess(refresh, key)
 			if err != nil || (record.Token != "") != tc.valid {
 				t.Fatalf("cache hit = %t, want %t (error %v)", record.Token != "", tc.valid, err)
 			}
@@ -99,7 +98,7 @@ func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
 	first.ProofHosts = []string{"direct.example.com"}
 	login(t, issuer, first)
 	refresh := testStoredRefresh(t, first)
-	original, err := first.readAccess(refresh, first.key, first.now(), "")
+	original, err := first.readAccess(refresh, first.key)
 	if err != nil || original.Token == "" {
 		t.Fatalf("could not read issued access: %v", err)
 	}
@@ -123,13 +122,13 @@ func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
 	if !bytes.Equal(raw, originalRaw) {
 		t.Fatal("an API mapping change rewrote the protected access record")
 	}
-	record, err := second.readAccess(refresh, first.key, second.now(), "")
+	record, err := second.readAccess(refresh, first.key)
 	if err != nil || record.Token != token {
 		t.Fatalf("access record could not be bound to the second mapping: %v", err)
 	}
 	if record.APIContext != original.APIContext || record.Binding != original.Binding ||
-		!record.ExpiresAt.Equal(original.ExpiresAt) || !record.IssuedAt.Equal(original.IssuedAt) {
-		t.Fatal("API mapping did not preserve the recorded publication and expiry")
+		!record.ExpiresAt.Equal(original.ExpiresAt) {
+		t.Fatal("API mapping did not preserve the recorded binding and expiry")
 	}
 	for _, host := range []string{"direct.example.com", "fronted.example.com"} {
 		if _, ok := defaultRegistry.lookup(token, host); !ok {
@@ -141,29 +140,33 @@ func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
 	}
 }
 
-func TestAccessMarginUsesConfirmedPublicationAndAbsoluteExpiry(t *testing.T) {
-	issuer := newFakeRoid(t)
-	issuer.accessTTL = 25
-	s := newTestSession(t, issuer, newMemStore())
-	issuedAt := time.Now()
-	s.Client.Now = func() time.Time { return issuedAt }
-	login(t, issuer, s)
-	refresh, key := testStoredRefresh(t, s), s.key
-	expiresAt := issuedAt.Add(25 * time.Second)
-	for _, tc := range []struct {
-		name       string
-		start, now time.Time
-		wantToken  bool
+func TestBearerUsesOrdinaryRenewalMarginAndAbsoluteExpiry(t *testing.T) {
+	const lifetime = 31 * time.Second
+	for _, test := range []struct {
+		name      string
+		elapsed   time.Duration
+		refreshes int
 	}{
-		{"published during wait", issuedAt.Add(-time.Second), expiresAt.Add(-time.Second), true},
-		{"published before request", issuedAt.Add(time.Second), expiresAt.Add(-time.Second), false},
-		{"expired during wait", issuedAt.Add(-time.Second), expiresAt, false},
+		{name: "outside margin", elapsed: time.Second - time.Nanosecond},
+		{name: "at renewal margin", elapsed: time.Second, refreshes: 1},
+		{name: "at absolute expiry", elapsed: lifetime, refreshes: 1},
 	} {
-		t.Run(tc.name, func(t *testing.T) {
-			s.Client.Now = func() time.Time { return tc.now }
-			record, err := s.readAccess(refresh, key, tc.start, "")
-			if err != nil || (record.Token != "") != tc.wantToken {
-				t.Fatalf("cache hit = %t, want %t (error %v)", record.Token != "", tc.wantToken, err)
+		t.Run(test.name, func(t *testing.T) {
+			issuer := newFakeRoid(t)
+			issuer.accessTTL = int(lifetime / time.Second)
+			session := newTestSession(t, issuer, newMemStore())
+			issuedAt := time.Now()
+			session.Client.Now = func() time.Time { return issuedAt }
+			login(t, issuer, session)
+			original := session.access
+
+			session.Client.Now = func() time.Time { return issuedAt.Add(test.elapsed) }
+			got, err := session.Bearer()
+			if err != nil || got == "" || (got == original) != (test.refreshes == 0) {
+				t.Fatalf("Bearer did not apply the access deadline: %v", err)
+			}
+			if calls := len(issuer.hitsAt(issuer.srv.URL, "/cli/token")); calls != test.refreshes {
+				t.Fatalf("issuer saw %d exchanges, want %d", calls, test.refreshes)
 			}
 		})
 	}
@@ -241,31 +244,6 @@ func TestAccessWriteFailurePreservesCommittedRefresh(t *testing.T) {
 	}
 	if calls := len(issuer.hitsAt(issuer.srv.URL, "/cli/token")); calls != 2 {
 		t.Fatalf("issuer saw %d exchanges, want two successful renewals", calls)
-	}
-}
-
-func TestRenewalRequiresPublicationWitness(t *testing.T) {
-	issuer := newFakeRoid(t)
-	session := newTestSession(t, issuer, newMemStore())
-	login(t, issuer, session)
-	if err := session.Store.Delete(session.accessItem()); err != nil {
-		t.Fatal(err)
-	}
-	path := session.LockPath + ".publication.lock"
-	if err := os.Mkdir(path, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Bearer(); err == nil {
-		t.Fatal("renewal proceeded without the publication lock")
-	}
-	if calls := len(issuer.hitsAt(issuer.srv.URL, "/cli/token")); calls != 0 {
-		t.Fatalf("unavailable publication lock allowed %d exchanges", calls)
-	}
-	if err := os.Remove(path); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := session.Bearer(); err != nil {
-		t.Fatalf("retry after repairing the publication lock: %v", err)
 	}
 }
 

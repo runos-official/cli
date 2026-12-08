@@ -17,13 +17,11 @@ const accessRecordVersion = 4
 var accessTokenShape = regexp.MustCompile(`^at_[A-Za-z0-9_-]+$`)
 
 type accessRecord struct {
-	Version     int       `json:"version"`
-	Binding     string    `json:"binding"`
-	APIContext  string    `json:"api_context"`
-	Token       string    `json:"token"`
-	Publication string    `json:"publication,omitempty"`
-	IssuedAt    time.Time `json:"issued_at"`
-	ExpiresAt   time.Time `json:"expires_at"`
+	Version    int       `json:"version"`
+	Binding    string    `json:"binding"`
+	APIContext string    `json:"api_context"`
+	Token      string    `json:"token"`
+	ExpiresAt  time.Time `json:"expires_at"`
 }
 
 func (s *Session) accessItem() string { return s.itemBase() + ".access" }
@@ -36,7 +34,7 @@ func (s *Session) accessBinding(refresh string, key *Key, apiContext string) str
 	}, "\x00"))
 }
 
-func (s *Session) readAccess(refresh string, key *Key, requestedAt time.Time, active string) (accessRecord, error) {
+func (s *Session) readAccess(refresh string, key *Key) (accessRecord, error) {
 	raw, err := s.Store.Get(s.accessItem())
 	if errors.Is(err, securestore.ErrNotFound) {
 		return accessRecord{}, nil
@@ -51,14 +49,8 @@ func (s *Session) readAccess(refresh string, key *Key, requestedAt time.Time, ac
 	var record accessRecord
 	if json.Unmarshal(raw, &record) != nil || record.Version != accessRecordVersion ||
 		!accessTokenShape.MatchString(record.Token) || record.APIContext == "" ||
-		record.Binding != s.accessBinding(refresh, key, record.APIContext) {
-		return accessRecord{}, nil
-	}
-	publishedWhileWaiting := (active != "" && record.Publication == active) || record.IssuedAt.After(requestedAt)
-	if !publishedWhileWaiting && !requestedAt.Before(record.ExpiresAt.Add(-accessSkew)) {
-		return accessRecord{}, nil
-	}
-	if !s.now().Before(record.ExpiresAt) {
+		record.Binding != s.accessBinding(refresh, key, record.APIContext) ||
+		!s.now().Add(accessSkew).Before(record.ExpiresAt) {
 		return accessRecord{}, nil
 	}
 	return record, nil
@@ -66,16 +58,14 @@ func (s *Session) readAccess(refresh string, key *Key, requestedAt time.Time, ac
 
 // publishAccess runs after the refresh token and proof key have committed.
 // A cache failure can cost a later refresh. It must preserve the successor.
-func (s *Session) publishAccess(tokens Tokens, key *Key, issuedAt time.Time, publication string) accessRecord {
+func (s *Session) publishAccess(tokens Tokens, key *Key, issuedAt time.Time) accessRecord {
 	apiContext := subjectHash(s.Client.apiBase)
 	record := accessRecord{
-		Version:     accessRecordVersion,
-		Binding:     s.accessBinding(tokens.RefreshToken, key, apiContext),
-		APIContext:  apiContext,
-		Token:       tokens.AccessToken,
-		Publication: publication,
-		IssuedAt:    issuedAt.UTC(),
-		ExpiresAt:   issuedAt.Add(time.Duration(tokens.ExpiresIn) * time.Second).UTC(),
+		Version:    accessRecordVersion,
+		Binding:    s.accessBinding(tokens.RefreshToken, key, apiContext),
+		APIContext: apiContext,
+		Token:      tokens.AccessToken,
+		ExpiresAt:  issuedAt.Add(time.Duration(tokens.ExpiresIn) * time.Second).UTC(),
 	}
 	if raw, err := json.Marshal(record); err == nil {
 		_ = s.Store.Set(s.accessItem(), raw)

@@ -24,25 +24,10 @@ func LockContext(ctx context.Context, path string) (release func(), err error) {
 	if path == "" {
 		return func() {}, nil
 	}
-	return lock(ctx, path, true, true)
+	return lock(ctx, path)
 }
 
-// TryShared takes a shared lock without waiting. An exclusive holder returns a nil release function.
-func TryShared(path string) (release func(), err error) {
-	if path == "" {
-		return func() {}, nil
-	}
-	release, err = lock(context.Background(), path, false, false)
-	if errors.Is(err, errBusy) {
-		return nil, nil
-	}
-	return release, err
-}
-
-func acquireLock(ctx context.Context, wait bool, acquire func() error) error {
-	if !wait {
-		return acquire()
-	}
+func waitForLock(ctx context.Context, acquire func() error) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err

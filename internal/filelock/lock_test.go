@@ -35,26 +35,3 @@ func TestLockContextStopsWaitingWithoutTakingTheLock(t *testing.T) {
 		t.Fatal("contended lock outlasted its context")
 	}
 }
-
-func TestTrySharedDistinguishesReadersFromPublisher(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "publication.lock")
-	publisher, err := Lock(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	reader, err := TryShared(path)
-	publisher()
-	if err != nil || reader != nil {
-		t.Fatal("a reader acquired the lock during publication")
-	}
-	first, err := TryShared(path)
-	if err != nil || first == nil {
-		t.Fatalf("first reader could not acquire the shared lock: %v", err)
-	}
-	defer first()
-	second, err := TryShared(path)
-	if err != nil || second == nil {
-		t.Fatalf("second reader could not join the shared lock: %v", err)
-	}
-	defer second()
-}
