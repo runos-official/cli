@@ -76,8 +76,8 @@ moveOffRetiredEnvironment moves a config on a retired environment to the CDN def
 The return values report whether the config moved and whether cleanup needs a retry.
 A config belongs to the retired environment when its label and URLs agree, or when both URLs
 match the CDN entry. Keep custom environments and processes with RUNOS_API_URL set.
-Use one deadline for retired-environment detection and cleanup. A catalog failure within that
-deadline leaves the current config in use.
+Use one deadline for retired-environment detection and cleanup. If the catalog times out before
+retirement is confirmed, sign-in continues with the configured environment.
 
 URLs, label and issuer come from the CDN default. Keep the recorded roid sign-in until local
 cleanup completes. Clear all other saved credentials for the retired environment. Report the
@@ -90,7 +90,8 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	if os.Getenv("RUNOS_API_URL") != "" {
 		return false, nil
 	}
-	switch env := cfg.GetEnv(); {
+	env := cfg.GetEnv()
+	switch {
 	case env == retiredEnvironment:
 	case env == config.EnvCustom && couldBeCDNEntry(cfg):
 	default:
@@ -105,12 +106,16 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	// Select the recorded sign-in before the catalog read can overlap a replacement.
 	before := cfg.Clone()
 	finish, cleanupErr := captureRetirementWithin(ctx, &before)
-	if cleanupErr != nil && (ctx.Err() != nil || before.GetEnv() == retiredEnvironment) {
+	if cleanupErr != nil && (ctx.Err() != nil || env == retiredEnvironment) {
 		return false, retiredEnvironmentCaptureError(ctx, &before, cleanupErr)
 	}
 	rc, err := cdnConfig(ctx)
 	if deadlineErr := ctx.Err(); deadlineErr != nil {
-		return false, retiredEnvironmentMoveError(deadlineErr)
+		confirmed := env == retiredEnvironment || rc != nil && onRetiredEntry(&before, rc)
+		if parent.Err() != nil || confirmed {
+			return false, retiredEnvironmentMoveError(deadlineErr)
+		}
+		return false, nil
 	}
 	if err != nil || rc == nil {
 		return false, nil
@@ -119,7 +124,7 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	if !ok || rc.Default == retiredEnvironment {
 		return false, nil
 	}
-	if before.GetEnv() == config.EnvCustom && !onRetiredEntry(&before, rc) {
+	if env == config.EnvCustom && !onRetiredEntry(&before, rc) {
 		return false, nil
 	}
 	if cleanupErr != nil {
