@@ -6,7 +6,7 @@
 
 - Concurrent CLI commands now read the latest encrypted credentials before refreshing. The CLI checks the session lock and tests a staged encrypted write before opening browser sign-in or spending a refresh token. The file keeps its passphrase after sign-out. If local cleanup fails, the CLI keeps the sign-in record so you can retry with `runos logout`.
 - Signing in again or leaving a retired environment revokes the previous sign-in and preserves credentials written by a newer sign-in. The CLI keeps settings you save during browser approval and limits how long it waits for retired sign-in cleanup.
-- Changing a setting while another CLI finishes signing in preserves the new sign-in and applies the setting. Cleanup for a retired environment returns a retry message when a local lock stays busy. Revoking the old sign-in lets the replacement refresh while the issuer responds.
+- Changing a setting while another CLI finishes signing in preserves the new sign-in and applies the setting. Login on a retired environment returns a retry message when a local lock stays busy, even with a cold manifest cache. If an interrupted sign-in left inconsistent credentials, the CLI tells you when to log out and sign in again. Revoking the old sign-in lets the replacement refresh while the issuer responds.
 
 ## v1.26.0
 

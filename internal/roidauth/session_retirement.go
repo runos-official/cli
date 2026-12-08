@@ -12,6 +12,9 @@ import (
 	"github.com/runos-official/cli/internal/securestore"
 )
 
+// ErrCredentialGenerationMismatch means the stored proof key differs from the recorded generation.
+var ErrCredentialGenerationMismatch = errors.New("the stored credentials do not match the recorded sign-in")
+
 // Retirement holds the credential generation selected for sign-out.
 type Retirement struct {
 	session              *Session
@@ -55,7 +58,7 @@ func (s *Session) CaptureRetirement(ctx context.Context, expectedGeneration stri
 		return nil, err
 	}
 	if expectedGeneration != "" && (len(key) != 0 || len(refresh) != 0) && credentialGeneration(key) != expectedGeneration {
-		return nil, errors.New("the stored credentials do not match the recorded sign-in")
+		return nil, ErrCredentialGenerationMismatch
 	}
 	return &Retirement{
 		session: s, person: s.Person, keyItem: s.keyItem(), refreshItem: s.refreshItem(),

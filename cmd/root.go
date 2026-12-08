@@ -10,7 +10,6 @@ import (
 
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
-	"github.com/runos-official/cli/internal/dynacmd"
 	"github.com/runos-official/cli/internal/manifest"
 	"github.com/runos-official/cli/internal/update"
 	"github.com/runos-official/cli/version"
@@ -56,32 +55,6 @@ func printWelcome(w io.Writer) {
 	fmt.Fprintln(w, "  runos login     Sign in with your browser")
 	fmt.Fprintln(w)
 	fmt.Fprintln(w, "Once signed in, run 'runos --help' to see everything you can do.")
-}
-
-// shouldBootstrapManifest reports whether PersistentPreRunE should
-// attempt to fetch the manifest on this command invocation. Returns
-// true when the local cache is missing AND the command is one that
-// might use the manifest (i.e. not version/help/config/update/manifest
-// itself). Pure function so the skip-list contract is testable.
-//
-// V6 fix: pre-fix, no first-run bootstrap existed, so manifest-driven
-// commands like `runos services sync` hard-failed on a fresh CI install
-// while `runos deploy` (statically defined) only soft-warned. Bootstrap
-// here unifies both paths.
-func shouldBootstrapManifest(cmdName, parentName string, manifestPresent bool) bool {
-	if manifestPresent {
-		return false
-	}
-	switch cmdName {
-	case "config", "env", "version", "help", "update":
-		return false
-	}
-	// `runos manifest update` does its own fetch. Skip the bootstrap to
-	// avoid double-fetching.
-	if parentName == "manifest" {
-		return false
-	}
-	return true
 }
 
 /*
@@ -177,6 +150,10 @@ var rootCmd = &cobra.Command{
 			if _, err := config.InitFromRemote(); err != nil {
 				return fmt.Errorf("failed to initialize config: %w\nRun 'runos config env <environment>' to set up manually", err)
 			}
+		}
+		// Both the manifest and the update check can refresh saved credentials.
+		if isAuthenticationCommand(cmd) {
+			return nil
 		}
 
 		// V6: bootstrap the manifest on first run when the cache file is
@@ -363,10 +340,7 @@ func init() {
 	// reusing this harbor parent for the manifest-driven harbor verbs.
 	wireStaticHarborSubtree()
 
-	// Dynamic commands from manifest. kubectl runs 'kube credential' before many of
-	// its own commands and waits for it, so that run must not load the manifest, which
-	// can reach the network.
-	if isKubeCredentialRun(os.Args) {
+	if skipsStartupManifest(os.Args) {
 		strictenParentExitCodes(rootCmd)
 		return
 	}
@@ -395,39 +369,4 @@ func init() {
 	// because dynacmd creates intermediate parents (nodes, jobs, account,
 	// integrations, services/<type>, ...) inline during BuildCommands.
 	strictenParentExitCodes(rootCmd)
-}
-
-func registerDynamicCommands() error {
-	cfg, err := config.Load()
-	if err != nil {
-		return err
-	}
-
-	// Get config directory for manifest storage
-	configDir, err := config.Dir()
-	if err != nil {
-		return err
-	}
-
-	// Load manifest from Conductor API
-	loader := manifest.NewLoader(cfg.GetAPIURL(), configDir)
-	m, err := loader.Load()
-	if err != nil {
-		return err
-	}
-
-	// Build and register commands
-	// Pass existing commands that have static subcommands so dynamic commands merge with them.
-	// Static `config` and `deploy` commands also need to be registered as existing so the
-	// dynamic builder merges any manifest-side definitions instead of producing duplicate
-	// top-level entries (which used to render `config` and `deploy` twice in `runos --help`).
-	executor := dynacmd.NewExecutor(cfg.GetAPIURL())
-	builder := dynacmd.NewBuilder(m, executor).
-		WithExistingCommands(clustersCmd, servicesCmd, appsCmd, jobsCmd, configCmd, deployCmd, mcpCmd, vmsCmd, vpnCmd, accountCmd, accessCmd, kubeCmd)
-
-	for _, cmd := range filterShadowedCommands(rootCmd, builder.BuildCommands()) {
-		rootCmd.AddCommand(cmd)
-	}
-
-	return nil
 }

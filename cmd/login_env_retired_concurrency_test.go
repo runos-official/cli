@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -317,4 +318,66 @@ func TestRetirementPreservesSignInSavedDuringCatalogRead(t *testing.T) {
 	if current.Roid == nil || *current.Roid != *newer.Roid || current.AccountID != newer.AccountID {
 		t.Fatal("the retirement overwrote a sign-in saved during the catalog read")
 	}
+}
+
+func TestRetiredGenerationMismatchKeepsAConcurrentReplacement(t *testing.T) {
+	isolateConfigEnv(t)
+	t.Setenv("RUNOS_CONFIG_DIR", t.TempDir())
+	stubIssuerConfig(t, retiredCDN(), nil)
+	const passphrase = "synthetic retirement publication passphrase"
+	t.Setenv(auth.PassphraseEnvVar, passphrase)
+	const issuer = "https://identity.example.com"
+	const person = "p_replacement"
+	cfg := signedInOnBeta()
+	cfg.AuthIssuer = issuer
+	cfg.ApplyRoidLogin(issuer, person, "acct-example", "2026-01-01T00:00:00Z")
+	storePath := storeRoidTestPair(t, issuer, person, "synthetic previous refresh")
+	store, err := securestore.NewEncryptedFile(storePath, []byte(passphrase))
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuerHash := sha256.Sum256([]byte(issuer))
+	base := hex.EncodeToString(issuerHash[:6]) + "." + person
+	priorKey, err := store.Get(base + ".key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	priorGeneration := sha256.Sum256(priorKey)
+	cfg.Roid.Generation = hex.EncodeToString(priorGeneration[:])
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	stale, err := config.LoadLocal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := roidauth.NewKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	generation := sha256.Sum256(key.Seed())
+	replacement := *cfg.Roid
+	replacement.Generation = hex.EncodeToString(generation[:])
+	dir := filepath.Dir(storePath)
+	unlock, err := filelock.Lock(filepath.Join(dir, "roid.lock"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = cfg.PublishRoidLogin(replacement, stale.Roid.Generation, cfg.AccountID, func() error {
+		if err := store.Set(base+".key", key.Seed()); err != nil {
+			return err
+		}
+		return store.Set(base+".refresh", []byte("synthetic replacement refresh"))
+	})
+	unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertUnchanged := captureRetiredLoginFiles(t, filepath.Join(dir, "config.json"), storePath)
+	moved, err := moveOffRetiredEnvironment(&cobra.Command{}, stale, textSignIn{out: io.Discard})
+	if moved || err == nil || !strings.Contains(err.Error(), "saved sign-in changed") ||
+		!strings.Contains(err.Error(), "Run 'runos login' again to retry") || strings.Contains(err.Error(), "runos logout") {
+		t.Errorf("retirement gave the wrong recovery for a newer sign-in: moved=%v, err=%v", moved, err)
+	}
+	assertUnchanged()
 }

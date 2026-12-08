@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/runos-official/cli/internal/config"
+	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/spf13/cobra"
 )
 
@@ -102,7 +103,7 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 	finish, cleanupErr := captureRetirementWithin(&before, endSignInWait)
 	cleanupRemaining := endSignInWait - time.Since(captureStarted)
 	if cleanupErr != nil && before.GetEnv() == retiredEnvironment {
-		return false, retiredEnvironmentMoveError(cleanupErr)
+		return false, retiredEnvironmentCaptureError(&before, cleanupErr, cleanupRemaining)
 	}
 	rc, err := cdnConfig()
 	if err != nil || rc == nil {
@@ -116,7 +117,7 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 		return false, nil
 	}
 	if cleanupErr != nil {
-		return false, retiredEnvironmentMoveError(cleanupErr)
+		return false, retiredEnvironmentCaptureError(&before, cleanupErr, cleanupRemaining)
 	}
 
 	// The catalog has its own timeout. Spend the rest of the cleanup budget on local
@@ -155,6 +156,23 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 		n.Notice("environment_retired", message)
 	}
 	return true, reportRoidSignOut(cmd, endSignInWithin(ctx, cfg, finish))
+}
+
+func retiredEnvironmentCaptureError(before *config.Config, err error, remaining time.Duration) error {
+	if !errors.Is(err, roidauth.ErrCredentialGenerationMismatch) {
+		return retiredEnvironmentMoveError(err)
+	}
+	// Wait for an in-flight publication before deciding whether logout is safe to suggest.
+	ctx, cancel := context.WithTimeout(context.Background(), remaining)
+	defer cancel()
+	saved := before.Clone()
+	if _, readErr := saved.UpdateLocalContext(ctx, func(*config.Config) bool { return false }); readErr != nil {
+		return retiredEnvironmentMoveError(readErr)
+	}
+	if !before.MatchesRoidSignIn(&saved) || before.AuthIssuer != saved.AuthIssuer || before.GetEnv() != saved.GetEnv() {
+		return fmt.Errorf("the saved sign-in changed during retirement. Run 'runos login' again to retry: %w", err)
+	}
+	return fmt.Errorf("could not move off the retired environment. Run 'runos logout', then 'runos login': %w", err)
 }
 
 func retiredEnvironmentMoveError(err error) error {

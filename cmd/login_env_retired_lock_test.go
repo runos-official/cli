@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -17,6 +18,7 @@ import (
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/filelock"
+	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/spf13/cobra"
 )
 
@@ -66,6 +68,10 @@ func testRetiredCleanupBudget(t *testing.T, holdConfig bool) {
 		t.Fatal(err)
 	}
 	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
+	// Exercise the final wait independently of the cost of deriving the file key.
+	if _, err := recordedRoidSession(cfg); err != nil {
 		t.Fatal(err)
 	}
 	previous := endSignInWait
@@ -122,18 +128,22 @@ func testRetiredCleanupBudget(t *testing.T, holdConfig bool) {
 }
 
 func TestRetiredCaptureTimesOutWhileTheSessionLockIsHeld(t *testing.T) {
-	testRetiredLockBudget(t, false, true)
+	testRetiredLockBudget(t, false, true, false)
 }
 
 func TestRetiredMoveTimesOutWhilePublicationHoldsBothLocks(t *testing.T) {
-	testRetiredLockBudget(t, true, true)
+	testRetiredLockBudget(t, true, true, false)
 }
 
 func TestRetiredMoveTimesOutWhileTheConfigLockIsHeld(t *testing.T) {
-	testRetiredLockBudget(t, true, false)
+	testRetiredLockBudget(t, true, false, false)
 }
 
-func testRetiredLockBudget(t *testing.T, holdConfig, holdSession bool) {
+func TestRetiredMismatchTimesOutWhileTheCurrentRecordIsLocked(t *testing.T) {
+	testRetiredLockBudget(t, true, false, true)
+}
+
+func testRetiredLockBudget(t *testing.T, holdConfig, holdSession, mismatch bool) {
 	t.Helper()
 	isolateConfigEnv(t)
 	t.Setenv("RUNOS_CONFIG_DIR", t.TempDir())
@@ -145,6 +155,9 @@ func testRetiredLockBudget(t *testing.T, holdConfig, holdSession bool) {
 	}))
 	t.Cleanup(issuer.Close)
 	cfg.Roid.Issuer = issuer.URL
+	if mismatch {
+		cfg.Roid.Generation = strings.Repeat("0", 64)
+	}
 	storePath := storeRoidTestPair(t, cfg.Roid.Issuer, cfg.Roid.PersonID, "synthetic retired refresh")
 	before, err := os.ReadFile(storePath)
 	if err != nil {
@@ -191,7 +204,11 @@ func testRetiredLockBudget(t *testing.T, holdConfig, holdSession bool) {
 		prepare := prepareRetiredRoidSignIn
 		prepareRetiredRoidSignIn = func(ctx context.Context, cfg *config.Config) (finishRetirement, error) {
 			finish, err := prepare(ctx, cfg)
-			captured <- finish != nil && err == nil
+			if mismatch {
+				captured <- errors.Is(err, roidauth.ErrCredentialGenerationMismatch)
+			} else {
+				captured <- finish != nil && err == nil
+			}
 			return finish, err
 		}
 		t.Cleanup(func() { prepareRetiredRoidSignIn = prepare })
@@ -225,7 +242,7 @@ func testRetiredLockBudget(t *testing.T, holdConfig, holdSession bool) {
 	select {
 	case got := <-done:
 		returned = true
-		if got.moved || got.err == nil || !strings.Contains(got.err.Error(), "retry") {
+		if got.moved || got.err == nil || !strings.Contains(got.err.Error(), "retry") || strings.Contains(got.err.Error(), "runos logout") {
 			t.Fatalf("retirement returned moved=%v, err=%v", got.moved, got.err)
 		}
 	case <-time.After(endSignInWait + 400*time.Millisecond):
@@ -235,7 +252,7 @@ func testRetiredLockBudget(t *testing.T, holdConfig, holdSession bool) {
 		select {
 		case ok := <-captured:
 			if !ok {
-				t.Fatal("credential capture failed before the command could wait for the config lock")
+				t.Fatal("credential capture did not give the expected result before the config lock wait")
 			}
 		default:
 			t.Fatal("credential capture did not finish before the command returned")
