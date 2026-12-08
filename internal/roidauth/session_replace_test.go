@@ -103,10 +103,11 @@ func TestTheOldTokenIsRevokedAfterTheSameCredentialStoreSlotsAreOverwritten(t *t
 	}
 	// The new sign-in is untouched: the store still holds its secrets, and a fresh session built
 	// from the store can use them.
-	if len(store.items) != 2 {
-		t.Fatalf("store items %d, want the new sign-in's refresh token and key", len(store.items))
+	if len(store.items) != 3 {
+		t.Fatalf("store items %d, want the new sign-in's refresh token, key and access record", len(store.items))
 	}
 	fresh := newTestSession(t, f, store)
+	fresh.LockPath = replacement.LockPath
 	fresh.Person = replacement.SignedInPerson()
 	if _, err := fresh.Bearer(); err != nil {
 		t.Fatalf("the new sign-in does not work after the old one was revoked: %v", err)

@@ -46,8 +46,9 @@ type fakeRoid struct {
 	api        *httptest.Server // set by splitAPIHost: the host that serves the identity routes
 	// conductorGateway makes the fake behave like DEV: the API host goes to conductor, which answers a plain
 	// 404 for the rapi routes, and the issuer host serves every route.
-	conductorGateway bool
-	hits             []fakeHit // every request, in order
+	conductorGateway         bool
+	allowBothIdentityOrigins bool
+	hits                     []fakeHit // every request, in order
 }
 
 // fakeHit is one request: the origin that received it and the origin the proof on it names.
@@ -139,6 +140,9 @@ func (f *fakeRoid) origin(r *http.Request) string {
 
 // identityHere says whether this host serves the identity routes.
 func (f *fakeRoid) identityHere(r *http.Request) bool {
+	if f.allowBothIdentityOrigins {
+		return true
+	}
 	if f.conductorGateway {
 		return f.origin(r) == f.srv.URL
 	}

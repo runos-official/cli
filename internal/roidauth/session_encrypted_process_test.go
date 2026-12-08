@@ -6,25 +6,53 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"testing"
 	"time"
 
+	"github.com/runos-official/cli/internal/api"
 	"github.com/runos-official/cli/internal/securestore"
 )
 
 const encryptedSessionPassphrase = "synthetic session test passphrase"
 
+func TestEncryptedSessionsReuseFreshAccessAcrossProcesses(t *testing.T) {
+	issuer := newFakeRoid(t)
+	dir := t.TempDir()
+	session := newTestSession(t, issuer, openTestEncryptedStore(t, filepath.Join(dir, "creds.enc")))
+	session.LockPath = filepath.Join(dir, "roid.lock")
+	id := login(t, issuer, session)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	for range 2 {
+		process := startRefreshProcess(t, ctx, dir, issuer.srv.URL, id.PersonID, "run")
+		process.expect(t, "opened")
+		process.advance(t)
+		process.expect(t, "starting")
+		process.expect(t, "signed in")
+		process.wait(t)
+	}
+	if calls := len(issuer.hitsAt(issuer.srv.URL, "/cli/token")); calls != 0 {
+		t.Fatalf("two fresh processes sent %d refresh exchanges, want zero", calls)
+	}
+}
+
 func TestEncryptedSessionsUseTheCommittedRefreshAcrossProcesses(t *testing.T) {
 	issuer := newFakeRoid(t)
+	issuer.accessTTL = int(accessSkew / time.Second)
 	dir := t.TempDir()
 	path := filepath.Join(dir, "creds.enc")
 	store := openTestEncryptedStore(t, path)
 	session := newTestSession(t, issuer, store)
 	session.LockPath = filepath.Join(dir, "roid.lock")
 	id := login(t, issuer, session)
+	issuer.mu.Lock()
+	issuer.accessTTL = 600
+	issuer.mu.Unlock()
 	stale := openTestEncryptedStore(t, path)
 
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
@@ -47,11 +75,11 @@ func TestEncryptedSessionsUseTheCommittedRefreshAcrossProcesses(t *testing.T) {
 	issuer.mu.Lock()
 	refreshes, revoked := issuer.refreshes, len(issuer.revoked)
 	issuer.mu.Unlock()
-	if refreshes != 2 || revoked != 0 {
-		t.Fatalf("issuer recorded %d successful rotations and %d revoked families, want 2 and 0", refreshes, revoked)
+	if refreshes != 1 || revoked != 0 {
+		t.Fatalf("issuer recorded %d successful rotations and %d revoked families, want 1 and 0", refreshes, revoked)
 	}
 
-	items := []string{session.refreshItem(), session.keyItem()}
+	items := []string{session.refreshItem(), session.keyItem(), session.accessItem()}
 	if err := session.Logout(); err != nil {
 		t.Fatal(err)
 	}
@@ -147,7 +175,12 @@ func TestEncryptedRefreshProcess(t *testing.T) {
 	}
 	dir, issuer, person, mode := os.Args[3], os.Args[4], os.Args[5], os.Args[6]
 	store := openTestEncryptedStore(t, filepath.Join(dir, "creds.enc"))
-	session := &Session{Issuer: issuer, Person: person, LockPath: filepath.Join(dir, "roid.lock"), Client: NewClient(issuer)}
+	issuerURL, err := url.Parse(issuer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	InstallProofTransport()
+	session := &Session{Issuer: issuer, Person: person, LockPath: filepath.Join(dir, "roid.lock"), Client: NewClient(issuer), ProofHosts: []string{issuerURL.Host}}
 	input := bufio.NewScanner(os.Stdin)
 	if mode == "pause" {
 		store = &pausedRefreshStore{Store: store, input: input, refreshItem: session.refreshItem()}
@@ -158,9 +191,14 @@ func TestEncryptedRefreshProcess(t *testing.T) {
 		t.Fatal("helper did not get the start signal")
 	}
 	fmt.Println("starting")
-	identity, err := session.Identity()
-	if err != nil || identity.PersonID != person {
+	token, err := session.Bearer()
+	if err != nil {
 		t.Fatalf("sign-in check failed: %v", err)
+	}
+	result, err := api.NewClient(issuer).Do(http.MethodGet, "/v1/me", token, nil)
+	var identity Identity
+	if err != nil || !result.OK() || result.Decode(&identity) != nil || identity.PersonID != person {
+		t.Fatalf("protected identity read failed: %v", err)
 	}
 	fmt.Println("signed in")
 }

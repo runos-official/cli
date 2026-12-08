@@ -68,6 +68,7 @@ func TestResolveTokenWithAMissingStoredSecretSaysNotAuthenticated(t *testing.T) 
 
 func TestResolveTokenReportsANoSecureStoreHostPlainly(t *testing.T) {
 	t.Setenv(APIKeyEnvVar, "")
+	t.Setenv("HOME", t.TempDir())
 	restore := openRoidStore
 	openRoidStore = func() (securestore.Store, error) {
 		return nil, &securestore.NoSecureStoreError{Reason: "no OS credential store on this host"}

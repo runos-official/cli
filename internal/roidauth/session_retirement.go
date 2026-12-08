@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"time"
 
 	"github.com/runos-official/cli/internal/filelock"
 	"github.com/runos-official/cli/internal/securestore"
@@ -95,14 +94,17 @@ func (r *Retirement) Finish(ctx context.Context, updateConfig func(removed bool)
 		return result
 	}
 	if current {
+		scope := s.proofScope()
+		scope.person = r.person
+		defaultRegistry.invalidate(scope)
 		if err := s.deleteSignIn(r.keyItem, r.refreshItem); err != nil {
 			result.Local = err
 			return result
 		}
 	}
 	if s.Person == r.person && (current || s.key != nil && sha256.Sum256(s.key.Seed()) == r.generation) {
-		defaultRegistry.remove(s.access)
-		s.access, s.key, s.accessExp, s.Person = "", nil, time.Time{}, ""
+		s.forgetAccess()
+		s.Person = ""
 	}
 	if updateConfig != nil {
 		result.Local = updateConfig(current)

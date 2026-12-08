@@ -60,6 +60,9 @@ func TestEncryptedSessionPreflight(t *testing.T) {
 				issuer.approve()
 				if operation.name == "Bearer" {
 					id := login(t, issuer, session)
+					if err := session.Store.Delete(session.accessItem()); err != nil {
+						t.Fatal(err)
+					}
 					fresh := newTestSession(t, issuer, session.Store)
 					fresh.LockPath, fresh.Person = session.LockPath, id.PersonID
 					session = fresh

@@ -3,6 +3,7 @@ package roidauth
 import (
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/runos-official/cli/internal/filelock"
 	"github.com/runos-official/cli/internal/securestore"
@@ -12,7 +13,7 @@ import (
 // writeCredentials once before saving the new record.
 type LoginPublisher func(id Identity, previousGeneration, generation string, writeCredentials func() error) error
 
-func (s *Session) publishLogin(id Identity, tokens Tokens, key *Key, publish LoginPublisher) error {
+func (s *Session) publishLogin(id Identity, tokens Tokens, key *Key, issuedAt time.Time, publish LoginPublisher) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	unlock, err := filelock.Lock(s.LockPath)
@@ -62,8 +63,11 @@ func (s *Session) publishLogin(id Identity, tokens Tokens, key *Key, publish Log
 		}
 		return err
 	}
+	if s.Person != id.PersonID {
+		s.forgetAccess()
+	}
 	s.Person = id.PersonID
-	s.remember(tokens, key)
+	s.remember(s.publishAccess(tokens, key, issuedAt), key)
 	return nil
 }
 
