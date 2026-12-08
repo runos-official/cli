@@ -229,7 +229,7 @@ func TestTheNoticeComesBeforeTheRevokeAndASlowRevokeDoesNotStallLogin(t *testing
 	}()
 	select {
 	case err := <-returned:
-		if err == nil || !strings.Contains(err.Error(), "runos logout") {
+		if err == nil || !strings.Contains(err.Error(), "Run 'runos login' again to retry") || strings.Contains(err.Error(), "runos logout") {
 			t.Fatalf("pending cleanup returned %v, want retry instructions", err)
 		}
 	case <-time.After(2 * time.Second):

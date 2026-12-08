@@ -1,13 +1,13 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
 	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/runos-official/cli/internal/config"
@@ -17,30 +17,39 @@ import (
 const issuerRefreshTimeout = 4 * time.Second
 
 // fetchCDNConfig reads the CDN environment config. A var so tests stay network-free.
-var fetchCDNConfig = config.FetchRemoteConfigWithin
+var fetchCDNConfig = config.FetchRemoteConfigContext
+
+// A caller can use up its budget while another caller reads the catalog.
+var cdnReadLock = make(chan struct{}, 1)
 
 // cdnCache holds the one CDN read of this process, a failure included, so the beta move and the
 // issuer refresh never cost a sign-in two reads.
 var cdnCache struct {
-	mu   sync.Mutex
 	done bool
 	rc   *config.RemoteConfig
 	err  error
 }
 
-func cdnConfig() (*config.RemoteConfig, error) {
-	cdnCache.mu.Lock()
-	defer cdnCache.mu.Unlock()
+func cdnConfig(ctx context.Context) (*config.RemoteConfig, error) {
+	select {
+	case cdnReadLock <- struct{}{}:
+		defer func() { <-cdnReadLock }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !cdnCache.done {
-		cdnCache.rc, cdnCache.err = fetchCDNConfig(issuerRefreshTimeout)
+		cdnCache.rc, cdnCache.err = fetchCDNConfig(ctx)
 		cdnCache.done = true
 	}
 	return cdnCache.rc, cdnCache.err
 }
 
 func resetCDNConfigCache() {
-	cdnCache.mu.Lock()
-	defer cdnCache.mu.Unlock()
+	cdnReadLock <- struct{}{}
+	defer func() { <-cdnReadLock }()
 	cdnCache.done, cdnCache.rc, cdnCache.err = false, nil, nil
 }
 
@@ -101,7 +110,9 @@ func refreshEmptyAuthIssuer(cfg *config.Config, report signInReporter, notice io
 	if !labelled && !couldBeCDNEntry(cfg) {
 		return
 	}
-	rc, err := cdnConfig()
+	ctx, cancel := context.WithTimeout(context.Background(), issuerRefreshTimeout)
+	defer cancel()
+	rc, err := cdnConfig(ctx)
 	if err != nil || rc == nil {
 		return
 	}

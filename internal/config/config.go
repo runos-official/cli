@@ -2,6 +2,7 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -370,9 +371,22 @@ func FetchRemoteConfig() (*RemoteConfig, error) {
 // FetchRemoteConfigWithin is FetchRemoteConfig with the caller's deadline, for a fetch that
 // must not hold up what the person asked for.
 func FetchRemoteConfigWithin(timeout time.Duration) (*RemoteConfig, error) {
-	client := &http.Client{Timeout: timeout} // no CLI user agent: the CDN, not conductor
+	if timeout <= 0 {
+		return FetchRemoteConfigContext(context.Background())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return FetchRemoteConfigContext(ctx)
+}
 
-	resp, err := client.Get(remoteConfigURL)
+// FetchRemoteConfigContext reads the CDN catalog with the caller's cancellation and deadline.
+func FetchRemoteConfigContext(ctx context.Context) (*RemoteConfig, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteConfigURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to prepare the catalog request: %w", err)
+	}
+	client := &http.Client{} // The CDN does not need the CLI user agent.
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch remote config: %w", err)
 	}

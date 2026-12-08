@@ -101,7 +101,7 @@ func testRetiredCleanupBudget(t *testing.T, holdConfig bool) {
 	}
 	select {
 	case err := <-done:
-		if err == nil || !strings.Contains(err.Error(), "runos logout") {
+		if err == nil || !strings.Contains(err.Error(), "Run 'runos login' again to retry") || strings.Contains(err.Error(), "runos logout") {
 			t.Fatalf("retirement returned %v, want a retryable cleanup result", err)
 		}
 	case <-time.After(2 * time.Second):

@@ -125,7 +125,7 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				t.Fatal(err)
 			}
 			if test.duringCatalog {
-				fetchCDNConfig = func(time.Duration) (*config.RemoteConfig, error) {
+				fetchCDNConfig = func(context.Context) (*config.RemoteConfig, error) {
 					return rc, writePair(refresh)
 				}
 			}
@@ -299,7 +299,7 @@ func TestRetirementPreservesSignInSavedDuringCatalogRead(t *testing.T) {
 	newer.ApplyEnvironment(rc.Default, target.Domains.Console, target.Domains.APIURL())
 	newer.ApplyRoidLogin(target.Auth.Issuer, "p_replacement", "abcde", "2026-01-01T00:00:00Z")
 	previous := fetchCDNConfig
-	fetchCDNConfig = func(time.Duration) (*config.RemoteConfig, error) {
+	fetchCDNConfig = func(context.Context) (*config.RemoteConfig, error) {
 		return rc, newer.Save()
 	}
 	resetCDNConfigCache()
