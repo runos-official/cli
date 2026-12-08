@@ -2,6 +2,7 @@ package roidauth
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -92,10 +93,16 @@ func TestTheOldTokenIsRevokedAfterTheSameCredentialStoreSlotsAreOverwritten(t *t
 		t.Fatalf("capture the original sign-in: %v", err)
 	}
 	replacement := newTestSession(t, f, store)
+	replacement.LockPath = current.LockPath
+	const replacementHost = "replacement.example.com"
+	replacement.ProofHosts = []string{replacementHost}
 	login(t, f, replacement)
 
 	if err := retirement.Finish(context.Background(), nil); err != nil {
 		t.Fatalf("revoke the old sign-in: %v", err)
+	}
+	if _, ok := defaultRegistry.lookup(replacement.access, replacementHost); !ok {
+		t.Fatal("retiring the old generation disabled the replacement's proof")
 	}
 
 	if f.logouts != 1 {
@@ -103,13 +110,17 @@ func TestTheOldTokenIsRevokedAfterTheSameCredentialStoreSlotsAreOverwritten(t *t
 	}
 	// The new sign-in is untouched: the store still holds its secrets, and a fresh session built
 	// from the store can use them.
-	if len(store.items) != 2 {
-		t.Fatalf("store items %d, want the new sign-in's refresh token and key", len(store.items))
+	if len(store.items) != 3 {
+		t.Fatalf("store items %d, want the new sign-in's refresh token, key and access record", len(store.items))
 	}
 	fresh := newTestSession(t, f, store)
+	fresh.LockPath = replacement.LockPath
 	fresh.Person = replacement.SignedInPerson()
-	if _, err := fresh.Bearer(); err != nil {
-		t.Fatalf("the new sign-in does not work after the old one was revoked: %v", err)
+	if access, err := fresh.Bearer(); err != nil || access != replacement.access {
+		t.Fatalf("the replacement could not reuse its cached access after retirement: %v", err)
+	}
+	if got := len(f.hitsAt(f.srv.URL, "/cli/token")); got != 0 {
+		t.Errorf("retirement caused %d replacement refreshes, want zero", got)
 	}
 	// And the old family really is gone on the server.
 	f.mu.Lock()
@@ -122,5 +133,50 @@ func TestTheOldTokenIsRevokedAfterTheSameCredentialStoreSlotsAreOverwritten(t *t
 	f.mu.Unlock()
 	if revokedFamilies != 1 {
 		t.Fatalf("revoked families %d, want 1", revokedFamilies)
+	}
+}
+
+func TestRetirementInvalidatesProofWhenCapturedCredentialsAreRemoved(t *testing.T) {
+	issuer := newFakeRoid(t)
+	store := newMemStore()
+	first := newTestSession(t, issuer, store)
+	first.ProofHosts = []string{"first.example.com"}
+	login(t, issuer, first)
+	second := newTestSession(t, issuer, store)
+	second.LockPath, second.Person = first.LockPath, first.Person
+	second.ProofHosts = []string{"second.example.com"}
+	access, err := second.Bearer()
+	if err != nil || access != first.access {
+		t.Fatalf("the second mapping did not reuse the first mapping's access: %v", err)
+	}
+	retirement, err := first.CaptureRetirement(context.Background(), "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	configBusy := errors.New("the config is busy")
+	err = retirement.Finish(context.Background(), func(remove func() error) error {
+		if remove == nil {
+			t.Fatal("retirement did not match the captured generation")
+		}
+		return configBusy
+	})
+	if !errors.Is(err, configBusy) || len(store.items) != 3 {
+		t.Fatalf("the failed config step changed stored credentials: %v", err)
+	}
+	for _, host := range []string{"first.example.com", "second.example.com"} {
+		if _, ok := defaultRegistry.lookup(access, host); !ok {
+			t.Errorf("the failed config step removed the proof registration for %s", host)
+		}
+	}
+	if err := retirement.Finish(context.Background(), nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.items) != 0 || first.SignedInPerson() != "" {
+		t.Error("completed retirement retained the current credentials")
+	}
+	for _, host := range []string{"first.example.com", "second.example.com"} {
+		if _, ok := defaultRegistry.lookup(access, host); ok {
+			t.Errorf("completed retirement retained the proof registration for %s", host)
+		}
 	}
 }

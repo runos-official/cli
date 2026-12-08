@@ -34,9 +34,8 @@ const representativeRefreshBytes = 64
 
 var personIDShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 
-// Session is one install's sign-in to one roid issuer. The refresh token
-// and the key seed live only in Store. The access token lives only in
-// memory, for the life of the process.
+// Session is one CLI profile's sign-in to one Roid issuer. Store protects
+// the tokens and key seed that the profile's processes share.
 type Session struct {
 	Issuer string
 	// Person is the signed-in person id, from the CLI config. Empty before
@@ -53,10 +52,9 @@ type Session struct {
 	// OnPending runs after each authorization_pending poll during Login.
 	OnPending func()
 
-	mu        sync.Mutex
-	access    string
-	accessExp time.Time
-	key       *Key
+	mu     sync.Mutex
+	access string
+	key    *Key
 }
 
 func (s *Session) now() time.Time {
@@ -80,12 +78,16 @@ func (s *Session) itemBaseFor(person string) string {
 func (s *Session) refreshItem() string { return s.itemBase() + ".refresh" }
 func (s *Session) keyItem() string     { return s.itemBase() + ".key" }
 
-// remember caches an access token and registers it with the proof
-// transport. The caller holds s.mu.
-func (s *Session) remember(t Tokens, key *Key) {
-	s.access, s.key = t.AccessToken, key
-	s.accessExp = s.now().Add(time.Duration(t.ExpiresIn) * time.Second)
-	defaultRegistry.add(t.AccessToken, key, s.accessExp, s.ProofHosts...)
+// remember registers an access token with the proof transport. The caller
+// holds s.mu.
+func (s *Session) remember(record accessRecord, key *Key) {
+	s.access, s.key = record.Token, key
+	defaultRegistry.add(s, record.Token, key, record.ExpiresAt, s.ProofHosts...)
+}
+
+func (s *Session) forgetAccess() {
+	defaultRegistry.removeOwner(s)
+	s.access, s.key = "", nil
 }
 
 // Login runs the device flow with a fresh key, stores the result and
@@ -118,6 +120,7 @@ func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart), p
 	if err != nil {
 		return Identity{}, err
 	}
+	issuedAt := s.now()
 	id, err := s.Client.identity(tokens.AccessToken, key)
 	if err != nil {
 		return Identity{}, fmt.Errorf("signed in, but could not read who you are: %w", err)
@@ -125,7 +128,7 @@ func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart), p
 	if !personIDShape.MatchString(id.PersonID) {
 		return Identity{}, fmt.Errorf("the identity service returned an unexpected person id")
 	}
-	if err := s.publishLogin(id, tokens, key, publish); err != nil {
+	if err := s.publishLogin(id, tokens, key, issuedAt, publish); err != nil {
 		if revokeErr := s.Client.Logout(tokens.RefreshToken); revokeErr != nil {
 			err = errors.Join(err, fmt.Errorf("could not revoke the unfinished sign-in: %w", revokeErr))
 		}
@@ -141,49 +144,79 @@ func (s *Session) SignedInPerson() string {
 	return s.Person
 }
 
-// Bearer returns an access token to send. It reuses the process's token
-// while it is fresh; otherwise it spends the stored refresh token under
-// the lock and stores the replacement.
+// Bearer returns an access token to send. It reuses a fresh protected token
+// or renews it under the session lock shared by CLI processes.
 func (s *Session) Bearer() (string, error) {
+	access, _, err := s.bearerWithKey()
+	return access, err
+}
+
+func (s *Session) bearerWithKey() (access string, key *Key, err error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.access != "" && s.now().Add(accessSkew).Before(s.accessExp) {
-		return s.access, nil
-	}
+	defer func() {
+		if err != nil {
+			s.forgetAccess()
+		}
+	}()
 	if s.Person == "" || s.Store == nil {
-		return "", ErrNotSignedIn
+		return "", nil, ErrNotSignedIn
 	}
 	unlock, err := filelock.Lock(s.LockPath)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer unlock()
 	rt, err := s.Store.Get(s.refreshItem())
 	if errors.Is(err, securestore.ErrNotFound) {
-		return "", ErrNotSignedIn
+		defaultRegistry.invalidate(s.proofScope())
+		return "", nil, ErrNotSignedIn
 	}
 	if err != nil {
-		return "", fmt.Errorf("could not read your sign-in from the credential store: %w", err)
+		return "", nil, fmt.Errorf("could not read your sign-in from the credential store: %w", err)
+	}
+	if len(rt) == 0 {
+		defaultRegistry.invalidate(s.proofScope())
+		return "", nil, ErrNotSignedIn
 	}
 	seed, err := s.Store.Get(s.keyItem())
 	if err != nil {
-		return "", fmt.Errorf("could not read your sign-in key from the credential store: %w", err)
+		if errors.Is(err, securestore.ErrNotFound) {
+			defaultRegistry.invalidate(s.proofScope())
+		}
+		return "", nil, fmt.Errorf("could not read your sign-in key from the credential store: %w", err)
 	}
-	key, err := KeyFromSeed(seed)
+	key, err = KeyFromSeed(seed)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
+	record, err := s.readAccess(string(rt), key)
+	if err != nil {
+		return "", nil, err
+	}
+	if record.Token != "" {
+		s.remember(record, key)
+		if s.now().Before(record.ExpiresAt) {
+			return record.Token, key, nil
+		}
+	}
+	access, err = s.renewAccess(string(rt), key)
+	return access, key, err
+}
+
+func (s *Session) renewAccess(rt string, key *Key) (string, error) {
 	if err := s.checkCredentialWrite(map[string]int{s.refreshItem(): max(len(rt), representativeRefreshBytes)}); err != nil {
 		return "", err
 	}
-	tokens, err := s.Client.Refresh(string(rt), key)
+	started := s.now()
+	tokens, err := s.Client.Refresh(rt, key)
 	if err != nil {
 		var oe *Error
 		if errors.As(err, &oe) && (oe.Code == "invalid_grant" || oe.Code == "invalid_token") {
 			// The family is gone on the server. Keeping the spent secret
 			// would only make every later command fail the same way.
-			_ = s.Store.Delete(s.refreshItem())
-			_ = s.Store.Delete(s.keyItem())
+			_ = s.deleteSignIn(s.keyItem(), s.refreshItem())
+			defaultRegistry.invalidate(s.proofScope())
 			return "", fmt.Errorf("%w (%s)", ErrSessionEnded, oe.Description)
 		}
 		return "", err
@@ -193,8 +226,12 @@ func (s *Session) Bearer() (string, error) {
 	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
 		return "", err
 	}
-	s.remember(tokens, key)
-	return tokens.AccessToken, nil
+	record := s.publishAccess(tokens, key, started)
+	s.remember(record, key)
+	if !s.now().Before(record.ExpiresAt) {
+		return "", errors.New("the access token expired before it could be used. Retry the command")
+	}
+	return record.Token, nil
 }
 
 func (s *Session) checkLoginPrerequisites() error {
@@ -226,12 +263,9 @@ func (s *Session) checkCredentialWrite(itemSizes map[string]int) error {
 
 // Identity reads who this session signs in as.
 func (s *Session) Identity() (Identity, error) {
-	access, err := s.Bearer()
+	access, key, err := s.bearerWithKey()
 	if err != nil {
 		return Identity{}, err
 	}
-	s.mu.Lock()
-	key := s.key
-	s.mu.Unlock()
 	return s.Client.identity(access, key)
 }

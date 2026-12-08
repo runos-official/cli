@@ -72,8 +72,9 @@ type Identity struct {
 
 // Client calls roid's CLI endpoints through internal/api.
 type Client struct {
-	api    *api.Client
-	issuer string // the issuer URL; proofs name it with each path
+	api     *api.Client
+	issuer  string // the issuer URL; proofs name it with each path
+	apiBase string
 	// router reaches /v1/me and /user/accounts, which are rapi routes: on prod the API host serves them and
 	// the issuer answers 404; on dev the API host is conductor, which answers 404 for /v1/me, and the
 	// issuer serves both. It tries the API host and, after a 404, the issuer (roidapi.Router).
@@ -96,7 +97,7 @@ func NewClientWithAPI(issuerURL, apiURL string) *Client {
 	if apiBase == "" {
 		apiBase = iss
 	}
-	return &Client{api: api.NewClient(iss), issuer: iss, router: roidapi.NewRouter(apiBase, iss), Now: time.Now, Sleep: time.Sleep}
+	return &Client{api: api.NewClient(iss), issuer: iss, apiBase: apiBase, router: roidapi.NewRouter(apiBase, iss), Now: time.Now, Sleep: time.Sleep}
 }
 
 // proof is the ProofHeader for one request to roid: method and path on

@@ -41,7 +41,7 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				person     = "p_replacement"
 				retired    = "synthetic retired refresh"
 				refresh    = "synthetic replacement refresh"
-				access     = "synthetic replacement access"
+				access     = "at_replacement"
 				passphrase = "synthetic replacement passphrase"
 			)
 			t.Setenv(auth.PassphraseEnvVar, passphrase)

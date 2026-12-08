@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
-	"time"
 
 	"github.com/runos-official/cli/internal/filelock"
 	"github.com/runos-official/cli/internal/securestore"
@@ -108,6 +107,9 @@ func (r *Retirement) finishLocal(ctx context.Context, complete func(func() error
 			if err := ctx.Err(); err != nil {
 				return err
 			}
+			scope := s.proofScope()
+			scope.person = r.person
+			defaultRegistry.invalidate(scope)
 			if err := s.deleteSignIn(r.keyItem, r.refreshItem); err != nil {
 				return err
 			}
@@ -121,8 +123,8 @@ func (r *Retirement) finishLocal(ctx context.Context, complete func(func() error
 		err = remove()
 	}
 	if s.Person == r.person && (removed || !current && s.key != nil && sha256.Sum256(s.key.Seed()) == r.generation) {
-		defaultRegistry.remove(s.access)
-		s.access, s.key, s.accessExp, s.Person = "", nil, time.Time{}, ""
+		s.forgetAccess()
+		s.Person = ""
 	}
 	return err
 }
