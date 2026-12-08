@@ -53,11 +53,13 @@ type fakeRoid struct {
 
 // fakeHit is one request: the origin that received it and the origin the proof on it names.
 type fakeHit struct {
-	Origin      string
-	Method      string
-	Path        string
-	ProofTarget string // empty when the request carried no proof
-	Status      int
+	Origin       string
+	Method       string
+	Path         string
+	ProofTarget  string // empty when the request carried no proof
+	ProofID      string
+	ProofSubject string
+	Status       int
 }
 
 func newFakeRoid(t *testing.T) *fakeRoid {
@@ -85,9 +87,10 @@ func (f *fakeRoid) recordHits(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 		h := fakeHit{Origin: f.origin(r), Method: r.Method, Path: r.URL.Path, Status: rec.status}
 		if raw, err := base64.RawURLEncoding.DecodeString(r.Header.Get(ProofHeader)); err == nil {
-			var p struct{ Target string }
+			var p struct{ Target, ID, Subject string }
 			if json.Unmarshal(raw, &p) == nil {
 				h.ProofTarget = p.Target
+				h.ProofID, h.ProofSubject = p.ID, p.Subject
 			}
 		}
 		f.hitMu.Lock()

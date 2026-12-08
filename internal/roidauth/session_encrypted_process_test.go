@@ -117,11 +117,16 @@ type refreshProcess struct {
 
 func startRefreshProcess(t *testing.T, ctx context.Context, dir, issuer, person, mode string) *refreshProcess {
 	t.Helper()
+	return startRoidProcess(t, ctx, "TestEncryptedRefreshProcess", dir, issuer, person, mode)
+}
+
+func startRoidProcess(t *testing.T, ctx context.Context, helper string, args ...string) *refreshProcess {
+	t.Helper()
 	exe, err := os.Executable()
 	if err != nil {
 		t.Fatal(err)
 	}
-	cmd := exec.CommandContext(ctx, exe, "-test.run=^TestEncryptedRefreshProcess$", "--", dir, issuer, person, mode)
+	cmd := exec.CommandContext(ctx, exe, append([]string{"-test.run=^" + helper + "$", "--"}, args...)...)
 	cmd.Stderr = os.Stderr
 	input, err := cmd.StdinPipe()
 	if err != nil {

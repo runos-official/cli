@@ -83,7 +83,7 @@ func TestAccessRecordIsBoundToTheCurrentSignIn(t *testing.T) {
 			if err := reader.Store.Set(reader.accessItem(), raw); err != nil {
 				t.Fatal(err)
 			}
-			record, err := reader.readAccess(refresh, key)
+			record, err := reader.readAccess(refresh, key, reader.now())
 			if err != nil || (record.Token != "") != tc.valid {
 				t.Fatalf("cache hit = %t, want %t (error %v)", record.Token != "", tc.valid, err)
 			}
@@ -98,7 +98,7 @@ func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
 	first.ProofHosts = []string{"direct.example.com"}
 	login(t, issuer, first)
 	refresh := testStoredRefresh(t, first)
-	original, err := first.readAccess(refresh, first.key)
+	original, err := first.readAccess(refresh, first.key, first.now())
 	if err != nil || original.Token == "" {
 		t.Fatalf("could not read issued access: %v", err)
 	}
@@ -122,7 +122,7 @@ func TestRebindAccessKeepsExpiryAndConfiguredProofTargets(t *testing.T) {
 	if !bytes.Equal(raw, originalRaw) {
 		t.Fatal("an API mapping change rewrote the protected access record")
 	}
-	record, err := second.readAccess(refresh, first.key)
+	record, err := second.readAccess(refresh, first.key, second.now())
 	if err != nil || record.Token != token {
 		t.Fatalf("access record could not be bound to the second mapping: %v", err)
 	}

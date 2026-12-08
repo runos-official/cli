@@ -3,6 +3,7 @@ package roidauth
 import (
 	"context"
 	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -152,6 +153,7 @@ func (s *Session) Bearer() (string, error) {
 }
 
 func (s *Session) bearerWithKey() (access string, key *Key, err error) {
+	requestedAt := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	defer func() {
@@ -190,7 +192,7 @@ func (s *Session) bearerWithKey() (access string, key *Key, err error) {
 	if err != nil {
 		return "", nil, err
 	}
-	record, err := s.readAccess(string(rt), key)
+	record, err := s.readAccess(string(rt), key, requestedAt)
 	if err != nil {
 		return "", nil, err
 	}
@@ -226,7 +228,11 @@ func (s *Session) renewAccess(rt string, key *Key) (string, error) {
 	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
 		return "", err
 	}
-	record := s.publishAccess(tokens, key, started)
+	var publication string
+	if s.LockPath != "" {
+		publication = rand.Text()
+	}
+	record := s.publishAccess(tokens, key, started, publication)
 	s.remember(record, key)
 	if !s.now().Before(record.ExpiresAt) {
 		return "", errors.New("the access token expired before it could be used. Retry the command")

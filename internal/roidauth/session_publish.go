@@ -67,7 +67,7 @@ func (s *Session) publishLogin(id Identity, tokens Tokens, key *Key, issuedAt ti
 		s.forgetAccess()
 	}
 	s.Person = id.PersonID
-	s.remember(s.publishAccess(tokens, key, issuedAt), key)
+	s.remember(s.publishAccess(tokens, key, issuedAt, ""), key)
 	return nil
 }
 
