@@ -222,7 +222,12 @@ func (c *Client) Refresh(refresh string, key *Key) (Tokens, error) {
 
 // Logout revokes the whole token family the refresh token belongs to.
 func (c *Client) Logout(refresh string) error {
-	return c.call(api.Request{Method: http.MethodPost, Path: "/cli/logout", JSON: map[string]string{"token": refresh}}, nil)
+	return c.logoutContext(context.Background(), refresh)
+}
+
+func (c *Client) logoutContext(ctx context.Context, refresh string) error {
+	res, err := c.api.SendContext(ctx, api.Request{Method: http.MethodPost, Path: "/cli/logout", JSON: map[string]string{"token": refresh}})
+	return c.finish(res, err, nil)
 }
 
 // identity reads who the access token signs in as, and their accounts. Both reads are rapi routes and go

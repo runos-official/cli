@@ -11,6 +11,9 @@ import (
 	"github.com/runos-official/cli/internal/securestore"
 )
 
+// ErrCredentialGenerationMismatch means the stored proof key differs from the recorded generation.
+var ErrCredentialGenerationMismatch = errors.New("the stored credentials do not match the recorded sign-in")
+
 // Retirement holds the credential generation selected for sign-out.
 type Retirement struct {
 	session              *Session
@@ -54,7 +57,7 @@ func (s *Session) CaptureRetirement(ctx context.Context, expectedGeneration stri
 		return nil, err
 	}
 	if expectedGeneration != "" && (len(key) != 0 || len(refresh) != 0) && credentialGeneration(key) != expectedGeneration {
-		return nil, errors.New("the stored credentials do not match the recorded sign-in")
+		return nil, ErrCredentialGenerationMismatch
 	}
 	return &Retirement{
 		session: s, person: s.Person, keyItem: s.keyItem(), refreshItem: s.refreshItem(),
@@ -67,52 +70,63 @@ func credentialGeneration(seed []byte) string {
 	return hex.EncodeToString(digest[:])
 }
 
-// Finish revokes the captured family. It deletes the slots only if they still belong
-// to that family. It calls updateConfig under the session lock with the same decision.
-func (r *Retirement) Finish(ctx context.Context, updateConfig func(removed bool) error) error {
+// Finish revokes the captured family and then checks the slots under the session lock.
+// complete, if supplied, runs under that lock. Its remove function is nil for a replacement.
+func (r *Retirement) Finish(ctx context.Context, complete func(remove func() error) error) error {
+	result := &LogoutError{}
+	if len(r.refresh) != 0 {
+		result.Revocation = r.session.Client.logoutContext(ctx, string(r.refresh))
+	}
+	result.Local = r.finishLocal(ctx, complete)
+	if result.Local != nil || result.Revocation != nil {
+		return result
+	}
+	return nil
+}
+
+func (r *Retirement) finishLocal(ctx context.Context, complete func(func() error) error) error {
 	s := r.session
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	unlock, err := filelock.LockContext(ctx, s.LockPath)
 	if err != nil {
-		return &LogoutError{Local: err}
+		return err
 	}
 	defer unlock()
 	current, err := r.isCurrent()
 	if err != nil {
-		return &LogoutError{Local: err}
+		return err
 	}
 	if err := ctx.Err(); err != nil {
-		return &LogoutError{Local: err}
+		return err
 	}
-	result := &LogoutError{}
-	if len(r.refresh) != 0 {
-		result.Revocation = s.Client.Logout(string(r.refresh))
-	}
-	if err := ctx.Err(); err != nil {
-		result.Local = err
-		return result
-	}
+	removed := false
+	var remove func() error
 	if current {
-		scope := s.proofScope()
-		scope.person = r.person
-		defaultRegistry.invalidate(scope)
-		if err := s.deleteSignIn(r.keyItem, r.refreshItem); err != nil {
-			result.Local = err
-			return result
+		remove = func() error {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			scope := s.proofScope()
+			scope.person = r.person
+			defaultRegistry.invalidate(scope)
+			if err := s.deleteSignIn(r.keyItem, r.refreshItem); err != nil {
+				return err
+			}
+			removed = true
+			return nil
 		}
 	}
-	if s.Person == r.person && (current || s.key != nil && sha256.Sum256(s.key.Seed()) == r.generation) {
+	if complete != nil {
+		err = complete(remove)
+	} else if remove != nil {
+		err = remove()
+	}
+	if s.Person == r.person && (removed || !current && s.key != nil && sha256.Sum256(s.key.Seed()) == r.generation) {
 		s.forgetAccess()
 		s.Person = ""
 	}
-	if updateConfig != nil {
-		result.Local = updateConfig(current)
-	}
-	if result.Local != nil || result.Revocation != nil {
-		return result
-	}
-	return nil
+	return err
 }
 
 func (r *Retirement) isCurrent() (bool, error) {

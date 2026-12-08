@@ -2,11 +2,11 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/runos-official/cli/internal/config"
 )
@@ -18,7 +18,7 @@ func stubIssuerConfig(t *testing.T, rc *config.RemoteConfig, err error) *int {
 	t.Helper()
 	calls := 0
 	previous := fetchCDNConfig
-	fetchCDNConfig = func(time.Duration) (*config.RemoteConfig, error) { calls++; return rc, err }
+	fetchCDNConfig = func(context.Context) (*config.RemoteConfig, error) { calls++; return rc, err }
 	resetCDNConfigCache()
 	t.Cleanup(func() { fetchCDNConfig = previous; resetCDNConfigCache() })
 	return &calls
@@ -114,7 +114,7 @@ func TestSignInRefreshNeverReplacesAStoredIssuer(t *testing.T) {
 // No test reaches the CDN. A sign-in test that does not stub the fetch gets a failed read, which
 // the sign-in treats as "change nothing".
 func init() {
-	fetchCDNConfig = func(time.Duration) (*config.RemoteConfig, error) {
+	fetchCDNConfig = func(context.Context) (*config.RemoteConfig, error) {
 		return nil, errors.New("tests do not reach the CDN")
 	}
 }

@@ -11,8 +11,8 @@ import (
 func TestAFailedRevokeOnlyWarns(t *testing.T) {
 	held := &heldSignIn{
 		person: "p_alice",
-		finish: func(_ context.Context, updateConfig func(bool) error) error {
-			if updateConfig != nil {
+		finish: func(_ context.Context, complete func(func() error) error) error {
+			if complete != nil {
 				t.Error("replacement cleanup must not edit config")
 			}
 			return errors.New("server down")

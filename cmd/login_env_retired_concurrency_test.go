@@ -1,7 +1,6 @@
 package cmd
 
 import (
-	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -10,7 +9,6 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -28,12 +26,13 @@ import (
 
 func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 	for _, test := range []struct {
-		name                           string
-		replaced, saved, duringCatalog bool
+		name                                           string
+		replaced, saved, duringCatalog, slowRevocation bool
 	}{
 		{name: "credentials written during catalog read", replaced: true, duringCatalog: true},
 		{name: "credentials written before config save", replaced: true},
 		{name: "replacement config saved", replaced: true, saved: true},
+		{name: "replacement refreshes before revocation replies", replaced: true, saved: true, slowRevocation: true},
 		{name: "retired sign-in removed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -42,15 +41,17 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				person     = "p_replacement"
 				retired    = "synthetic retired refresh"
 				refresh    = "synthetic replacement refresh"
-				access     = "synthetic replacement access"
+				access     = "at_replacement"
 				passphrase = "synthetic replacement passphrase"
 			)
 			t.Setenv(auth.PassphraseEnvVar, passphrase)
 			var issuerMu sync.Mutex
 			var revoked []string
+			revokeStarted := make(chan struct{})
+			revokeReply := make(chan struct{})
+			var allowReply sync.Once
+			reply := func() { allowReply.Do(func() { close(revokeReply) }) }
 			issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				issuerMu.Lock()
-				defer issuerMu.Unlock()
 				var request struct {
 					Token        string `json:"token"`
 					RefreshToken string `json:"refresh_token"`
@@ -61,9 +62,17 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				}
 				switch r.URL.Path {
 				case "/cli/logout":
+					issuerMu.Lock()
 					revoked = append(revoked, request.Token)
+					issuerMu.Unlock()
+					if test.slowRevocation {
+						close(revokeStarted)
+						<-revokeReply
+					}
 					respondJSON(w, http.StatusOK, `{"status":"revoked"}`)
 				case "/cli/token":
+					issuerMu.Lock()
+					defer issuerMu.Unlock()
 					if request.RefreshToken != refresh || r.Header.Get(roidauth.ProofHeader) == "" ||
 						slices.Contains(revoked, refresh) {
 						http.Error(w, "replacement refresh refused", http.StatusBadRequest)
@@ -75,6 +84,7 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				}
 			}))
 			t.Cleanup(issuer.Close)
+			defer reply()
 			rc := retiredCDN()
 			target := rc.Environments[rc.Default]
 			target.Auth.Issuer = issuer.URL
@@ -115,7 +125,7 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				t.Fatal(err)
 			}
 			if test.duringCatalog {
-				fetchCDNConfig = func(time.Duration) (*config.RemoteConfig, error) {
+				fetchCDNConfig = func(context.Context) (*config.RemoteConfig, error) {
 					return rc, writePair(refresh)
 				}
 			}
@@ -132,10 +142,10 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				if err != nil {
 					return nil, err
 				}
-				return func(ctx context.Context, updateConfig func(bool) error) error {
+				return func(ctx context.Context, complete func(func() error) error) error {
 					close(started)
 					<-release
-					return finish(ctx, updateConfig)
+					return finish(ctx, complete)
 				}, nil
 			}
 			t.Cleanup(func() { prepareRetiredRoidSignIn, endSignInWait = previous, previousWait })
@@ -164,13 +174,53 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 			}
 			if test.saved {
 				current.ApplyRoidLogin(issuer.URL, person, "acct-new", "2026-01-01T00:00:00Z")
+				key, err := store.Get(base + ".key")
+				if err != nil {
+					t.Fatal(err)
+				}
+				generation := sha256.Sum256(key)
+				current.Roid.Generation = hex.EncodeToString(generation[:])
 				current.DefaultClusterID = "example-cluster"
 			}
 			if err := current.Save(); err != nil {
 				t.Fatal(err)
 			}
 
+			var replacementReader *roidauth.Session
+			if test.slowRevocation {
+				// Open the store before testing whether the later refresh can use the session lock.
+				replacementReader, err = auth.RoidSession(current)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
 			unblock()
+			if test.slowRevocation {
+				select {
+				case <-revokeStarted:
+				case <-time.After(2 * time.Second):
+					t.Fatal("old-family revocation did not reach the issuer")
+				}
+				refreshed := make(chan error, 1)
+				go func() {
+					token, err := replacementReader.Bearer()
+					if err == nil && token != access {
+						err = errors.New("replacement did not receive its access token")
+					}
+					refreshed <- err
+				}()
+				select {
+				case err := <-refreshed:
+					if err != nil {
+						t.Error(err)
+					}
+				case <-time.After(750 * time.Millisecond):
+					t.Error("replacement refresh waited for the old-family revocation")
+					reply()
+					<-refreshed
+				}
+				reply()
+			}
 			select {
 			case err := <-done:
 				if err != nil {
@@ -207,6 +257,17 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 				old.Roid == nil || *old.Roid != *current.Roid {
 				t.Error("cleanup cleared the sign-in while its credential slots held a replacement")
 			}
+			if test.slowRevocation {
+				key, err := store.Get(base + ".key")
+				generation := sha256.Sum256(key)
+				if err != nil || hex.EncodeToString(generation[:]) != current.Roid.Generation {
+					t.Fatalf("cleanup did not preserve the replacement proof key: %v", err)
+				}
+				token, err := store.Get(base + ".refresh")
+				if err != nil || string(token) != "synthetic successor" {
+					t.Fatalf("cleanup did not preserve the replacement's rotated refresh token: %v", err)
+				}
+			}
 			if !test.saved {
 				current.ApplyRoidLogin(issuer.URL, person, "acct-new", "2026-01-01T00:00:00Z")
 				if err := current.Save(); err != nil {
@@ -242,7 +303,7 @@ func TestRetirementPreservesSignInSavedDuringCatalogRead(t *testing.T) {
 	newer.ApplyEnvironment(rc.Default, target.Domains.Console, target.Domains.APIURL())
 	newer.ApplyRoidLogin(target.Auth.Issuer, "p_replacement", "abcde", "2026-01-01T00:00:00Z")
 	previous := fetchCDNConfig
-	fetchCDNConfig = func(time.Duration) (*config.RemoteConfig, error) {
+	fetchCDNConfig = func(context.Context) (*config.RemoteConfig, error) {
 		return rc, newer.Save()
 	}
 	resetCDNConfigCache()
@@ -263,78 +324,64 @@ func TestRetirementPreservesSignInSavedDuringCatalogRead(t *testing.T) {
 	}
 }
 
-func TestRetiredCaptureTimesOutWhileTheSessionLockIsHeld(t *testing.T) {
+func TestRetiredGenerationMismatchKeepsAConcurrentReplacement(t *testing.T) {
 	isolateConfigEnv(t)
 	t.Setenv("RUNOS_CONFIG_DIR", t.TempDir())
-	t.Setenv(auth.PassphraseEnvVar, "synthetic retirement test passphrase")
 	stubIssuerConfig(t, retiredCDN(), nil)
+	const passphrase = "synthetic retirement publication passphrase"
+	t.Setenv(auth.PassphraseEnvVar, passphrase)
+	const issuer = "https://identity.example.com"
+	const person = "p_replacement"
 	cfg := signedInOnBeta()
-	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	t.Cleanup(issuer.Close)
-	cfg.Roid.Issuer = issuer.URL
-	storePath := storeRoidTestPair(t, cfg.Roid.Issuer, cfg.Roid.PersonID, "synthetic retired refresh")
-	before, err := os.ReadFile(storePath)
+	cfg.AuthIssuer = issuer
+	cfg.ApplyRoidLogin(issuer, person, "acct-example", "2026-01-01T00:00:00Z")
+	storePath := storeRoidTestPair(t, issuer, person, "synthetic previous refresh")
+	store, err := securestore.NewEncryptedFile(storePath, []byte(passphrase))
 	if err != nil {
 		t.Fatal(err)
 	}
+	issuerHash := sha256.Sum256([]byte(issuer))
+	base := hex.EncodeToString(issuerHash[:6]) + "." + person
+	priorKey, err := store.Get(base + ".key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	priorGeneration := sha256.Sum256(priorKey)
+	cfg.Roid.Generation = hex.EncodeToString(priorGeneration[:])
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
-	session, err := recordedRoidSession(cfg)
+	stale, err := config.LoadLocal()
 	if err != nil {
 		t.Fatal(err)
 	}
-	unlock, err := filelock.Lock(session.LockPath)
+	key, err := roidauth.NewKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	previous := endSignInWait
-	endSignInWait = 40 * time.Millisecond
-	t.Cleanup(func() { endSignInWait = previous })
-
-	type result struct {
-		moved bool
-		err   error
+	generation := sha256.Sum256(key.Seed())
+	replacement := *cfg.Roid
+	replacement.Generation = hex.EncodeToString(generation[:])
+	dir := filepath.Dir(storePath)
+	unlock, err := filelock.Lock(filepath.Join(dir, "roid.lock"))
+	if err != nil {
+		t.Fatal(err)
 	}
-	done := make(chan result, 1)
-	cmd := &cobra.Command{}
-	var notice safeBuffer
-	cmd.SetErr(&notice)
-	go func() {
-		moved, err := moveOffRetiredEnvironment(cmd, cfg, textSignIn{out: io.Discard})
-		done <- result{moved, err}
-	}()
-	returned := false
-	defer func() {
-		unlock()
-		if !returned {
-			select {
-			case <-done:
-			case <-time.After(2 * time.Second):
-				t.Error("retirement still blocked after releasing the test lock")
-			}
+	err = cfg.PublishRoidLogin(replacement, stale.Roid.Generation, cfg.AccountID, func() error {
+		if err := store.Set(base+".key", key.Seed()); err != nil {
+			return err
 		}
-	}()
-	select {
-	case got := <-done:
-		returned = true
-		if !got.moved || got.err == nil || !strings.Contains(got.err.Error(), "runos logout") {
-			t.Fatalf("retirement returned moved=%v, err=%v", got.moved, got.err)
-		}
-	case <-time.After(350 * time.Millisecond):
-		t.Fatal("capture waited for the held session lock beyond the cleanup budget")
+		return store.Set(base+".refresh", []byte("synthetic replacement refresh"))
+	})
+	unlock()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if !strings.Contains(notice.String(), "retired") {
-		t.Error("the retirement notice was not shown")
+	assertUnchanged := captureRetiredLoginFiles(t, filepath.Join(dir, "config.json"), storePath)
+	moved, err := moveOffRetiredEnvironment(&cobra.Command{}, stale, textSignIn{out: io.Discard})
+	if moved || err == nil || !strings.Contains(err.Error(), "saved sign-in changed") ||
+		!strings.Contains(err.Error(), "Run 'runos login' again to retry") || strings.Contains(err.Error(), "runos logout") {
+		t.Errorf("retirement gave the wrong recovery for a newer sign-in: moved=%v, err=%v", moved, err)
 	}
-	saved, err := config.LoadLocal()
-	if err != nil || saved.Env != "prod" || saved.Roid == nil || *saved.Roid != *cfg.Roid {
-		t.Fatalf("the sign-in record was lost after the timeout: %v", err)
-	}
-	after, err := os.ReadFile(storePath)
-	if err != nil || !bytes.Equal(before, after) {
-		t.Fatalf("the credentials changed during the timeout: %v", err)
-	}
+	assertUnchanged()
 }

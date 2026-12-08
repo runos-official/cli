@@ -145,7 +145,7 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 	return nil
 }
 
-type finishRetirement func(ctx context.Context, updateConfig func(removed bool) error) error
+type finishRetirement func(ctx context.Context, complete func(remove func() error) error) error
 
 func captureRecordedRoidSignIn(ctx context.Context, cfg *config.Config) (finishRetirement, error) {
 	session, err := recordedRoidSession(cfg)

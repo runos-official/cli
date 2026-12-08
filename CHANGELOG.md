@@ -7,6 +7,7 @@
 - Fresh CLI processes reuse a valid RunOS sign-in token from the protected credential store. With a fresh token, `runos status` checks the configured API without refreshing the token.
 - Concurrent CLI commands now read the latest encrypted credentials before refreshing. The CLI checks the session lock and tests a staged encrypted write before opening browser sign-in or spending a refresh token. The file keeps its passphrase after sign-out. If local cleanup fails, the CLI keeps the sign-in record so you can retry with `runos logout`.
 - Signing in again or leaving a retired environment revokes the previous sign-in and preserves credentials written by a newer sign-in. The CLI keeps settings you save during browser approval and limits how long it waits for retired sign-in cleanup.
+- Changing a setting while another CLI finishes signing in preserves the new sign-in and applies the setting. Login uses one deadline to identify and clean up a retired environment. If the catalog times out before retirement is confirmed, login continues through the configured authority. If cleanup needs a retry, the CLI checks the saved sign-in before it suggests logout. Revoking the old sign-in lets the replacement refresh while the issuer responds.
 
 ## v1.26.0
 
