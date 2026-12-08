@@ -368,8 +368,7 @@ func FetchRemoteConfig() (*RemoteConfig, error) {
 	return FetchRemoteConfigWithin(10 * time.Second)
 }
 
-// FetchRemoteConfigWithin is FetchRemoteConfig with the caller's deadline, for a fetch that
-// must not hold up what the person asked for.
+// FetchRemoteConfigWithin reads the CDN catalog with the given request timeout.
 func FetchRemoteConfigWithin(timeout time.Duration) (*RemoteConfig, error) {
 	if timeout <= 0 {
 		return FetchRemoteConfigContext(context.Background())
@@ -385,7 +384,7 @@ func FetchRemoteConfigContext(ctx context.Context) (*RemoteConfig, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to prepare the catalog request: %w", err)
 	}
-	client := &http.Client{} // The CDN does not need the CLI user agent.
+	client := &http.Client{} // no CLI user agent: the CDN, not conductor
 	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch remote config: %w", err)
