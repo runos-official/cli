@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+
+- `runos kube access` now suggests a namespaced kubectl command (`get pods --namespace <namespace>`) and not `get namespaces`, which a personal credential cannot read. Its help and its output say that access covers the namespaces labelled `runos.com/roid-access=true` and not cluster-scoped reads such as listing nodes or namespaces. The `runos kube` help says that RunOS no longer hands out the cluster admin kubeconfig.
+
 ## v1.26.0
 
 ### Added
