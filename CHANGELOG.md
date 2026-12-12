@@ -4,7 +4,7 @@
 
 ### Removed
 
-- `runos clusters kubeconfig` and its MCP tool are gone, because RunOS no longer hands out a cluster's admin kubeconfig. Use `runos kube access` for a personal, short-lived credential. Running the old command on an older CLI gets the server's refusal.
+- `runos clusters kubeconfig` and its MCP tool are gone, because RunOS no longer hands out a cluster's admin kubeconfig. Use `runos kube access` for a personal, short-lived credential. A CLI that still has the old command in its cached manifest gets the server's refusal when it runs it. A CLI that loads the new manifest reports `unknown command`.
 
 ## v1.26.0
 
