@@ -137,10 +137,14 @@ func gateNetwork(t *testing.T, extra map[string]http.Handler) *localNet {
 	return n
 }
 
+// lastLoginCommand is the command the latest loginJSON ran, for what a test reads from it.
+var lastLoginCommand *cobra.Command
+
 // loginJSON is `runos login --json --no-browser`.
 func loginJSON(t *testing.T) (events []signInEvent, err error) {
 	t.Helper()
 	cmd := &cobra.Command{}
+	lastLoginCommand = cmd
 	cmd.Flags().String("api-key", "", "")
 	cmd.Flags().Bool("no-browser", true, "")
 	cmd.Flags().Bool("json", true, "")
@@ -244,6 +248,9 @@ func TestLoginRefusesAMixedProfileBeforeAnyIssuerOrConductorRequest(t *testing.T
 			}
 			if len(eventsNamed(events, "device_code")) != 0 {
 				t.Fatal("a device_code was emitted for a mixed profile")
+			}
+			if !lastLoginCommand.SilenceUsage {
+				t.Fatal("the refusal prints the usage block after text that already names the fix")
 			}
 			if got := n.count(gateIssuerHosts); got != 0 {
 				t.Fatalf("%d requests reached an issuer", got)

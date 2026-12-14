@@ -127,7 +127,7 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 		}
 		var mismatch *config.EnvironmentMismatch
 		if errors.As(err, &mismatch) {
-			return failEnvironmentMismatch(report, mismatch)
+			return failEnvironmentMismatch(cmd, report, mismatch)
 		}
 		var oe *roidauth.Error
 		reason := "failed"

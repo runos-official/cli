@@ -4,6 +4,8 @@ import (
 	"os"
 
 	"github.com/runos-official/cli/internal/config"
+
+	"github.com/spf13/cobra"
 )
 
 // reasonEnvironmentMismatch is the machine-readable reason of the `error` event, and the name
@@ -20,15 +22,17 @@ A refusal is reported once through the reporter (a JSON `error` event, with the 
 the fix in its message) and returned, so the process exits non-zero and the terminal user reads the
 same text on stderr.
 */
-func checkLoginEnvironment(cfg *config.Config, stage config.ConsistencyStage, report signInReporter) error {
+func checkLoginEnvironment(cmd *cobra.Command, cfg *config.Config, stage config.ConsistencyStage, report signInReporter) error {
 	if mm := config.CheckEnvironmentConsistency(cfg, stage); mm != nil {
-		return failEnvironmentMismatch(report, mm)
+		return failEnvironmentMismatch(cmd, report, mm)
 	}
 	return nil
 }
 
-// failEnvironmentMismatch reports a refusal and returns it as the command's error.
-func failEnvironmentMismatch(report signInReporter, mm *config.EnvironmentMismatch) error {
+// failEnvironmentMismatch reports a refusal and returns it as the command's error. The refusal
+// already says what to run, so the usage block is left out.
+func failEnvironmentMismatch(cmd *cobra.Command, report signInReporter, mm *config.EnvironmentMismatch) error {
+	cmd.SilenceUsage = true
 	report.Failed(reasonEnvironmentMismatch, mm.Error())
 	return mm
 }

@@ -88,9 +88,17 @@ func newMismatch(c MismatchCase, summary, fix string, pairs ...string) *Environm
 }
 
 const (
-	fixSetIssuer = "run 'runos config set auth-issuer <issuer-url>' with the issuer of that environment, or 'runos config set auth-issuer firebase'"
-	stopsBefore  = "runos login stops before it asks any server to approve a sign-in"
+	stopsBefore         = "runos login stops before it asks any server to approve a sign-in"
+	fixIssuerFirebase   = "runos config set auth-issuer firebase"
+	fixIssuerURL        = "runos config set auth-issuer <issuer-url>"
+	fixConfigEnvCommand = "runos config env <name>"
 )
+
+// fixOptions lays the ways to fix a profile out one per line, so the person reads the command to
+// run instead of a sentence that carries it.
+func fixOptions(options ...string) string {
+	return strings.Join(options, "\n  or ")
+}
 
 // CheckEnvironmentConsistency returns nil for a consistent profile, or the first refusal.
 func CheckEnvironmentConsistency(c *Config, stage ConsistencyStage) *EnvironmentMismatch {
@@ -128,7 +136,9 @@ func checkOverrides(c *Config) *EnvironmentMismatch {
 		}
 		return newMismatch(MismatchOverride,
 			fmt.Sprintf("%s points to another environment than the sign-in issuer of this profile; %s.", o.name, stopsBefore),
-			fmt.Sprintf("unset %s to use the environment this profile was set up for, or %s for the environment the variable names", o.name, fixSetIssuer),
+			fixOptions("unset "+o.name,
+				fixIssuerURL+"  (the issuer of the environment "+o.name+" names)",
+				fixIssuerFirebase),
 			o.name, value, o.label+" (stored)", o.stored, "auth-issuer", c.AuthIssuer)
 	}
 	return nil
@@ -140,20 +150,20 @@ func checkIssuerEnvironment(issuer, api, console string) *EnvironmentMismatch {
 		return nil
 	}
 	pairs := []string{"auth-issuer", issuer}
-	var fixes []string
+	options := []string{fixIssuerURL + "  (the issuer of the environment of the URLs)", fixIssuerFirebase}
 	for _, u := range []struct{ name, value string }{{"api-url", api}, {"console-url", console}} {
 		if u.value == "" || !isLoopbackURL(u.value) && !(isRemoteHTTPS(u.value) && parentDomain(u.value) != parentDomain(issuer)) {
 			continue
 		}
 		pairs = append(pairs, u.name, u.value)
-		fixes = append(fixes, fmt.Sprintf("'runos config set %s <url>' with the URL of the issuer's environment", u.name))
+		options = append(options, fmt.Sprintf("runos config set %s <url>  (the URL of the issuer's environment)", u.name))
 	}
-	if len(fixes) == 0 {
+	if len(pairs) == 2 {
 		return nil
 	}
 	return newMismatch(MismatchIssuer,
 		fmt.Sprintf("The sign-in issuer belongs to another environment than the URLs of this profile; %s.", stopsBefore),
-		fixSetIssuer+" for the environment of the URLs, or "+strings.Join(fixes, " and ")+", or 'runos config env <name>'",
+		fixOptions(append(options, fixConfigEnvCommand)...),
 		pairs...)
 }
 
@@ -164,7 +174,9 @@ func checkURLsAgree(api, console string) *EnvironmentMismatch {
 	}
 	return newMismatch(MismatchURLs,
 		fmt.Sprintf("The api-url and the console-url belong to different environments; %s.", stopsBefore),
-		"run 'runos config set console-url <url>' or 'runos config set api-url <url>' so both name one environment, or 'runos config env <name>'",
+		fixOptions("runos config set console-url <url>  (the Console of the api-url's environment)",
+			"runos config set api-url <url>  (the API of the console-url's environment)",
+			fixConfigEnvCommand),
 		"api-url", api, "console-url", console)
 }
 
@@ -176,7 +188,7 @@ func checkClearedIssuer(c *Config, api, console string) *EnvironmentMismatch {
 	}
 	return newMismatch(MismatchClearedIssuer,
 		fmt.Sprintf("These URLs moved away from the environment whose sign-in issuer this profile held, and no issuer was chosen for them; %s.", stopsBefore),
-		fixSetIssuer,
+		fixOptions(fixIssuerURL+"  (the issuer of the environment of the URLs)", fixIssuerFirebase),
 		"api-url", api, "console-url", console, "cleared auth-issuer", c.EnvAuthIssuer)
 }
 
@@ -195,7 +207,9 @@ func CheckApprovalOrigin(issuer, consoleURL string, links ...string) *Environmen
 		}
 		return newMismatch(MismatchApprovalOrigin,
 			"The identity service returned an approval link that is not on the Console of this profile. The sign-in was stopped before any code was shown or browser opened.",
-			fixSetIssuer+" for the environment of the console-url, or 'runos config set console-url <url>' with the Console of the issuer's environment",
+			fixOptions(fixIssuerURL+"  (the issuer of the console-url's environment)",
+				"runos config set console-url <url>  (the Console of the issuer's environment)",
+				fixIssuerFirebase),
 			"console-url", consoleURL, "auth-issuer", issuer)
 	}
 	return nil
