@@ -88,7 +88,12 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 	}
 	session.OnPending = report.Pending
 	var account string
-	id, err := session.LoginAndPublish(ctx, func(d roidauth.DeviceStart) {
+	id, err := session.LoginAndPublish(ctx, func(d roidauth.DeviceStart) error {
+		// The approval page is the Console of the issuer's environment. A link on another origin
+		// means the profile mixes environments, so no code is shown and no browser opens.
+		if mm := config.CheckApprovalOrigin(cfg.AuthIssuer, cfg.GetConsoleURL(), d.VerificationURI, d.VerificationURIComplete); mm != nil {
+			return mm
+		}
 		link := d.VerificationURIComplete
 		if link == "" {
 			link = d.VerificationURI
@@ -100,6 +105,7 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 		} else {
 			report.BrowserOpened(false, link)
 		}
+		return nil
 	}, func(id roidauth.Identity, previousGeneration, generation string, writeCredentials func() error) error {
 		if err := checkRoidApprover(held, id.PersonID, opts.requireSamePerson); err != nil {
 			return err
@@ -118,6 +124,10 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 		if errors.Is(err, errDifferentApprover) {
 			report.Failed("different_person", err.Error())
 			return err
+		}
+		var mismatch *config.EnvironmentMismatch
+		if errors.As(err, &mismatch) {
+			return failEnvironmentMismatch(report, mismatch)
 		}
 		var oe *roidauth.Error
 		reason := "failed"

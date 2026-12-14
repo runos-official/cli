@@ -28,9 +28,15 @@ var configEnvCmd = &cobra.Command{
 This fetches the environment configuration from the RunOS CDN and applies
 the specified environment preset. You will need to login again after switching.
 
-To use custom URLs (e.g. for local development), use:
+To use custom URLs (e.g. for local development), set all three of them, in any order:
   runos config set api-url http://localhost:3025
   runos config set console-url http://localhost:5177
+  runos config set auth-issuer <issuer-url>    # or: runos config set auth-issuer firebase
+
+Setting api-url or console-url away from the environment's preset clears the issuer
+that preset named, because that issuer belongs to the other environment. An issuer you set
+yourself is kept. 'runos login' refuses a profile whose URLs and issuer name different
+environments, before it asks any server to approve a sign-in.
 
 Examples:
   runos config env          # list the environments and their URLs
@@ -48,7 +54,12 @@ var configSetCmd = &cobra.Command{
 	Long: `Set a configuration value. Available keys:
   cid          Default cluster ID for commands
   console-url  Console URL for browser authentication
-  api-url      Conductor API URL`,
+  api-url      Conductor API URL
+  auth-issuer  Sign-in issuer URL of the environment, or "firebase" for the Firebase sign-in
+
+api-url, console-url and auth-issuer name one environment between them. Setting api-url or
+console-url away from the environment's preset clears the issuer that preset named; name
+the issuer of the new environment with auth-issuer. 'runos login' refuses a mixed profile.`,
 	Args: cobra.ExactArgs(2),
 	RunE: runConfigSet,
 }
@@ -209,7 +220,7 @@ func validateConfigSet(key, value string) error {
 
 // authIssuerFirebase is the auth-issuer value that goes back to the
 // Firebase sign-in.
-const authIssuerFirebase = "firebase"
+const authIssuerFirebase = config.AuthIssuerFirebase
 
 /*
 validateAuthIssuer accepts the value of `config set auth-issuer`: "firebase", or an issuer URL that
@@ -265,20 +276,27 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 			return fmt.Errorf("no config file exists and the default environment could not be fetched or saved: %w\nCheck network access and that ~/.runos is writable, then retry", err)
 		}
 	}
+	var catalog *config.RemoteConfig
+	if key == "console-url" || key == "api-url" {
+		catalog = catalogForURLSetter()
+	}
 	var cfg config.Config
+	clearedIssuer := ""
 	if _, err := cfg.UpdateLocal(func(current *config.Config) bool {
+		previousIssuer := current.AuthIssuer
+		cleared := false
 		switch key {
 		case "cid":
 			current.DefaultClusterID = value
 		case "console-url":
-			current.ConsoleURL = value
+			cleared = current.SetConsoleURL(value, catalog)
 		case "api-url":
-			current.SetAPIURL(value)
+			cleared = current.SetAPIURL(value, catalog)
 		case "auth-issuer":
-			current.AuthIssuer = ""
-			if value != authIssuerFirebase {
-				current.AuthIssuer = config.CanonicalIssuer(value)
-			}
+			current.SetAuthIssuer(value)
+		}
+		if cleared {
+			clearedIssuer = previousIssuer
 		}
 		return true
 	}); err != nil {
@@ -286,6 +304,9 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 	}
 
 	fmt.Printf("Set %s = %s\n", key, value)
+	if clearedIssuer != "" {
+		fmt.Print(clearedIssuerNotice(clearedIssuer))
+	}
 	if key == "cid" {
 		// The value isn't verified against the server here: validating
 		// would require a network roundtrip and reuse of the auth path,

@@ -43,7 +43,7 @@ func TestSignInRefreshesAnEmptyIssuerFromTheCDN(t *testing.T) {
 	stubIssuerConfig(t, cdnNaming("prod", refreshIssuer), nil)
 	checked := stubIssuerCheck(t, nil)
 	cfg := cdnEnvConfig("prod")
-	use, err := useRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard)
+	use, err := refreshThenUseRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard)
 	if !use || err != nil {
 		t.Fatalf("use=%v err=%v, want roid after the refresh", use, err)
 	}
@@ -58,7 +58,7 @@ func TestSignInRefreshesAnEmptyIssuerFromTheCDN(t *testing.T) {
 
 func TestSignInRefreshLeavesTheIssuerEmptyWhenItMustNotRun(t *testing.T) {
 	custom := cdnEnvConfig("prod")
-	custom.SetAPIURL("http://localhost:3025") // hand-set API URL: env becomes custom
+	custom.SetAPIURL("http://localhost:3025", nil) // hand-set API URL: env becomes custom
 	cases := []struct {
 		name string
 		cfg  *config.Config
@@ -77,7 +77,7 @@ func TestSignInRefreshLeavesTheIssuerEmptyWhenItMustNotRun(t *testing.T) {
 			isolateConfigEnv(t)
 			stubIssuerConfig(t, tt.rc, tt.err)
 			checked := stubIssuerCheck(t, errors.New("must not be called"))
-			use, err := useRoidSignIn(tt.cfg, textSignIn{out: io.Discard}, io.Discard)
+			use, err := refreshThenUseRoidSignIn(tt.cfg, textSignIn{out: io.Discard}, io.Discard)
 			if use || err != nil || tt.cfg.AuthIssuer != "" || *checked != 0 {
 				t.Fatalf("use=%v err=%v issuer=%q checks=%d, want the unchanged standard sign-in", use, err, tt.cfg.AuthIssuer, *checked)
 			}
@@ -89,7 +89,7 @@ func TestSignInRefreshSkipsTheFetchForACustomOverride(t *testing.T) {
 	isolateConfigEnv(t)
 	t.Setenv("RUNOS_API_URL", "http://localhost:3025")
 	calls := stubIssuerConfig(t, cdnNaming("prod", refreshIssuer), nil)
-	if _, err := useRoidSignIn(cdnEnvConfig("prod"), textSignIn{out: io.Discard}, io.Discard); err != nil {
+	if _, err := refreshThenUseRoidSignIn(cdnEnvConfig("prod"), textSignIn{out: io.Discard}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 	if *calls != 0 {
@@ -103,7 +103,7 @@ func TestSignInRefreshNeverReplacesAStoredIssuer(t *testing.T) {
 	stubIssuerCheck(t, nil)
 	cfg := cdnEnvConfig("prod")
 	cfg.AuthIssuer = refreshIssuer
-	if use, err := useRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); !use || err != nil {
+	if use, err := refreshThenUseRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); !use || err != nil {
 		t.Fatalf("use=%v err=%v", use, err)
 	}
 	if *calls != 0 || cfg.AuthIssuer != refreshIssuer {
@@ -136,7 +136,7 @@ func TestAnEmptyLabelOnACDNEnvironmentsURLsIsFilledAndLabelled(t *testing.T) {
 			cfg.ConsoleURL, cfg.ConductorURL = "https://console.prod.example.test", "https://api.prod.example.test"
 			stale(cfg)
 
-			use, err := useRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard)
+			use, err := refreshThenUseRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard)
 
 			if !use || err != nil || cfg.AuthIssuer != "https://id.prod.example.test" || cfg.Env != "prod" || cfg.EnvAPIURL != cfg.ConductorURL {
 				t.Fatalf("use=%v err=%v issuer=%q env=%q envAPI=%q", use, err, cfg.AuthIssuer, cfg.Env, cfg.EnvAPIURL)
@@ -153,7 +153,7 @@ func TestATrulyCustomConfigIsLeftAloneEvenWithRealLookingURLs(t *testing.T) {
 	isolateConfigEnv(t)
 	calls := stubIssuerConfig(t, loadCDNFixture(t), nil)
 	cfg := &config.Config{ConsoleURL: "https://console.mine.example.test", ConductorURL: "https://api.mine.example.test"}
-	if use, err := useRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); use || err != nil || cfg.AuthIssuer != "" || cfg.Env != "" {
+	if use, err := refreshThenUseRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); use || err != nil || cfg.AuthIssuer != "" || cfg.Env != "" {
 		t.Fatalf("use=%v err=%v cfg=%+v", use, err, cfg)
 	}
 	if *calls != 1 {
@@ -167,7 +167,7 @@ func TestTwoCDNEnvironmentsWithTheSameURLsAreNotGuessedBetween(t *testing.T) {
 	rc.Environments["twin"] = rc.Environments["prod"]
 	stubIssuerConfig(t, rc, nil)
 	cfg := &config.Config{ConsoleURL: "https://console.prod.example.test", ConductorURL: "https://api.prod.example.test"}
-	if _, err := useRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); err != nil || cfg.AuthIssuer != "" || cfg.Env != "" {
+	if _, err := refreshThenUseRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); err != nil || cfg.AuthIssuer != "" || cfg.Env != "" {
 		t.Fatalf("err=%v cfg=%+v, want no change when the match is ambiguous", err, cfg)
 	}
 }
@@ -182,7 +182,7 @@ func TestALocalConfigNeverReadsTheCDN(t *testing.T) {
 			cfg := &config.Config{ConsoleURL: base, ConductorURL: base}
 			stubEndedSignIns(t)
 			runMove(t, cfg, textSignIn{out: io.Discard})
-			if _, err := useRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); err != nil || *calls != 0 {
+			if _, err := refreshThenUseRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); err != nil || *calls != 0 {
 				t.Fatalf("err=%v fetches=%d, want none", err, *calls)
 			}
 		})
@@ -198,7 +198,7 @@ func TestTheCDNIsReadOnceForBothSteps(t *testing.T) {
 	cfg := &config.Config{ConsoleURL: "https://console.prod.example.test", ConductorURL: "https://api.prod.example.test"}
 
 	runMove(t, cfg, textSignIn{out: io.Discard})
-	if _, err := useRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); err != nil {
+	if _, err := refreshThenUseRoidSignIn(cfg, textSignIn{out: io.Discard}, io.Discard); err != nil {
 		t.Fatal(err)
 	}
 
@@ -216,7 +216,7 @@ func TestFillingTheIssuerSaysSoOnceOnStderrAndInTheStream(t *testing.T) {
 	cfg.ConsoleURL, cfg.ConductorURL = "https://console.prod.example.test", "https://api.prod.example.test"
 	var stderr, stdout bytes.Buffer
 
-	if _, err := useRoidSignIn(cfg, &jsonSignIn{out: &stdout}, &stderr); err != nil {
+	if _, err := refreshThenUseRoidSignIn(cfg, &jsonSignIn{out: &stdout}, &stderr); err != nil {
 		t.Fatal(err)
 	}
 
@@ -228,7 +228,15 @@ func TestFillingTheIssuerSaysSoOnceOnStderrAndInTheStream(t *testing.T) {
 	}
 
 	stderr.Reset()
-	if _, err := useRoidSignIn(cfg, textSignIn{out: io.Discard}, &stderr); err != nil || stderr.Len() != 0 {
+	if _, err := refreshThenUseRoidSignIn(cfg, textSignIn{out: io.Discard}, &stderr); err != nil || stderr.Len() != 0 {
 		t.Fatalf("a second sign-in said %q (err %v), want silence", stderr.String(), err)
 	}
+}
+
+// refreshThenUseRoidSignIn is the order `runos login` runs them in: the issuer refresh, then the
+// roid decision (interactiveLoginReportingWith owns the refresh since FCR 3277, so the gate sits
+// between the two).
+func refreshThenUseRoidSignIn(cfg *config.Config, report signInReporter, notice io.Writer) (bool, error) {
+	refreshEmptyAuthIssuer(cfg, report, notice)
+	return useRoidSignIn(cfg, report, notice)
 }

@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -98,12 +97,14 @@ one) or a label its URLs no longer match is the CDN environment whose console an
 exactly, when exactly one does; the label is stamped then. A config whose URLs equal no CDN entry is
 custom and is left alone.
 
-It does nothing when an issuer is already stored (never replaced), when RUNOS_API_URL is set, when
-the CDN cannot be read, or when the environment names no valid issuer. None of those is an error:
+It does nothing when an issuer is already stored (never replaced), when the person chose firebase
+(config set auth-issuer firebase), when RUNOS_API_URL or CONSOLE_URL is set (the saved URLs are not
+the ones in force, so the catalog entry that matches them is not this sign-in's), when the CDN
+cannot be read, or when the environment names no valid issuer. None of those is an error:
 the sign-in goes on exactly as before. When it fills the issuer it says so once.
 */
 func refreshEmptyAuthIssuer(cfg *config.Config, report signInReporter, notice io.Writer) {
-	if cfg.AuthIssuer != "" || os.Getenv("RUNOS_API_URL") != "" {
+	if cfg.AuthIssuer != "" || cfg.AuthIssuerExplicit || environmentOverridden() {
 		return
 	}
 	labelled := cfg.GetEnv() != config.EnvCustom

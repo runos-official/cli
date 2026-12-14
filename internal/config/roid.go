@@ -73,6 +73,8 @@ func CanonicalIssuer(issuer string) string {
 // can say so once.
 func (c *Config) ApplyEnvironmentAuth(a RemoteAuth) error {
 	c.AuthIssuer = ""
+	c.EnvAuthIssuer = ""
+	c.AuthIssuerExplicit = false
 	if a.Provider != AuthProviderRoid || a.Issuer == "" {
 		return nil
 	}
@@ -80,6 +82,7 @@ func (c *Config) ApplyEnvironmentAuth(a RemoteAuth) error {
 		return err
 	}
 	c.AuthIssuer = CanonicalIssuer(a.Issuer)
+	c.EnvAuthIssuer = c.AuthIssuer
 	return nil
 }
 

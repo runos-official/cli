@@ -1,0 +1,41 @@
+package cmd
+
+import (
+	"os"
+
+	"github.com/runos-official/cli/internal/config"
+)
+
+// reasonEnvironmentMismatch is the machine-readable reason of the `error` event, and the name
+// the Desktop app and other callers match on, when `runos login` refuses a mixed profile.
+const reasonEnvironmentMismatch = "environment_mismatch"
+
+/*
+checkLoginEnvironment runs the shared consistency gate (config.CheckEnvironmentConsistency) at one
+stage of `runos login`. It is the only place login asks the gate, so every sign-in path that reaches
+an issuer or a Conductor auth endpoint (`runos login`, and `runos vpn up` when it must sign in
+again) is refused the same way, before the request.
+
+A refusal is reported once through the reporter (a JSON `error` event, with the conflicting URLs and
+the fix in its message) and returned, so the process exits non-zero and the terminal user reads the
+same text on stderr.
+*/
+func checkLoginEnvironment(cfg *config.Config, stage config.ConsistencyStage, report signInReporter) error {
+	if mm := config.CheckEnvironmentConsistency(cfg, stage); mm != nil {
+		return failEnvironmentMismatch(report, mm)
+	}
+	return nil
+}
+
+// failEnvironmentMismatch reports a refusal and returns it as the command's error.
+func failEnvironmentMismatch(report signInReporter, mm *config.EnvironmentMismatch) error {
+	report.Failed(reasonEnvironmentMismatch, mm.Error())
+	return mm
+}
+
+// environmentOverridden reports whether this process runs with RUNOS_API_URL or CONSOLE_URL set.
+// Such a process must not rewrite the saved profile from the catalog: the saved URLs are not the
+// ones in force, so a catalog entry that matches them says nothing about the sign-in.
+func environmentOverridden() bool {
+	return os.Getenv("RUNOS_API_URL") != "" || os.Getenv("CONSOLE_URL") != ""
+}

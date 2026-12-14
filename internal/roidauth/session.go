@@ -93,13 +93,17 @@ func (s *Session) forgetAccess() {
 
 // Login runs the device flow with a fresh key, stores the result and
 // returns who signed in. show gets the code and link to put in front of
-// the person.
-func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, error) {
+// the person; see LoginAndPublish for what its error does.
+func (s *Session) Login(ctx context.Context, show func(DeviceStart) error) (Identity, error) {
 	return s.LoginAndPublish(ctx, show, nil)
 }
 
 // LoginAndPublish runs a device sign-in and publishes its credentials and record under one lock.
-func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart), publish LoginPublisher) (Identity, error) {
+//
+// show may refuse the sign-in: an error from it is returned as is, before the first poll, so no
+// tokens are ever requested for a device code the person was never shown. The code then expires
+// unused at the issuer.
+func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart) error, publish LoginPublisher) (Identity, error) {
 	if s.Store == nil {
 		return Identity{}, &securestore.NoSecureStoreError{Reason: "no secure store"}
 	}
@@ -115,7 +119,9 @@ func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart), p
 		return Identity{}, fmt.Errorf("could not start the sign-in: %w", err)
 	}
 	if show != nil {
-		show(start)
+		if err := show(start); err != nil {
+			return Identity{}, err
+		}
 	}
 	tokens, err := s.Client.PollDevice(ctx, start, key, s.OnPending)
 	if err != nil {

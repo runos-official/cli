@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	"github.com/runos-official/cli/internal/config"
@@ -87,7 +86,7 @@ This runs at sign-in only. A command start would put a network read, a config wr
 end in front of every command, including the root-only VPN ones that must not do either.
 */
 func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report signInReporter) (bool, error) {
-	if os.Getenv("RUNOS_API_URL") != "" {
+	if environmentOverridden() {
 		return false, nil
 	}
 	env := cfg.GetEnv()

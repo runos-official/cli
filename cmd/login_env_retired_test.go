@@ -127,7 +127,7 @@ func TestACustomEnvironmentIsNeverMoved(t *testing.T) {
 	stubIssuerConfig(t, retiredCDN(), nil)
 	ended := stubEndedSignIns(t)
 	cfg := signedInOnBeta()
-	cfg.SetAPIURL("http://localhost:3025") // a hand-set URL that is not the beta entry
+	cfg.SetAPIURL("http://localhost:3025", nil) // a hand-set URL that is not the beta entry
 
 	stderr, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}})
 
