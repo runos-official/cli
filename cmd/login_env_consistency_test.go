@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -492,5 +493,58 @@ func TestLoginRefusesAClearedProfileWhenAVariableChangesTheURL(t *testing.T) {
 	}
 	if saved, _ := config.LoadLocal(); saved.AuthIssuer != "" {
 		t.Fatalf("the refresh filled the issuer %q for a URL that a variable changed", saved.AuthIssuer)
+	}
+}
+
+// Finding 3588: a variable equal to the saved URL of the retired environment must not let the move
+// rewrite the profile. The move clears the sign-in, and the variable would then conflict with the
+// profile it wrote, so the gate would refuse after the damage. Every check runs before the step.
+func TestRetiredEnvironmentIsNotMovedWhileAURLVariableIsSet(t *testing.T) {
+	for _, variable := range []struct{ name, value string }{
+		{"RUNOS_API_URL", betaAPI},
+		{"CONSOLE_URL", betaConsole},
+	} {
+		t.Run(variable.name, func(t *testing.T) {
+			home := isolateConfigEnv(t)
+			t.Setenv(variable.name, variable.value)
+			if err := signedInOnBeta().Save(); err != nil {
+				t.Fatal(err)
+			}
+			path := filepath.Join(home, ".runos", "config.json")
+			before, _ := os.ReadFile(path)
+			retirements := 0
+			previous := prepareRetiredRoidSignIn
+			prepareRetiredRoidSignIn = func(context.Context, *config.Config) (finishRetirement, error) {
+				retirements++
+				return nil, nil
+			}
+			t.Cleanup(func() { prepareRetiredRoidSignIn = previous })
+			catalog := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.Header().Set("Content-Type", "application/json")
+				_ = json.NewEncoder(w).Encode(retiredCDN())
+			})
+			n := gateNetwork(t, map[string]http.Handler{
+				gateCDNHost: catalog, "api.beta.example.com": stopHere(), "console.beta.example.com": stopHere(),
+			})
+			events, err := loginJSON(t)
+			if err == nil {
+				t.Fatal("expected the stand-in conductor to stop the sign-in")
+			}
+			for _, e := range eventsNamed(events, "error") {
+				if e.Reason == "environment_mismatch" || e.Reason == "credential_store" {
+					t.Fatalf("the profile was moved or refused: %+v", e)
+				}
+			}
+			after, _ := os.ReadFile(path)
+			if string(before) != string(after) {
+				t.Fatalf("the saved profile changed:\nbefore %s\nafter  %s", before, after)
+			}
+			if retirements != 0 {
+				t.Fatalf("the retirement of the recorded sign-in ran %d times", retirements)
+			}
+			if n.count("id.beta.example.com") != 0 || n.count("id.example.com") != 0 {
+				t.Fatalf("an issuer was contacted: %v", n.paths)
+			}
+		})
 	}
 }

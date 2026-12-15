@@ -74,7 +74,7 @@ moveOffRetiredEnvironment moves a config on a retired environment to the CDN def
 
 The return values report whether the config moved and whether cleanup needs a retry.
 A config belongs to the retired environment when its label and URLs agree, or when both URLs
-match the CDN entry. Keep custom environments and processes with RUNOS_API_URL set.
+match the CDN entry. Keep custom environments, and processes with RUNOS_API_URL or CONSOLE_URL set to any value.
 Use one deadline for retired-environment detection and cleanup. If the catalog times out before
 retirement is confirmed, sign-in continues with the configured environment.
 
@@ -86,7 +86,7 @@ This runs at sign-in only. A command start would put a network read, a config wr
 end in front of every command, including the root-only VPN ones that must not do either.
 */
 func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report signInReporter) (bool, error) {
-	if environmentOverridden(cfg) {
+	if urlVariableSet() {
 		return false, nil
 	}
 	env := cfg.GetEnv()

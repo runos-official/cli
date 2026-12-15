@@ -45,3 +45,11 @@ func environmentOverridden(cfg *config.Config) bool {
 	api, console := os.Getenv("RUNOS_API_URL"), os.Getenv("CONSOLE_URL")
 	return api != "" && api != cfg.ConductorURL || console != "" && console != cfg.ConsoleURL
 }
+
+// urlVariableSet reports whether RUNOS_API_URL or CONSOLE_URL is set at all, even to the saved URL.
+// The retired-environment move rewrites the saved URLs and clears the sign-in, so a variable that
+// equals the retired URL today would conflict with the profile it writes, after the sign-in is
+// gone. A process with a variable set pins the profile and never moves it.
+func urlVariableSet() bool {
+	return os.Getenv("RUNOS_API_URL") != "" || os.Getenv("CONSOLE_URL") != ""
+}
