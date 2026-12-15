@@ -66,7 +66,7 @@ func login(t *testing.T, f *fakeRoid, s *Session) Identity {
 	t.Helper()
 	f.approve()
 	var shown DeviceStart
-	id, err := s.Login(context.Background(), func(d DeviceStart) { shown = d })
+	id, err := s.Login(context.Background(), func(d DeviceStart) error { shown = d; return nil })
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -74,6 +74,29 @@ func login(t *testing.T, f *fakeRoid, s *Session) Identity {
 		t.Fatal("login never showed the user code")
 	}
 	return id
+}
+
+// A show that refuses ends the login before the first poll: no token is requested for a device
+// code the person was never shown (FCR 3277).
+func TestLoginStopsBeforePollingWhenShowRefuses(t *testing.T) {
+	f := newFakeRoid(t)
+	f.approve()
+	store := newMemStore()
+	s := newTestSession(t, f, store)
+	refusal := errors.New("approval link is on another origin")
+	_, err := s.Login(context.Background(), func(DeviceStart) error { return refusal })
+	if !errors.Is(err, refusal) {
+		t.Fatalf("login error = %v, want the refusal as is", err)
+	}
+	f.mu.Lock()
+	polls := f.polls
+	f.mu.Unlock()
+	if polls != 0 {
+		t.Fatalf("the token endpoint was polled %d times after show refused", polls)
+	}
+	if len(store.items) != 0 || s.Person != "" {
+		t.Fatalf("a refused login stored %d items for person %q", len(store.items), s.Person)
+	}
 }
 
 func TestLoginReadsIdentityFromTheAPIHostWhenTheHostsAreSplit(t *testing.T) {
@@ -99,8 +122,8 @@ func TestLoginKeepsEverySecretInTheStore(t *testing.T) {
 	if s.Person != "p_alice" {
 		t.Fatalf("session person %q", s.Person)
 	}
-	if len(store.items) != 2 {
-		t.Fatalf("store holds %d items, want the refresh token and the key seed", len(store.items))
+	if len(store.items) != 3 {
+		t.Fatalf("store holds %d items, want the refresh token, key seed and access record", len(store.items))
 	}
 	// Nothing secret may land on disk beside the lock.
 	entries, _ := os.ReadDir(filepath.Dir(s.LockPath))
@@ -135,15 +158,19 @@ func TestBearerRotatesOnceAndReusesTheAccessTokenInTheProcess(t *testing.T) {
 	}
 }
 
-func TestANewProcessRefreshesAndStoresTheRotatedToken(t *testing.T) {
+func TestLegacySignInRefreshesAndStoresTheRotatedToken(t *testing.T) {
 	f := newFakeRoid(t)
 	store := newMemStore()
 	s := newTestSession(t, f, store)
 	login(t, f, s)
+	if err := store.Delete(s.accessItem()); err != nil {
+		t.Fatal(err)
+	}
 	before := string(store.items[s.refreshItem()])
 
 	// A second process: same store and person, nothing cached.
 	s2 := newTestSession(t, f, store)
+	s2.LockPath = s.LockPath
 	s2.Person = s.Person
 	tok, err := s2.Bearer()
 	if err != nil {
@@ -163,8 +190,12 @@ func TestAReplayedRefreshTokenEndsTheSessionWithAPlainMessage(t *testing.T) {
 	s := newTestSession(t, f, store)
 	login(t, f, s)
 	stolen := append([]byte(nil), store.items[s.refreshItem()]...)
+	if err := store.Delete(s.accessItem()); err != nil {
+		t.Fatal(err)
+	}
 
 	s2 := newTestSession(t, f, store)
+	s2.LockPath = s.LockPath
 	s2.Person = s.Person
 	if _, err := s2.Bearer(); err != nil {
 		t.Fatal(err)
@@ -172,6 +203,7 @@ func TestAReplayedRefreshTokenEndsTheSessionWithAPlainMessage(t *testing.T) {
 	// Someone presents the spent token: roid revokes the whole family.
 	store.items[s.refreshItem()] = stolen
 	s3 := newTestSession(t, f, store)
+	s3.LockPath = s.LockPath
 	s3.Person = s.Person
 	_, err := s3.Bearer()
 	if !errors.Is(err, ErrSessionEnded) {
@@ -228,7 +260,7 @@ func TestProofTransportSignsOnlyThisSessionsTokenToAllowedHosts(t *testing.T) {
 	defer other.Close()
 	reg := &registry{}
 	apiURL, _ := url.Parse(api.URL)
-	reg.add(at, s.key, time.Now().Add(time.Minute), apiURL.Host)
+	reg.add(s, at, s.key, time.Now().Add(time.Minute), apiURL.Host)
 	client := &http.Client{Transport: &proofTransport{base: http.DefaultTransport, reg: reg}}
 
 	send := func(target, token string) {
@@ -285,7 +317,7 @@ func TestAProofMadeForTheAPICannotBeSpentAtRoid(t *testing.T) {
 	defer api.Close()
 	reg := &registry{}
 	apiURL, _ := url.Parse(api.URL)
-	reg.add(at, s.key, time.Now().Add(time.Minute), apiURL.Host)
+	reg.add(s, at, s.key, time.Now().Add(time.Minute), apiURL.Host)
 	client := &http.Client{Transport: &proofTransport{base: http.DefaultTransport, reg: reg}}
 	req, _ := http.NewRequest("GET", api.URL+"/v1/apps?page=2#x", nil)
 	req.Header.Set("Authorization", "Bearer "+at)

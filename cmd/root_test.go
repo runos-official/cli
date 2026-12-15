@@ -6,6 +6,25 @@ import (
 	"testing"
 )
 
+func TestStartupManifestSkipsStaticAuthenticationCommands(t *testing.T) {
+	for _, tc := range []struct {
+		command string
+		want    bool
+	}{
+		{"runos login --json --no-browser", true},
+		{"runos logout", true},
+		{"runos help login", false},
+		{"runos apps login", false},
+		{"runos deploy", false},
+	} {
+		t.Run(tc.command, func(t *testing.T) {
+			if got := skipsStartupManifest(strings.Fields(tc.command)); got != tc.want {
+				t.Errorf("skip startup manifest = %v, want %v", got, tc.want)
+			}
+		})
+	}
+}
+
 // Regression test for V6 (VCS_DEPLOY_TEST_NOTES.md): the manifest-bootstrap
 // skip-list must NOT trigger a fetch for help/version/config/update/manifest
 // commands (those don't need the manifest, would surprise the user with a

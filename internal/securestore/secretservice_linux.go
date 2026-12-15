@@ -66,22 +66,38 @@ func (s *SecretService) Get(item string) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	out, err := exec.Command("secret-tool", append([]string{"lookup"}, a...)...).Output()
+	out, err := lookupSecret(a)
 	if err != nil {
-		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 && len(out) == 0 {
-			return nil, ErrNotFound
-		}
-		return nil, fmt.Errorf("securestore: secret-tool lookup: %v", err)
+		return nil, err
 	}
 	return base64.StdEncoding.DecodeString(strings.TrimSpace(string(out)))
 }
 
+func lookupSecret(attrs []string) ([]byte, error) {
+	out, err := exec.Command("secret-tool", append([]string{"lookup"}, attrs...)...).Output()
+	if err != nil {
+		if ee, ok := err.(*exec.ExitError); ok && ee.ExitCode() == 1 && len(out) == 0 && len(ee.Stderr) == 0 {
+			return nil, ErrNotFound
+		}
+		return nil, fmt.Errorf("securestore: secret-tool lookup: %v", err)
+	}
+	return out, nil
+}
+
 func (s *SecretService) Delete(item string) error {
-	if _, err := s.Get(item); err != nil {
+	a, err := s.attrs(item)
+	if err != nil {
 		return err
 	}
-	a, _ := s.attrs(item)
-	return exec.Command("secret-tool", append([]string{"clear"}, a...)...).Run()
+	// Lookup can unlock an item before clear. Clear matches attributes
+	// and can remove an item whose value cannot be decoded.
+	if _, err := lookupSecret(a); err != nil {
+		return err
+	}
+	if err := exec.Command("secret-tool", append([]string{"clear"}, a...)...).Run(); err != nil {
+		return fmt.Errorf("securestore: secret-tool clear: %w", err)
+	}
+	return nil
 }
 
 func platformStore(service string) (Store, bool) {

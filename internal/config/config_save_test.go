@@ -1,6 +1,7 @@
 package config
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -118,5 +119,76 @@ func TestSaveKeepsTheFileOwnerOnly(t *testing.T) {
 	}
 	if mode := info.Mode().Perm(); mode != 0o600 {
 		t.Errorf("config.json mode = %o, want 600", mode)
+	}
+}
+
+func TestCompleteRoidRetirementKeepsNewerConfig(t *testing.T) {
+	for _, replaceSignIn := range []bool{false, true} {
+		name := "same retired sign-in"
+		if replaceSignIn {
+			name = "new sign-in with matching identity and timestamp"
+		}
+		t.Run(name, func(t *testing.T) {
+			saveTestDir(t)
+			const issuer, person, when = "https://identity.example.com", "p_example", "2026-01-01T00:00:00Z"
+			pending := &Config{Roid: &RoidSignIn{Issuer: issuer, PersonID: person, SignedInAt: when}}
+			if err := pending.Save(); err != nil {
+				t.Fatal(err)
+			}
+			newer, err := LoadLocal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			if replaceSignIn {
+				newer.ApplyRoidLogin(issuer, person, "abcde", when)
+			}
+			newer.DefaultClusterID = "example-cluster"
+			if err := newer.Save(); err != nil {
+				t.Fatal(err)
+			}
+
+			if err := pending.CompleteRoidRetirement(context.Background(), func() error { return nil }); err != nil {
+				t.Fatal(err)
+			}
+			saved, err := LoadLocal()
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, got := range []*Config{saved, pending} {
+				if got.DefaultClusterID != newer.DefaultClusterID || got.AccountID != newer.AccountID {
+					t.Fatal("conditional cleanup discarded a newer config setting")
+				}
+				if (got.Roid != nil) != replaceSignIn {
+					t.Fatalf("Roid record presence = %v, want %v", got.Roid != nil, replaceSignIn)
+				}
+			}
+		})
+	}
+}
+
+func TestDefaultInitializationPreservesPublishedSignIn(t *testing.T) {
+	saveTestDir(t)
+	catalog := filepath.Join(t.TempDir(), "environments.json")
+	const remote = `{"default":"prod","environments":{"prod":{"domains":{"console":"https://console.example.com","api":"https://api.example.com"}}}}`
+	if err := os.WriteFile(catalog, []byte(remote), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("RUNOS_ENVIRONMENTS_FILE", catalog)
+	const issuer = "https://identity.example.com"
+	published := &Config{AuthIssuer: issuer}
+	published.ApplyRoidLogin(issuer, "p_example", "acct-example", "2026-01-01T00:00:00Z")
+	if err := published.Save(); err != nil {
+		t.Fatal(err)
+	}
+	// A first-run command can have already observed a missing file before publication.
+	if _, err := InitFromRemote(); err != nil {
+		t.Fatal(err)
+	}
+	got, err := LoadLocal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.HasRoidSignIn() || !published.MatchesRoidSignIn(got) || got.AccountID != published.AccountID {
+		t.Fatal("initialization replaced the authority of the sign-in already on disk")
 	}
 }

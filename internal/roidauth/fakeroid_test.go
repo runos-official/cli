@@ -35,6 +35,7 @@ type fakeRoid struct {
 	refresh    map[string]string // refresh token -> family
 	spent      map[string]string // spent refresh token -> family
 	access     map[string]string // access token -> family
+	familyKey  map[string]string // family -> proof key thumbprint
 	revoked    map[string]bool   // family -> revoked
 	seenProof  map[string]bool
 	person     string
@@ -45,22 +46,26 @@ type fakeRoid struct {
 	api        *httptest.Server // set by splitAPIHost: the host that serves the identity routes
 	// conductorGateway makes the fake behave like DEV: the API host goes to conductor, which answers a plain
 	// 404 for the rapi routes, and the issuer host serves every route.
-	conductorGateway bool
-	hits             []fakeHit // every request, in order
+	conductorGateway         bool
+	allowBothIdentityOrigins bool
+	hits                     []fakeHit // every request, in order
 }
 
 // fakeHit is one request: the origin that received it and the origin the proof on it names.
 type fakeHit struct {
-	Origin      string
-	Method      string
-	Path        string
-	ProofTarget string // empty when the request carried no proof
-	Status      int
+	Origin       string
+	Method       string
+	Path         string
+	ProofTarget  string // empty when the request carried no proof
+	ProofID      string
+	ProofSubject string
+	Status       int
 }
 
 func newFakeRoid(t *testing.T) *fakeRoid {
 	f := &fakeRoid{t: t, refresh: map[string]string{}, spent: map[string]string{}, access: map[string]string{},
-		revoked: map[string]bool{}, seenProof: map[string]bool{}, person: "p_alice", accounts: []string{"acct1"}, accessTTL: 600}
+		familyKey: map[string]string{}, revoked: map[string]bool{}, seenProof: map[string]bool{},
+		person: "p_alice", accounts: []string{"acct1"}, accessTTL: 600}
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /device/authorize", f.authorize)
 	mux.HandleFunc("POST /device/token", f.deviceToken)
@@ -82,9 +87,10 @@ func (f *fakeRoid) recordHits(next http.Handler) http.Handler {
 		next.ServeHTTP(rec, r)
 		h := fakeHit{Origin: f.origin(r), Method: r.Method, Path: r.URL.Path, Status: rec.status}
 		if raw, err := base64.RawURLEncoding.DecodeString(r.Header.Get(ProofHeader)); err == nil {
-			var p struct{ Target string }
+			var p struct{ Target, ID, Subject string }
 			if json.Unmarshal(raw, &p) == nil {
 				h.ProofTarget = p.Target
+				h.ProofID, h.ProofSubject = p.ID, p.Subject
 			}
 		}
 		f.hitMu.Lock()
@@ -137,6 +143,9 @@ func (f *fakeRoid) origin(r *http.Request) string {
 
 // identityHere says whether this host serves the identity routes.
 func (f *fakeRoid) identityHere(r *http.Request) bool {
+	if f.allowBothIdentityOrigins {
+		return true
+	}
 	if f.conductorGateway {
 		return f.origin(r) == f.srv.URL
 	}
@@ -167,7 +176,7 @@ func writeJSONBody(w http.ResponseWriter, v any) {
 
 // checkProof verifies the X-RunOS-Proof header like roid's proof.Verifier:
 // right key, right purpose and subject, fresh, and never seen before.
-func (f *fakeRoid) checkProof(r *http.Request, purpose, subject string) bool {
+func (f *fakeRoid) checkProof(r *http.Request, purpose, subject, thumbprint string) bool {
 	raw, err := base64.RawURLEncoding.DecodeString(r.Header.Get(ProofHeader))
 	if err != nil {
 		return false
@@ -186,7 +195,7 @@ func (f *fakeRoid) checkProof(r *http.Request, purpose, subject string) bool {
 		return false
 	}
 	h := sha256.Sum256(p.PublicKey)
-	if base64.RawURLEncoding.EncodeToString(h[:]) != f.jkt || p.Purpose != purpose || p.Subject != subject {
+	if base64.RawURLEncoding.EncodeToString(h[:]) != thumbprint || p.Purpose != purpose || p.Subject != subject {
 		return false
 	}
 	// FPL321 c5: the proof names this request: the method and the fake's
@@ -202,7 +211,7 @@ func (f *fakeRoid) checkProof(r *http.Request, purpose, subject string) bool {
 	if d := time.Since(time.Unix(p.IssuedAt, 0)); d > time.Minute || d < -time.Minute {
 		return false
 	}
-	key := p.Target + "\x00" + p.ID // replay key (thumbprint, target, id); one key here
+	key := thumbprint + "\x00" + p.Target + "\x00" + p.ID
 	if p.ID == "" || f.seenProof[key] {
 		return false
 	}
@@ -239,7 +248,7 @@ func (f *fakeRoid) deviceToken(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_grant", "unknown device code")
 		return
 	}
-	if !f.checkProof(r, "device-poll", shaHex(f.deviceCode)) {
+	if !f.checkProof(r, "device-poll", shaHex(f.deviceCode), f.jkt) {
 		oauthError(w, 400, "invalid_dpop_proof", "bad proof")
 		return
 	}
@@ -249,7 +258,9 @@ func (f *fakeRoid) deviceToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f.deviceCode = "" // one use
-	writeJSONBody(w, f.issueLocked("fam_"+randHex(4)))
+	family := "fam_" + randHex(4)
+	f.familyKey[family] = f.jkt
+	writeJSONBody(w, f.issueLocked(family))
 }
 
 func (f *fakeRoid) cliToken(w http.ResponseWriter, r *http.Request) {
@@ -273,7 +284,7 @@ func (f *fakeRoid) cliToken(w http.ResponseWriter, r *http.Request) {
 		oauthError(w, 400, "invalid_grant", "unknown refresh token")
 		return
 	}
-	if !f.checkProof(r, "refresh", shaHex(in.RefreshToken)) {
+	if !f.checkProof(r, "refresh", shaHex(in.RefreshToken), f.familyKey[fam]) {
 		oauthError(w, 400, "invalid_dpop_proof", "bad proof")
 		return
 	}
@@ -301,7 +312,7 @@ func (f *fakeRoid) cliLogout(w http.ResponseWriter, r *http.Request) {
 func (f *fakeRoid) accessFamily(r *http.Request) (string, bool) {
 	at := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
 	fam, ok := f.access[at]
-	if !ok || f.revoked[fam] || !f.checkProof(r, "access", shaHex(at)) {
+	if !ok || f.revoked[fam] || !f.checkProof(r, "access", shaHex(at), f.familyKey[fam]) {
 		return "", false
 	}
 	return fam, true

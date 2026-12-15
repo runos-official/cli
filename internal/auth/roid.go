@@ -42,13 +42,18 @@ var openRoidStore = func() (securestore.Store, error) {
 
 var (
 	roidMu       sync.Mutex
-	roidSessions = map[string]*roidauth.Session{}
+	roidSessions = map[roidProfile]*roidauth.Session{}
 )
+
+type roidProfile struct {
+	dir, issuer, apiURL, person string
+	explicitConfigDir           bool
+}
 
 func resetRoidSessions() {
 	roidMu.Lock()
 	defer roidMu.Unlock()
-	roidSessions = map[string]*roidauth.Session{}
+	roidSessions = map[roidProfile]*roidauth.Session{}
 }
 
 func hostOf(raw string) string {
@@ -71,20 +76,21 @@ func RoidSession(cfg *config.Config) (*roidauth.Session, error) {
 	if cfg.HasRoidSignIn() {
 		person = cfg.Roid.PersonID
 	}
+	dir, err := config.Dir()
+	if err != nil {
+		return nil, err
+	}
+	apiURL := cfg.GetAPIURL()
 	roidMu.Lock()
 	defer roidMu.Unlock()
-	scope := os.Getenv("RUNOS_CONFIG_DIR")
-	cacheKey := scope + "\x00" + cfg.AuthIssuer + "\x00" + person
+	cacheKey := roidProfile{dir: dir, issuer: cfg.AuthIssuer, apiURL: apiURL, person: person,
+		explicitConfigDir: os.Getenv("RUNOS_CONFIG_DIR") != ""}
 	if s, ok := roidSessions[cacheKey]; ok && (person == "" || s.SignedInPerson() == person) {
 		return s, nil
 	}
 	// A cached session whose person Logout emptied is stale: a sign-in made since lives on another
 	// session object, so build a new one from the stored secrets.
 	store, err := openRoidStore()
-	if err != nil {
-		return nil, err
-	}
-	dir, err := config.Dir()
 	if err != nil {
 		return nil, err
 	}
@@ -97,8 +103,8 @@ func RoidSession(cfg *config.Config) (*roidauth.Session, error) {
 		Person:     person,
 		Store:      store,
 		LockPath:   filepath.Join(dir, "roid.lock"),
-		Client:     roidauth.NewClientWithAPI(cfg.AuthIssuer, cfg.GetAPIURL()),
-		ProofHosts: []string{hostOf(cfg.GetAPIURL()), hostOf(cfg.AuthIssuer)},
+		Client:     roidauth.NewClientWithAPI(cfg.AuthIssuer, apiURL),
+		ProofHosts: []string{hostOf(apiURL), hostOf(cfg.AuthIssuer)},
 	}
 	roidSessions[cacheKey] = s
 	return s, nil
