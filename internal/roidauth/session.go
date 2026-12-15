@@ -2,14 +2,18 @@ package roidauth
 
 import (
 	"context"
+	"crypto/ed25519"
+	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
+	"github.com/runos-official/cli/internal/filelock"
 	"github.com/runos-official/cli/internal/securestore"
 )
 
@@ -27,19 +31,20 @@ var ErrSessionEnded = errors.New("your sign-in has ended: run 'runos login' to s
 // accessSkew renews an access token this long before roid would refuse it.
 const accessSkew = 30 * time.Second
 
+const representativeRefreshBytes = 64
+
 var personIDShape = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_-]{0,62}$`)
 
-// Session is one install's sign-in to one roid issuer. The refresh token
-// and the key seed live only in Store. The access token lives only in
-// memory, for the life of the process.
+// Session is one CLI profile's sign-in to one Roid issuer. Store protects
+// the tokens and key seed that the profile's processes share.
 type Session struct {
 	Issuer string
 	// Person is the signed-in person id, from the CLI config. Empty before
 	// Login and after Logout.
 	Person string
 	Store  securestore.Store
-	// LockPath orders refreshes across CLI processes. Without it two
-	// processes that read the same refresh token revoke their own family.
+	// LockPath orders credential changes across CLI processes.
+	// Take this lock with mu held, before calling the store.
 	LockPath string
 	Client   *Client
 	// ProofHosts are the hosts (host:port) the proof transport may send
@@ -48,10 +53,9 @@ type Session struct {
 	// OnPending runs after each authorization_pending poll during Login.
 	OnPending func()
 
-	mu        sync.Mutex
-	access    string
-	accessExp time.Time
-	key       *Key
+	mu     sync.Mutex
+	access string
+	key    *Key
 }
 
 func (s *Session) now() time.Time {
@@ -64,27 +68,47 @@ func (s *Session) now() time.Time {
 // itemBase names this session's store items. The issuer is part of the
 // name, so a sign-in to one environment never answers for another.
 func (s *Session) itemBase() string {
+	return s.itemBaseFor(s.Person)
+}
+
+func (s *Session) itemBaseFor(person string) string {
 	h := sha256.Sum256([]byte(s.Issuer))
-	return hex.EncodeToString(h[:6]) + "." + s.Person
+	return hex.EncodeToString(h[:6]) + "." + person
 }
 
 func (s *Session) refreshItem() string { return s.itemBase() + ".refresh" }
 func (s *Session) keyItem() string     { return s.itemBase() + ".key" }
 
-// remember caches an access token and registers it with the proof
-// transport. The caller holds s.mu.
-func (s *Session) remember(t Tokens, key *Key) {
-	s.access, s.key = t.AccessToken, key
-	s.accessExp = s.now().Add(time.Duration(t.ExpiresIn) * time.Second)
-	defaultRegistry.add(t.AccessToken, key, s.accessExp, s.ProofHosts...)
+// remember registers an access token with the proof transport. The caller
+// holds s.mu.
+func (s *Session) remember(record accessRecord, key *Key) {
+	s.access, s.key = record.Token, key
+	defaultRegistry.add(s, record.Token, key, record.ExpiresAt, s.ProofHosts...)
+}
+
+func (s *Session) forgetAccess() {
+	defaultRegistry.removeOwner(s)
+	s.access, s.key = "", nil
 }
 
 // Login runs the device flow with a fresh key, stores the result and
 // returns who signed in. show gets the code and link to put in front of
-// the person.
-func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, error) {
+// the person; see LoginAndPublish for what its error does.
+func (s *Session) Login(ctx context.Context, show func(DeviceStart) error) (Identity, error) {
+	return s.LoginAndPublish(ctx, show, nil)
+}
+
+// LoginAndPublish runs a device sign-in and publishes its credentials and record under one lock.
+//
+// show may refuse the sign-in: an error from it is returned as is, before the first poll, so no
+// tokens are ever requested for a device code the person was never shown. The code then expires
+// unused at the issuer.
+func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart) error, publish LoginPublisher) (Identity, error) {
 	if s.Store == nil {
 		return Identity{}, &securestore.NoSecureStoreError{Reason: "no secure store"}
+	}
+	if err := s.checkLoginPrerequisites(); err != nil {
+		return Identity{}, err
 	}
 	key, err := NewKey()
 	if err != nil {
@@ -95,12 +119,15 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 		return Identity{}, fmt.Errorf("could not start the sign-in: %w", err)
 	}
 	if show != nil {
-		show(start)
+		if err := show(start); err != nil {
+			return Identity{}, err
+		}
 	}
 	tokens, err := s.Client.PollDevice(ctx, start, key, s.OnPending)
 	if err != nil {
 		return Identity{}, err
 	}
+	issuedAt := s.now()
 	id, err := s.Client.identity(tokens.AccessToken, key)
 	if err != nil {
 		return Identity{}, fmt.Errorf("signed in, but could not read who you are: %w", err)
@@ -108,63 +135,13 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart)) (Identity, 
 	if !personIDShape.MatchString(id.PersonID) {
 		return Identity{}, fmt.Errorf("the identity service returned an unexpected person id")
 	}
-	unlock, err := lockFile(s.LockPath)
-	if err != nil {
+	if err := s.publishLogin(id, tokens, key, issuedAt, publish); err != nil {
+		if revokeErr := s.Client.Logout(tokens.RefreshToken); revokeErr != nil {
+			err = errors.Join(err, fmt.Errorf("could not revoke the unfinished sign-in: %w", revokeErr))
+		}
 		return Identity{}, err
 	}
-	defer unlock()
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.Person = id.PersonID
-	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
-		return Identity{}, err
-	}
-	if err := s.Store.Set(s.keyItem(), key.Seed()); err != nil {
-		_ = s.Store.Delete(s.refreshItem())
-		return Identity{}, err
-	}
-	s.remember(tokens, key)
 	return id, nil
-}
-
-// CaptureRefresh returns a copy of the stored refresh token of this sign-in, or nil when there is
-// none. It changes nothing. A caller that is about to replace this sign-in reads it first: the new
-// sign-in of the same person writes to the same store slots, so the old token is gone from the
-// store the moment the new one is saved, and the server still holds its family.
-func (s *Session) CaptureRefresh() []byte {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.Person == "" || s.Store == nil {
-		return nil
-	}
-	rt, err := s.Store.Get(s.refreshItem())
-	if err != nil || len(rt) == 0 {
-		return nil
-	}
-	return rt
-}
-
-// Release forgets this session in memory only: the access token, the key and the person. It never
-// touches the store or the server. A caller uses it when another sign-in now owns the stored
-// secrets, so a later lookup builds a new session from them instead of answering with this one.
-func (s *Session) Release() {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	defaultRegistry.remove(s.access)
-	s.access, s.key, s.accessExp, s.Person = "", nil, time.Time{}, ""
-}
-
-// RevokeCaptured revokes on the server the token family of a refresh token read earlier with
-// CaptureRefresh. It changes no local secret. The server's answer is returned so the caller can
-// say that the revoke was not confirmed.
-func (s *Session) RevokeCaptured(token []byte) error {
-	if len(token) == 0 || s.Client == nil {
-		return nil
-	}
-	if err := s.Client.Logout(string(token)); err != nil {
-		return fmt.Errorf("the previous sign-in could not be revoked on the server: %w", err)
-	}
-	return nil
 }
 
 // SignedInPerson is the person this session signs in as, empty after Logout or before a sign-in.
@@ -174,46 +151,80 @@ func (s *Session) SignedInPerson() string {
 	return s.Person
 }
 
-// Bearer returns an access token to send. It reuses the process's token
-// while it is fresh; otherwise it spends the stored refresh token under
-// the lock and stores the replacement.
+// Bearer returns an access token to send. It reuses a fresh protected token
+// or renews it under the session lock shared by CLI processes.
 func (s *Session) Bearer() (string, error) {
+	access, _, err := s.bearerWithKey()
+	return access, err
+}
+
+func (s *Session) bearerWithKey() (access string, key *Key, err error) {
+	requestedAt := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.access != "" && s.now().Add(accessSkew).Before(s.accessExp) {
-		return s.access, nil
-	}
+	defer func() {
+		if err != nil {
+			s.forgetAccess()
+		}
+	}()
 	if s.Person == "" || s.Store == nil {
-		return "", ErrNotSignedIn
+		return "", nil, ErrNotSignedIn
 	}
-	unlock, err := lockFile(s.LockPath)
+	unlock, err := filelock.Lock(s.LockPath)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer unlock()
 	rt, err := s.Store.Get(s.refreshItem())
 	if errors.Is(err, securestore.ErrNotFound) {
-		return "", ErrNotSignedIn
+		defaultRegistry.invalidate(s.proofScope())
+		return "", nil, ErrNotSignedIn
 	}
 	if err != nil {
-		return "", fmt.Errorf("could not read your sign-in from the credential store: %w", err)
+		return "", nil, fmt.Errorf("could not read your sign-in from the credential store: %w", err)
+	}
+	if len(rt) == 0 {
+		defaultRegistry.invalidate(s.proofScope())
+		return "", nil, ErrNotSignedIn
 	}
 	seed, err := s.Store.Get(s.keyItem())
 	if err != nil {
-		return "", fmt.Errorf("could not read your sign-in key from the credential store: %w", err)
+		if errors.Is(err, securestore.ErrNotFound) {
+			defaultRegistry.invalidate(s.proofScope())
+		}
+		return "", nil, fmt.Errorf("could not read your sign-in key from the credential store: %w", err)
 	}
-	key, err := KeyFromSeed(seed)
+	key, err = KeyFromSeed(seed)
 	if err != nil {
+		return "", nil, err
+	}
+	record, err := s.readAccess(string(rt), key, requestedAt)
+	if err != nil {
+		return "", nil, err
+	}
+	if record.Token != "" {
+		s.remember(record, key)
+		if s.now().Before(record.ExpiresAt) {
+			return record.Token, key, nil
+		}
+	}
+	access, err = s.renewAccess(string(rt), key)
+	return access, key, err
+}
+
+func (s *Session) renewAccess(rt string, key *Key) (string, error) {
+	if err := s.checkCredentialWrite(map[string]int{s.refreshItem(): max(len(rt), representativeRefreshBytes)}); err != nil {
 		return "", err
 	}
-	tokens, err := s.Client.Refresh(string(rt), key)
+	started := s.now()
+	tokens, err := s.Client.Refresh(rt, key)
 	if err != nil {
 		var oe *Error
 		if errors.As(err, &oe) && (oe.Code == "invalid_grant" || oe.Code == "invalid_token") {
 			// The family is gone on the server. Keeping the spent secret
 			// would only make every later command fail the same way.
-			_ = s.Store.Delete(s.refreshItem())
-			_ = s.Store.Delete(s.keyItem())
+			_ = s.deleteSignIn(s.keyItem(), s.refreshItem())
+			defaultRegistry.invalidate(s.proofScope())
 			return "", fmt.Errorf("%w (%s)", ErrSessionEnded, oe.Description)
 		}
 		return "", err
@@ -223,49 +234,50 @@ func (s *Session) Bearer() (string, error) {
 	if err := s.Store.Set(s.refreshItem(), []byte(tokens.RefreshToken)); err != nil {
 		return "", err
 	}
-	s.remember(tokens, key)
-	return tokens.AccessToken, nil
-}
-
-// Identity reads who this session signs in as.
-func (s *Session) Identity() (Identity, error) {
-	access, err := s.Bearer()
-	if err != nil {
-		return Identity{}, err
+	var publication string
+	if s.LockPath != "" {
+		publication = rand.Text()
 	}
-	s.mu.Lock()
-	key := s.key
-	s.mu.Unlock()
-	return s.Client.identity(access, key)
+	record := s.publishAccess(tokens, key, started, publication)
+	s.remember(record, key)
+	if !s.now().Before(record.ExpiresAt) {
+		return "", errors.New("the access token expired before it could be used. Retry the command")
+	}
+	return record.Token, nil
 }
 
-// Logout revokes the token family on the server, then deletes the local
-// secrets whatever the server said. A failed server revoke is returned so
-// the command can say the server did not confirm it.
-func (s *Session) Logout() error {
+func (s *Session) checkLoginPrerequisites() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.Person == "" || s.Store == nil {
-		return nil
-	}
-	unlock, err := lockFile(s.LockPath)
+	unlock, err := filelock.Lock(s.LockPath)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	var serverErr error
-	if rt, err := s.Store.Get(s.refreshItem()); err == nil {
-		serverErr = s.Client.Logout(string(rt))
-	}
-	for _, it := range []string{s.refreshItem(), s.keyItem()} {
-		if err := s.Store.Delete(it); err != nil && !errors.Is(err, securestore.ErrNotFound) {
-			return err
+
+	// The person is unknown before authorization. Allow space for two new
+	// items with the longest supported name, outside the real item namespace.
+	base := "." + strings.Repeat("x", 12+63)
+	return s.checkCredentialWrite(map[string]int{
+		base + ".refresh": representativeRefreshBytes,
+		base + ".key":     ed25519.SeedSize,
+	})
+}
+
+func (s *Session) checkCredentialWrite(itemSizes map[string]int) error {
+	if store, ok := s.Store.(interface{ CheckWrite(map[string]int) error }); ok {
+		if err := store.CheckWrite(itemSizes); err != nil {
+			return fmt.Errorf("could not validate the credential store: %w", err)
 		}
 	}
-	defaultRegistry.remove(s.access)
-	s.access, s.key, s.accessExp, s.Person = "", nil, time.Time{}, ""
-	if serverErr != nil {
-		return fmt.Errorf("signed out on this machine, but the server did not confirm the revoke: %w", serverErr)
-	}
 	return nil
+}
+
+// Identity reads who this session signs in as.
+func (s *Session) Identity() (Identity, error) {
+	access, key, err := s.bearerWithKey()
+	if err != nil {
+		return Identity{}, err
+	}
+	return s.Client.identity(access, key)
 }

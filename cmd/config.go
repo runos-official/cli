@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 
@@ -27,9 +28,15 @@ var configEnvCmd = &cobra.Command{
 This fetches the environment configuration from the RunOS CDN and applies
 the specified environment preset. You will need to login again after switching.
 
-To use custom URLs (e.g. for local development), use:
+To use custom URLs (e.g. for local development), set all three of them, in any order:
   runos config set api-url http://localhost:3025
   runos config set console-url http://localhost:5177
+  runos config set auth-issuer <issuer-url>    # or: runos config set auth-issuer firebase
+
+Setting api-url or console-url away from the environment's preset clears the issuer
+that preset named, because that issuer belongs to the other environment. An issuer you set
+yourself is kept. 'runos login' refuses a profile whose URLs and issuer name different
+environments, before it asks any server to approve a sign-in.
 
 Examples:
   runos config env          # list the environments and their URLs
@@ -47,7 +54,12 @@ var configSetCmd = &cobra.Command{
 	Long: `Set a configuration value. Available keys:
   cid          Default cluster ID for commands
   console-url  Console URL for browser authentication
-  api-url      Conductor API URL`,
+  api-url      Conductor API URL
+  auth-issuer  Sign-in issuer URL of the environment, or "firebase" for the Firebase sign-in
+
+api-url, console-url and auth-issuer name one environment between them. Setting api-url or
+console-url away from the environment's preset clears the issuer that preset named; name
+the issuer of the new environment with auth-issuer. 'runos login' refuses a mixed profile.`,
 	Args: cobra.ExactArgs(2),
 	RunE: runConfigSet,
 }
@@ -144,12 +156,7 @@ var configKeyAliases = map[string]string{
 }
 
 // configSettableKeys is the canonical list of keys `runos config set`
-// accepts, in display order. Used both by the "unknown config key"
-// error message and by tests so they can't drift apart. The actual
-// switch in runConfigSet stays the source of truth for which keys are
-// implemented; this slice mirrors it. `env` and `account-id` are
-// deliberately omitted: they're populated by `runos config env <name>`
-// and the auth flow respectively, not by direct set.
+// accepts, in display order.
 var configSettableKeys = []string{"cid", "console-url", "api-url", "auth-issuer"}
 
 // configGettableKeys lists every key `runos config get` knows about.
@@ -213,7 +220,7 @@ func validateConfigSet(key, value string) error {
 
 // authIssuerFirebase is the auth-issuer value that goes back to the
 // Firebase sign-in.
-const authIssuerFirebase = "firebase"
+const authIssuerFirebase = config.AuthIssuerFirebase
 
 /*
 validateAuthIssuer accepts the value of `config set auth-issuer`: "firebase", or an issuer URL that
@@ -253,72 +260,53 @@ func configSetUnknownKeyError(rawKey, normalizedKey string) error {
 // tests stub the CDN fetch.
 var initDefaultConfig = config.InitFromRemote
 
-// baseConfigForSet loads the config that `config set` writes to. With no
-// file it first writes the default environment, the same thing first-run
-// setup does, so a set of one key never leaves a file without the URLs
-// every other command and login need.
-func baseConfigForSet() (*config.Config, error) {
-	if config.Exists() {
-		cfg, err := config.Load()
-		if err != nil {
-			return nil, fmt.Errorf("failed to load config: %w", err)
-		}
-		return cfg, nil
-	}
-	cfg, err := initDefaultConfig()
-	if err != nil {
-		return nil, fmt.Errorf("no config file exists and the default environment could not be fetched or saved: %w\nCheck network access and that ~/.runos is writable, then retry", err)
-	}
-	return cfg, nil
-}
-
 func runConfigSet(cmd *cobra.Command, args []string) error {
 	cmd.SilenceUsage = true
 	key := normalizeConfigKey(args[0])
 	value := args[1]
 
-	// Validate before any write so a typo cannot create a file or poison
-	// one. Validation rules stay byte-identical to today: unknown and
-	// read-only keys keep their existing errors.
-	switch key {
-	case "cid", "console-url", "api-url", "auth-issuer":
-		if err := validateConfigSet(key, value); err != nil {
-			return err
-		}
-	default:
+	if !slices.Contains(configSettableKeys, key) {
 		return configSetUnknownKeyError(args[0], key)
 	}
-
-	cfg, err := baseConfigForSet()
-	if err != nil {
+	if err := validateConfigSet(key, value); err != nil {
 		return err
 	}
-
-	switch key {
-	case "cid":
-		cfg.DefaultClusterID = value
-	case "console-url":
-		cfg.ConsoleURL = value
-	case "api-url":
-		// SetAPIURL, not a bare assignment: a URL that diverges from the
-		// one `config env <name>` wrote makes the stored env label a lie,
-		// so setting one clears the other.
-		cfg.SetAPIURL(value)
-	case "auth-issuer":
-		// The issuer is environment state like the URLs. A sign-in made
-		// against another issuer stops counting (Config.HasRoidSignIn).
-		issuer := value
-		if issuer == authIssuerFirebase {
-			issuer = ""
+	if !config.Exists() {
+		if _, err := initDefaultConfig(); err != nil {
+			return fmt.Errorf("no config file exists and the default environment could not be fetched or saved: %w\nCheck network access and that ~/.runos is writable, then retry", err)
 		}
-		cfg.AuthIssuer = config.CanonicalIssuer(issuer)
 	}
-
-	if err := cfg.Save(); err != nil {
+	var catalog *config.RemoteConfig
+	if key == "console-url" || key == "api-url" {
+		catalog = catalogForURLSetter()
+	}
+	var cfg config.Config
+	clearedIssuer := ""
+	if _, err := cfg.UpdateLocal(func(current *config.Config) bool {
+		previousIssuer := current.AuthIssuer
+		cleared := false
+		switch key {
+		case "cid":
+			current.DefaultClusterID = value
+		case "console-url":
+			cleared = current.SetConsoleURL(value, catalog)
+		case "api-url":
+			cleared = current.SetAPIURL(value, catalog)
+		case "auth-issuer":
+			current.SetAuthIssuer(value)
+		}
+		if cleared {
+			clearedIssuer = previousIssuer
+		}
+		return true
+	}); err != nil {
 		return fmt.Errorf("failed to save config: %w", err)
 	}
 
 	fmt.Printf("Set %s = %s\n", key, value)
+	if clearedIssuer != "" {
+		fmt.Print(clearedIssuerNotice(clearedIssuer))
+	}
 	if key == "cid" {
 		// The value isn't verified against the server here: validating
 		// would require a network roundtrip and reuse of the auth path,

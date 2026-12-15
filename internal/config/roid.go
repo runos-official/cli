@@ -17,13 +17,14 @@ type RemoteAuth struct {
 // AuthProviderRoid names the RunOS identity service as the sign-in provider.
 const AuthProviderRoid = "roid"
 
-// RoidSignIn records a sign-in through roid. It names the issuer and the
-// person only: the refresh token and the proof key live in the OS
-// credential store (internal/roidauth), never in config.json.
+// RoidSignIn records the issuer, person and proof-key generation of a sign-in.
+// The refresh token and private key live in the credential store.
 type RoidSignIn struct {
 	Issuer     string `json:"issuer"`
 	PersonID   string `json:"person_id"`
 	SignedInAt string `json:"signed_in_at,omitempty"`
+	// Generation is empty in configs saved before credential publication recorded it.
+	Generation string `json:"generation,omitempty"`
 }
 
 /*
@@ -72,6 +73,8 @@ func CanonicalIssuer(issuer string) string {
 // can say so once.
 func (c *Config) ApplyEnvironmentAuth(a RemoteAuth) error {
 	c.AuthIssuer = ""
+	c.EnvAuthIssuer = ""
+	c.AuthIssuerExplicit = false
 	if a.Provider != AuthProviderRoid || a.Issuer == "" {
 		return nil
 	}
@@ -79,6 +82,7 @@ func (c *Config) ApplyEnvironmentAuth(a RemoteAuth) error {
 		return err
 	}
 	c.AuthIssuer = CanonicalIssuer(a.Issuer)
+	c.EnvAuthIssuer = c.AuthIssuer
 	return nil
 }
 

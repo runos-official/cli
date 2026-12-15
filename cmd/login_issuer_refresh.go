@@ -1,13 +1,12 @@
 package cmd
 
 import (
+	"context"
 	"fmt"
 	"io"
 	"net"
 	"net/url"
-	"os"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/runos-official/cli/internal/config"
@@ -17,30 +16,39 @@ import (
 const issuerRefreshTimeout = 4 * time.Second
 
 // fetchCDNConfig reads the CDN environment config. A var so tests stay network-free.
-var fetchCDNConfig = config.FetchRemoteConfigWithin
+var fetchCDNConfig = config.FetchRemoteConfigContext
+
+// A caller can use up its budget while another caller reads the catalog.
+var cdnReadLock = make(chan struct{}, 1)
 
 // cdnCache holds the one CDN read of this process, a failure included, so the beta move and the
 // issuer refresh never cost a sign-in two reads.
 var cdnCache struct {
-	mu   sync.Mutex
 	done bool
 	rc   *config.RemoteConfig
 	err  error
 }
 
-func cdnConfig() (*config.RemoteConfig, error) {
-	cdnCache.mu.Lock()
-	defer cdnCache.mu.Unlock()
+func cdnConfig(ctx context.Context) (*config.RemoteConfig, error) {
+	select {
+	case cdnReadLock <- struct{}{}:
+		defer func() { <-cdnReadLock }()
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if !cdnCache.done {
-		cdnCache.rc, cdnCache.err = fetchCDNConfig(issuerRefreshTimeout)
+		cdnCache.rc, cdnCache.err = fetchCDNConfig(ctx)
 		cdnCache.done = true
 	}
 	return cdnCache.rc, cdnCache.err
 }
 
 func resetCDNConfigCache() {
-	cdnCache.mu.Lock()
-	defer cdnCache.mu.Unlock()
+	cdnReadLock <- struct{}{}
+	defer func() { <-cdnReadLock }()
 	cdnCache.done, cdnCache.rc, cdnCache.err = false, nil, nil
 }
 
@@ -89,19 +97,26 @@ one) or a label its URLs no longer match is the CDN environment whose console an
 exactly, when exactly one does; the label is stamped then. A config whose URLs equal no CDN entry is
 custom and is left alone.
 
-It does nothing when an issuer is already stored (never replaced), when RUNOS_API_URL is set, when
-the CDN cannot be read, or when the environment names no valid issuer. None of those is an error:
+A unique catalog entry that names no issuer settles a profile whose issuer a URL setter cleared (the
+profile is that environment, and it signs in through Firebase); it fills nothing and says nothing.
+
+It does nothing when an issuer is already stored (never replaced), when the person chose firebase
+(config set auth-issuer firebase), when RUNOS_API_URL or CONSOLE_URL changes an effective URL (the saved
+URLs are not the ones in force, so the catalog entry that matches them is not this sign-in's), when the CDN
+cannot be read, or when the environment names no valid issuer. None of those is an error:
 the sign-in goes on exactly as before. When it fills the issuer it says so once.
 */
 func refreshEmptyAuthIssuer(cfg *config.Config, report signInReporter, notice io.Writer) {
-	if cfg.AuthIssuer != "" || os.Getenv("RUNOS_API_URL") != "" {
+	if cfg.AuthIssuer != "" || cfg.AuthIssuerExplicit || environmentOverridden(cfg) {
 		return
 	}
 	labelled := cfg.GetEnv() != config.EnvCustom
 	if !labelled && !couldBeCDNEntry(cfg) {
 		return
 	}
-	rc, err := cdnConfig()
+	ctx, cancel := context.WithTimeout(context.Background(), issuerRefreshTimeout)
+	defer cancel()
+	rc, err := cdnConfig(ctx)
 	if err != nil || rc == nil {
 		return
 	}
@@ -117,12 +132,23 @@ func refreshEmptyAuthIssuer(cfg *config.Config, report signInReporter, notice io
 	if !labelled {
 		cfg.ApplyEnvironment(name, env.Domains.Console, env.Domains.APIURL())
 	}
-	if err := cfg.ApplyEnvironmentAuth(env.Auth); err != nil || cfg.AuthIssuer == "" {
+	if err := cfg.ApplyEnvironmentAuth(env.Auth); err != nil {
+		*cfg = before
+		return
+	}
+	// A unique catalog entry that names no issuer (Firebase) still settles a profile whose
+	// issuer a URL setter cleared: it IS that environment, and the environment signs in through
+	// Firebase. The stamp drops the record of the cleared issuer, so the gate accepts the profile.
+	// Any other profile with no issuer to fill is left as it was.
+	if cfg.AuthIssuer == "" && (labelled || before.EnvAuthIssuer == "") {
 		*cfg = before
 		return
 	}
 	if err := cfg.Save(); err != nil {
 		*cfg = before
+		return
+	}
+	if cfg.AuthIssuer == "" {
 		return
 	}
 	message := fmt.Sprintf("This sign-in now goes through the RunOS identity service at %s.", issuerHost(cfg.AuthIssuer))

@@ -121,7 +121,9 @@ func authenticateAndSwitchAccount(cmd *cobra.Command, requestedAccountID string)
 		return err
 	}
 	session.AccountID = activeAccountID
-	endRoidSignIn(cmd, cfg)
+	if err := endRoidSignIn(cmd, cfg); err != nil {
+		return err
+	}
 	commitBrowserSession(cfg, session, memberships)
 	if err := cfg.Save(); err != nil {
 		return fmt.Errorf("failed to save account context: %w", err)

@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -10,12 +11,120 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/runos-official/cli/internal/securestore"
 )
+
+func TestLogoutKeepsTheRecordedSignInWhenRevocationAndRemovalFail(t *testing.T) {
+	conductor := newFakeConductor(t)
+	daemon := newFakeDaemon(t)
+	writeConfig(t, conductor.server.URL, "aaaaa", false)
+	var available atomic.Bool
+	var calls atomic.Int32
+	issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost || r.URL.Path != "/cli/logout" {
+			http.NotFound(w, r)
+			return
+		}
+		calls.Add(1)
+		if !available.Load() {
+			http.Error(w, "service unavailable", http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(issuer.Close)
+	store := seedLeftoverSignIn(t, issuer.URL).(leftoverStore)
+	writer, err := securestore.Open(store.opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := writer.Set("unrelated", []byte("synthetic unrelated value")); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(store.opts.FilePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renamed := bytes.Replace(original, []byte(`"unrelated":`), []byte(`"renamed":`), 1)
+	if bytes.Equal(renamed, original) {
+		t.Fatal("test store is missing the unrelated item")
+	}
+	if err := os.WriteFile(store.opts.FilePath, renamed, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	out, err := runLogoutCommand(t, daemon.path)
+	if err == nil || strings.Contains(out, "Logged out successfully") {
+		t.Errorf("logout reported success with both failures: %q, %v", out, err)
+	} else {
+		for _, want := range []string{"local", "server", "runos logout"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("logout error %q does not mention %q", err, want)
+			}
+		}
+	}
+	cfg, err := config.Load()
+	if err != nil || cfg.Roid == nil || cfg.Roid.Issuer != issuer.URL || cfg.Roid.PersonID != leftoverPerson {
+		t.Errorf("recorded sign-in was lost after failed logout: %v", err)
+	}
+	if calls.Load() != 1 || !store.refreshStillThere() {
+		t.Error("first logout did not attempt revocation and preserve the retry credential")
+	}
+
+	available.Store(true)
+	if err := os.WriteFile(store.opts.FilePath, original, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := runLogoutCommand(t, daemon.path); err != nil || !strings.Contains(out, "Logged out successfully") {
+		t.Errorf("retry did not finish logout: %q, %v", out, err)
+	}
+	if calls.Load() != 2 || store.refreshStillThere() || readConfig(t)["roid"] != nil {
+		t.Error("retry did not revoke the recorded sign-in and remove its local credentials")
+	}
+}
+
+func TestLogoutClearsTheRecordWhenOnlyRevocationFails(t *testing.T) {
+	conductor := newFakeConductor(t)
+	daemon := newFakeDaemon(t)
+	writeConfig(t, conductor.server.URL, "aaaaa", false)
+	issuer := newLeftoverIssuer(t)
+	store := seedLeftoverSignIn(t, issuer.server.URL).(leftoverStore)
+	issuer.server.Close()
+
+	out, err := runLogoutCommand(t, daemon.path)
+	if err != nil || !strings.Contains(out, "Logged out successfully") {
+		t.Fatalf("local sign-out did not finish: %q, %v", out, err)
+	}
+	if store.refreshStillThere() || readConfig(t)["roid"] != nil {
+		t.Fatal("local sign-in survived a server-only failure")
+	}
+}
+
+func TestAPIKeyLoginPreservesTheRecordedSignInWhenTheStoreCannotOpen(t *testing.T) {
+	conductor := newFakeConductor(t)
+	daemon := newFakeDaemon(t)
+	writeConfig(t, conductor.server.URL, "aaaaa", false)
+	issuer := newLeftoverIssuer(t)
+	store := seedLeftoverSignIn(t, issuer.server.URL).(leftoverStore)
+	t.Setenv("RUNOS_CREDENTIAL_PASSPHRASE", "mistyped passphrase")
+	cmd := newLoginTestCommand(daemon.path)
+	cmd.Flags().String("account-id", "bbbbb", "")
+	if err := loginWithAPIKey(cmd, "synthetic api key"); err == nil {
+		t.Fatal("API key sign-in accepted a failed local cleanup")
+	}
+	cfg, err := config.Load()
+	if err != nil || cfg.Roid == nil || cfg.Roid.Issuer != issuer.server.URL || cfg.APIKey != "" {
+		t.Fatalf("API key sign-in replaced the saved credentials after local cleanup failed: %v", err)
+	}
+	if issuer.revokes() != 0 || !store.refreshStillThere() {
+		t.Fatal("the original sign-in changed after the store could not open")
+	}
+}
 
 /*
 A roid sign-in that the environment no longer names (F4).
