@@ -66,7 +66,7 @@ func login(t *testing.T, f *fakeRoid, s *Session) Identity {
 	t.Helper()
 	f.approve()
 	var shown DeviceStart
-	id, err := s.Login(context.Background(), func(d DeviceStart) { shown = d })
+	id, err := s.Login(context.Background(), func(d DeviceStart) error { shown = d; return nil })
 	if err != nil {
 		t.Fatalf("login: %v", err)
 	}
@@ -74,6 +74,29 @@ func login(t *testing.T, f *fakeRoid, s *Session) Identity {
 		t.Fatal("login never showed the user code")
 	}
 	return id
+}
+
+// A show that refuses ends the login before the first poll: no token is requested for a device
+// code the person was never shown (FCR 3277).
+func TestLoginStopsBeforePollingWhenShowRefuses(t *testing.T) {
+	f := newFakeRoid(t)
+	f.approve()
+	store := newMemStore()
+	s := newTestSession(t, f, store)
+	refusal := errors.New("approval link is on another origin")
+	_, err := s.Login(context.Background(), func(DeviceStart) error { return refusal })
+	if !errors.Is(err, refusal) {
+		t.Fatalf("login error = %v, want the refusal as is", err)
+	}
+	f.mu.Lock()
+	polls := f.polls
+	f.mu.Unlock()
+	if polls != 0 {
+		t.Fatalf("the token endpoint was polled %d times after show refused", polls)
+	}
+	if len(store.items) != 0 || s.Person != "" {
+		t.Fatalf("a refused login stored %d items for person %q", len(store.items), s.Person)
+	}
 }
 
 func TestLoginReadsIdentityFromTheAPIHostWhenTheHostsAreSplit(t *testing.T) {

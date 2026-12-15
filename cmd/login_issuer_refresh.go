@@ -6,7 +6,6 @@ import (
 	"io"
 	"net"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -98,12 +97,17 @@ one) or a label its URLs no longer match is the CDN environment whose console an
 exactly, when exactly one does; the label is stamped then. A config whose URLs equal no CDN entry is
 custom and is left alone.
 
-It does nothing when an issuer is already stored (never replaced), when RUNOS_API_URL is set, when
-the CDN cannot be read, or when the environment names no valid issuer. None of those is an error:
+A unique catalog entry that names no issuer settles a profile whose issuer a URL setter cleared (the
+profile is that environment, and it signs in through Firebase); it fills nothing and says nothing.
+
+It does nothing when an issuer is already stored (never replaced), when the person chose firebase
+(config set auth-issuer firebase), when RUNOS_API_URL or CONSOLE_URL changes an effective URL (the saved
+URLs are not the ones in force, so the catalog entry that matches them is not this sign-in's), when the CDN
+cannot be read, or when the environment names no valid issuer. None of those is an error:
 the sign-in goes on exactly as before. When it fills the issuer it says so once.
 */
 func refreshEmptyAuthIssuer(cfg *config.Config, report signInReporter, notice io.Writer) {
-	if cfg.AuthIssuer != "" || os.Getenv("RUNOS_API_URL") != "" {
+	if cfg.AuthIssuer != "" || cfg.AuthIssuerExplicit || environmentOverridden(cfg) {
 		return
 	}
 	labelled := cfg.GetEnv() != config.EnvCustom
@@ -128,12 +132,23 @@ func refreshEmptyAuthIssuer(cfg *config.Config, report signInReporter, notice io
 	if !labelled {
 		cfg.ApplyEnvironment(name, env.Domains.Console, env.Domains.APIURL())
 	}
-	if err := cfg.ApplyEnvironmentAuth(env.Auth); err != nil || cfg.AuthIssuer == "" {
+	if err := cfg.ApplyEnvironmentAuth(env.Auth); err != nil {
+		*cfg = before
+		return
+	}
+	// A unique catalog entry that names no issuer (Firebase) still settles a profile whose
+	// issuer a URL setter cleared: it IS that environment, and the environment signs in through
+	// Firebase. The stamp drops the record of the cleared issuer, so the gate accepts the profile.
+	// Any other profile with no issuer to fill is left as it was.
+	if cfg.AuthIssuer == "" && (labelled || before.EnvAuthIssuer == "") {
 		*cfg = before
 		return
 	}
 	if err := cfg.Save(); err != nil {
 		*cfg = before
+		return
+	}
+	if cfg.AuthIssuer == "" {
 		return
 	}
 	message := fmt.Sprintf("This sign-in now goes through the RunOS identity service at %s.", issuerHost(cfg.AuthIssuer))

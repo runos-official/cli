@@ -79,7 +79,7 @@ func TestGetEnv(t *testing.T) {
 // `config env <name>` wrote, so setting one clears the other.
 func TestSetAPIURL(t *testing.T) {
 	c := &Config{Env: "beta", ConductorURL: "https://api.beta.example"}
-	c.SetAPIURL("http://localhost:3025")
+	c.SetAPIURL("http://localhost:3025", nil)
 	if c.Env != EnvCustom {
 		t.Errorf("Env = %q after diverging from the env's URL, want %q", c.Env, EnvCustom)
 	}
@@ -90,7 +90,7 @@ func TestSetAPIURL(t *testing.T) {
 	// Re-setting exactly what the environment wrote keeps the label: the
 	// URL is still that environment's.
 	same := &Config{Env: "beta", ConductorURL: "https://api.beta.example", EnvAPIURL: "https://api.beta.example"}
-	same.SetAPIURL("https://api.beta.example")
+	same.SetAPIURL("https://api.beta.example", nil)
 	if same.Env != "beta" {
 		t.Errorf("re-setting the environment's own URL keeps the label, got %q", same.Env)
 	}
@@ -99,7 +99,7 @@ func TestSetAPIURL(t *testing.T) {
 	// so any explicit set makes it custom. This is the heal path for a
 	// config written before EnvAPIURL existed.
 	legacy := &Config{Env: "beta", ConductorURL: "https://api.dev.example"}
-	legacy.SetAPIURL("https://api.dev.example")
+	legacy.SetAPIURL("https://api.dev.example", nil)
 	if legacy.Env != EnvCustom {
 		t.Errorf("a legacy config heals to %q on an explicit set, got %q", EnvCustom, legacy.Env)
 	}
@@ -141,7 +141,7 @@ func TestGetEnvAgainstTheRecordedEnvironmentURL(t *testing.T) {
 	})
 	t.Run("SetAPIURL clears the recorded environment URL", func(t *testing.T) {
 		c := &Config{Env: "beta", ConductorURL: "https://api.beta.example", EnvAPIURL: "https://api.beta.example"}
-		c.SetAPIURL("http://localhost:3025")
+		c.SetAPIURL("http://localhost:3025", nil)
 		if c.EnvAPIURL != "" {
 			t.Errorf("EnvAPIURL should be cleared, got %q", c.EnvAPIURL)
 		}

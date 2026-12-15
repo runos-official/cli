@@ -73,14 +73,20 @@ type Config struct {
 	// compares it against ConductorURL, so an api-url set by hand cannot
 	// leave the `env` label naming an environment the CLI no longer talks
 	// to (B3). Empty on a config written before this field existed.
-	EnvAPIURL        string          `json:"env_api_url,omitempty"`
-	AccountID        string          `json:"account_id,omitempty"`
-	DefaultClusterID string          `json:"default_cluster_id,omitempty"`
-	RefreshToken     string          `json:"refresh_token,omitempty"`
-	APIKey           string          `json:"api_key,omitempty"` // stored secret credential (a Personal Access Token or an Account API Key); set by `runos login --api-key`, takes precedence over Firebase, overridden by the RUNOS_API_KEY env var
-	Firebase         *FirebaseConfig `json:"firebase,omitempty"`
-	SignedInAt       string          `json:"signed_in_at,omitempty"` // RFC3339 timestamp of login
-	KnownAccounts    []KnownAccount  `json:"known_accounts,omitempty"`
+	EnvAPIURL string `json:"env_api_url,omitempty"`
+	// EnvConsoleURL, EnvAuthIssuer and AuthIssuerExplicit are the preset provenance (FCR 3277): what
+	// the named environment wrote, and whether the issuer is the person's own choice. See
+	// env_provenance.go.
+	EnvConsoleURL      string          `json:"env_console_url,omitempty"`
+	EnvAuthIssuer      string          `json:"env_auth_issuer,omitempty"`
+	AuthIssuerExplicit bool            `json:"auth_issuer_explicit,omitempty"`
+	AccountID          string          `json:"account_id,omitempty"`
+	DefaultClusterID   string          `json:"default_cluster_id,omitempty"`
+	RefreshToken       string          `json:"refresh_token,omitempty"`
+	APIKey             string          `json:"api_key,omitempty"` // stored secret credential (a Personal Access Token or an Account API Key); set by `runos login --api-key`, takes precedence over Firebase, overridden by the RUNOS_API_KEY env var
+	Firebase           *FirebaseConfig `json:"firebase,omitempty"`
+	SignedInAt         string          `json:"signed_in_at,omitempty"` // RFC3339 timestamp of login
+	KnownAccounts      []KnownAccount  `json:"known_accounts,omitempty"`
 	// AuthIssuer is the roid issuer the environment signs in through.
 	// Empty means Firebase. Environment state: logout keeps it.
 	AuthIssuer string      `json:"auth_issuer,omitempty"`

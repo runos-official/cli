@@ -26,7 +26,8 @@ var checkRoidIssuer = func(issuer string) error { return discoverIssuer(issuer, 
 type signInNoticer interface{ Notice(reason, message string) }
 
 /*
-useRoidSignIn decides whether `runos login` signs in through roid or through Firebase.
+useRoidSignIn decides whether `runos login` signs in through roid or through Firebase. The caller
+has run the issuer refresh and the environment consistency gate first.
 
 An environment can name an issuer in the CDN config before that issuer is live. Sending a person
 there gets them a sign-in that cannot finish, so a NEW sign-in first asks the issuer for its
@@ -51,7 +52,6 @@ The fallback changes the sign-in method and nothing else. It sends no credential
 takes none from it, and the server still decides what a Firebase token may do.
 */
 func useRoidSignIn(cfg *config.Config, report signInReporter, notice io.Writer) (bool, error) {
-	refreshEmptyAuthIssuer(cfg, report, notice)
 	if cfg.AuthIssuer == "" {
 		return false, nil
 	}

@@ -130,8 +130,18 @@ func interactiveLoginReportingWith(cmd *cobra.Command, report signInReporter, ch
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
+	// The gate runs before any request: first the cases that need only the config, so a mixed
+	// profile is refused before the catalog is read or a recorded sign-in is retired, then the
+	// full gate once the catalog has had its chance to fill an empty issuer (FCR 3277).
+	if err := checkLoginEnvironment(cmd, cfg, config.ConsistencyLocal, report); err != nil {
+		return err
+	}
 	if _, err := moveOffRetiredEnvironment(cmd, cfg, report); err != nil {
 		report.Failed("credential_store", err.Error())
+		return err
+	}
+	refreshEmptyAuthIssuer(cfg, report, cmd.ErrOrStderr())
+	if err := checkLoginEnvironment(cmd, cfg, config.ConsistencyFull, report); err != nil {
 		return err
 	}
 	useRoid, err := useRoidSignIn(cfg, report, cmd.ErrOrStderr())
