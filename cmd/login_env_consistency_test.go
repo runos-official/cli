@@ -75,16 +75,23 @@ func (n *localNet) saw(host, path string) bool {
 	return false
 }
 
-func gateCatalog() http.Handler {
+// gateCatalog serves the production entry and, when devAuth is not empty, a "dev" entry with the
+// dev URLs. devAuth "roid" gives the dev entry its issuer; "firebase" gives it no auth block.
+func gateCatalog(devAuth string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		envs := map[string]any{"prod": map[string]any{
+			"domains": map[string]string{"console": gatePresetCons, "api": gatePresetAPI},
+			"auth":    map[string]string{"provider": "roid", "issuer": gatePresetIss},
+		}}
+		if devAuth != "" {
+			dev := map[string]any{"domains": map[string]string{"console": gateDevConsole, "api": gateDevAPI}}
+			if devAuth == "roid" {
+				dev["auth"] = map[string]string{"provider": "roid", "issuer": gateDevIssuer}
+			}
+			envs["dev"] = dev
+		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(map[string]any{
-			"default": "prod",
-			"environments": map[string]any{"prod": map[string]any{
-				"domains": map[string]string{"console": gatePresetCons, "api": gatePresetAPI},
-				"auth":    map[string]string{"provider": "roid", "issuer": gatePresetIss},
-			}},
-		})
+		_ = json.NewEncoder(w).Encode(map[string]any{"default": "prod", "environments": envs})
 	})
 }
 
@@ -118,7 +125,7 @@ func stopHere() http.Handler {
 func gateNetwork(t *testing.T, extra map[string]http.Handler) *localNet {
 	t.Helper()
 	n := &localNet{handlers: map[string]http.Handler{
-		gateCDNHost:                gateCatalog(),
+		gateCDNHost:                gateCatalog(""),
 		"id.example.com":           gateIssuer(gatePresetIss, gatePresetCons),
 		"id.dev.example.test":      gateIssuer(gateDevIssuer, gateDevConsole),
 		"api.example.com":          stopHere(),
@@ -129,10 +136,13 @@ func gateNetwork(t *testing.T, extra map[string]http.Handler) *localNet {
 	for host, h := range extra {
 		n.handlers[host] = h
 	}
-	previous := http.DefaultTransport
+	previous, previousFetch := http.DefaultTransport, fetchCDNConfig
 	http.DefaultTransport = n
+	// The suite stubs the catalog fetch in an init(). These tests count requests through the real
+	// catalog read, so they put the real one back.
+	fetchCDNConfig = config.FetchRemoteConfigContext
 	resetCDNConfigCache()
-	t.Cleanup(func() { http.DefaultTransport = previous; resetCDNConfigCache() })
+	t.Cleanup(func() { http.DefaultTransport, fetchCDNConfig = previous, previousFetch; resetCDNConfigCache() })
 	t.Setenv("RUNOS_CREDENTIAL_PASSPHRASE", "test-only-passphrase")
 	return n
 }
@@ -187,7 +197,7 @@ func TestLoginRefusesAMixedProfileBeforeAnyIssuerOrConductorRequest(t *testing.T
 		name    string
 		env     map[string]string
 		prepare func(t *testing.T, home string) *config.Config
-		maxCDN  int
+		reads   int // exact catalog reads
 		url     string
 	}{
 		{"b: preset issuer, RUNOS_API_URL on another environment", map[string]string{"RUNOS_API_URL": gateDevAPI},
@@ -258,8 +268,8 @@ func TestLoginRefusesAMixedProfileBeforeAnyIssuerOrConductorRequest(t *testing.T
 			if got := n.count(gateAuthHosts + " console.example.com console.dev.example.test"); got != 0 {
 				t.Fatalf("%d requests reached Conductor or a Console", got)
 			}
-			if got := n.count(gateCDNHost); got > tt.maxCDN {
-				t.Fatalf("%d catalog reads, at most %d allowed", got, tt.maxCDN)
+			if got := n.count(gateCDNHost); got != tt.reads {
+				t.Fatalf("%d catalog reads, want %d", got, tt.reads)
 			}
 			after, _ := os.ReadFile(filepath.Join(home, ".runos", "config.json"))
 			if string(before) != string(after) {
@@ -398,5 +408,89 @@ func TestLoginShowsTheCodeForALinkOnTheConsoleOrigin(t *testing.T) {
 		if strings.Contains(e.URL, "console.example.com") {
 			t.Fatalf("a production link appeared: %+v", e)
 		}
+	}
+}
+
+// clearedByURLSetters is a profile on the preset whose URLs were then moved to the dev URLs, so the
+// preset issuer was cleared and the record of it stays.
+func clearedByURLSetters(t *testing.T) *config.Config {
+	t.Helper()
+	c := savePreset(t)
+	c.SetAPIURL(gateDevAPI, nil)
+	c.SetConsoleURL(gateDevConsole, nil)
+	return c
+}
+
+// Criterion 2: "catalog matches" still work. The URLs are exactly one catalog entry, so the refresh
+// settles the cleared issuer and the full gate runs AFTER it (findings 3575 and 3583).
+func TestLoginAcceptsAClearedProfileThatMatchesOneCatalogEntry(t *testing.T) {
+	cases := []struct {
+		name       string
+		devAuth    string
+		env        map[string]string
+		reached    string
+		notReached string
+	}{
+		{"the entry names an issuer", "roid", nil, "id.dev.example.test", "api.dev.example.test"},
+		{"the entry names no issuer (Firebase)", "firebase", nil, "api.dev.example.test", "id.dev.example.test"},
+		{"the entry names an issuer, variables equal the saved URLs", "roid",
+			map[string]string{"RUNOS_API_URL": gateDevAPI, "CONSOLE_URL": gateDevConsole}, "id.dev.example.test", "api.dev.example.test"},
+		{"the entry names no issuer, variables equal the saved URLs", "firebase",
+			map[string]string{"RUNOS_API_URL": gateDevAPI, "CONSOLE_URL": gateDevConsole}, "api.dev.example.test", "id.dev.example.test"},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			isolateConfigEnv(t)
+			for k, v := range tt.env {
+				t.Setenv(k, v)
+			}
+			if err := clearedByURLSetters(t).Save(); err != nil {
+				t.Fatal(err)
+			}
+			n := gateNetwork(t, map[string]http.Handler{gateCDNHost: gateCatalog(tt.devAuth)})
+			events, _ := loginJSON(t)
+			for _, e := range eventsNamed(events, "error") {
+				if e.Reason == "environment_mismatch" {
+					t.Fatalf("a profile that matches one catalog entry was refused: %s", e.Message)
+				}
+			}
+			if got := n.count(gateCDNHost); got != 1 {
+				t.Fatalf("%d catalog reads, want exactly one", got)
+			}
+			if tt.reached == "id.dev.example.test" {
+				if !n.saw("id.dev.example.test", "/device/authorize") {
+					t.Fatalf("the dev issuer never saw /device/authorize: %v", n.paths)
+				}
+			} else if n.count(tt.reached) == 0 {
+				t.Fatalf("login never reached %s: %v", tt.reached, n.paths)
+			}
+			if n.count("id.example.com") != 0 || n.count(tt.notReached) != 0 {
+				t.Fatalf("login reached a destination of another sign-in method: %v", n.paths)
+			}
+			saved, err := config.LoadLocal()
+			if err != nil || saved.EnvAuthIssuer != map[string]string{"roid": gateDevIssuer, "firebase": ""}[tt.devAuth] || saved.Env != "dev" {
+				t.Fatalf("saved profile env=%q record=%q err=%v, want the dev environment recorded", saved.Env, saved.EnvAuthIssuer, err)
+			}
+		})
+	}
+}
+
+// A variable that changes the effective URL keeps the catalog out of it and the gate refuses.
+func TestLoginRefusesAClearedProfileWhenAVariableChangesTheURL(t *testing.T) {
+	isolateConfigEnv(t)
+	t.Setenv("CONSOLE_URL", "https://console2.dev.example.test")
+	if err := clearedByURLSetters(t).Save(); err != nil {
+		t.Fatal(err)
+	}
+	n := gateNetwork(t, map[string]http.Handler{gateCDNHost: gateCatalog("roid")})
+	events, err := loginJSON(t)
+	if failures := eventsNamed(events, "error"); err == nil || len(failures) != 1 || failures[0].Reason != "environment_mismatch" {
+		t.Fatalf("err=%v events=%+v", err, events)
+	}
+	if n.count(gateIssuerHosts) != 0 || n.count(gateAuthHosts) != 0 {
+		t.Fatalf("a refused profile reached an issuer or Conductor: %v", n.paths)
+	}
+	if saved, _ := config.LoadLocal(); saved.AuthIssuer != "" {
+		t.Fatalf("the refresh filled the issuer %q for a URL that a variable changed", saved.AuthIssuer)
 	}
 }

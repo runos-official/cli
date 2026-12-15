@@ -90,6 +90,9 @@ func TestEnvironmentConsistencyRefusesTheFourCases(t *testing.T) {
 			if len(mm.URLs) == 0 {
 				t.Fatal("a refusal that names no URL cannot be acted on")
 			}
+			if strings.Contains(mm.Error(), "config env") {
+				t.Fatalf("the refusal advertises 'runos config env': %s", mm)
+			}
 		})
 	}
 }
@@ -187,6 +190,52 @@ func TestEnvironmentConsistencyReadsTheEffectiveURLs(t *testing.T) {
 	})
 }
 
+// A fix that edits the saved profile does nothing while the variable that sets the URL is in
+// force, so the fix names the variable (finding 3581).
+func TestTheFixActsOnTheSourceOfEachConflictingURL(t *testing.T) {
+	cases := []struct {
+		name          string
+		apiEnv        string
+		consoleEnv    string
+		cfg           func() *Config
+		want          []string
+		mustNotAdvise []string
+	}{
+		{"d: both URLs come from variables", provDevAPI, provPresetConsole,
+			func() *Config { return customProfile(provDevAPI, provDevConsole, "") },
+			[]string{"unset RUNOS_API_URL", "unset CONSOLE_URL"}, []string{"config set api-url", "config set console-url"}},
+		{"d: only the API URL comes from a variable", provDevAPI, "",
+			func() *Config { return customProfile(provPresetAPI, provPresetConsole, "") },
+			[]string{"unset RUNOS_API_URL", "runos config set console-url"}, []string{"config set api-url"}},
+		{"c: an explicit issuer and an API URL variable of another environment", provPresetAPI, "",
+			func() *Config { return customProfile(provDevAPI, provDevConsole, provDevIssuer) },
+			[]string{"unset RUNOS_API_URL", "runos config set auth-issuer"}, []string{"config set api-url"}},
+		{"c: only the saved console-url disagrees", "", "",
+			func() *Config { return customProfile(provDevAPI, provPresetConsole, provDevIssuer) },
+			[]string{"runos config set console-url"}, []string{"unset"}},
+	}
+	for _, tt := range cases {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Setenv("RUNOS_API_URL", tt.apiEnv)
+			t.Setenv("CONSOLE_URL", tt.consoleEnv)
+			mm := CheckEnvironmentConsistency(tt.cfg(), ConsistencyLocal)
+			if mm == nil {
+				t.Fatal("accepted")
+			}
+			for _, want := range tt.want {
+				if !strings.Contains(mm.Fix, want) {
+					t.Errorf("fix %q does not say %q", mm.Fix, want)
+				}
+			}
+			for _, bad := range tt.mustNotAdvise {
+				if strings.Contains(mm.Fix, bad) {
+					t.Errorf("fix %q advises %q, which the variable overrides", mm.Fix, bad)
+				}
+			}
+		})
+	}
+}
+
 func TestParentDomain(t *testing.T) {
 	cases := map[string]string{
 		"https://console.example.com":       "example.com",
@@ -201,6 +250,14 @@ func TestParentDomain(t *testing.T) {
 		if got := parentDomain(raw); got != want {
 			t.Errorf("parentDomain(%q) = %q, want %q", raw, got, want)
 		}
+	}
+}
+
+func TestApprovalOriginFixNamesConsoleURLWhenAVariableSetsIt(t *testing.T) {
+	t.Setenv("CONSOLE_URL", "https://console.dev.example.test")
+	mm := CheckApprovalOrigin(provDevIssuer, "https://console.dev.example.test", provPresetConsole+"/device")
+	if mm == nil || !strings.Contains(mm.Fix, "unset CONSOLE_URL") || strings.Contains(mm.Fix, "config set console-url") {
+		t.Fatalf("fix = %v", mm)
 	}
 }
 
@@ -231,7 +288,7 @@ func TestApprovalOrigin(t *testing.T) {
 			if (mm != nil) != tt.refuse {
 				t.Fatalf("refusal = %v, want %v (%v)", mm, tt.refuse, mm)
 			}
-			if mm != nil && (mm.Case != MismatchApprovalOrigin || mm.Fix == "") {
+			if mm != nil && (mm.Case != MismatchApprovalOrigin || mm.Fix == "" || strings.Contains(mm.Error(), "config env")) {
 				t.Fatalf("case %q fix %q", mm.Case, mm.Fix)
 			}
 		})

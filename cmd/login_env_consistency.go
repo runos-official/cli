@@ -37,9 +37,11 @@ func failEnvironmentMismatch(cmd *cobra.Command, report signInReporter, mm *conf
 	return mm
 }
 
-// environmentOverridden reports whether this process runs with RUNOS_API_URL or CONSOLE_URL set.
-// Such a process must not rewrite the saved profile from the catalog: the saved URLs are not the
-// ones in force, so a catalog entry that matches them says nothing about the sign-in.
-func environmentOverridden() bool {
-	return os.Getenv("RUNOS_API_URL") != "" || os.Getenv("CONSOLE_URL") != ""
+// environmentOverridden reports whether RUNOS_API_URL or CONSOLE_URL changes an effective URL of
+// this profile. Such a process must not rewrite the saved profile from the catalog: the saved URLs
+// are not the ones in force, so a catalog entry that matches them says nothing about the sign-in.
+// A variable that equals the saved URL changes nothing, so it does not count.
+func environmentOverridden(cfg *config.Config) bool {
+	api, console := os.Getenv("RUNOS_API_URL"), os.Getenv("CONSOLE_URL")
+	return api != "" && api != cfg.ConductorURL || console != "" && console != cfg.ConsoleURL
 }

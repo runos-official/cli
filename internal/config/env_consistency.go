@@ -88,11 +88,40 @@ func newMismatch(c MismatchCase, summary, fix string, pairs ...string) *Environm
 }
 
 const (
-	stopsBefore         = "runos login stops before it asks any server to approve a sign-in"
-	fixIssuerFirebase   = "runos config set auth-issuer firebase"
-	fixIssuerURL        = "runos config set auth-issuer <issuer-url>"
-	fixConfigEnvCommand = "runos config env <name>"
+	stopsBefore       = "runos login stops before it asks any server to approve a sign-in"
+	fixIssuerFirebase = "runos config set auth-issuer firebase"
+	fixIssuerURL      = "runos config set auth-issuer <issuer-url>"
 )
+
+// effectiveURL is a URL in force and where it comes from. variable is the environment variable
+// that sets it, or "" when it is the saved value. A fix that edits the saved profile does nothing
+// while a variable is set, because the variable wins, so the fix must name the variable.
+type effectiveURL struct {
+	name     string // "api-url" or "console-url"
+	value    string
+	variable string
+}
+
+func effectiveURLs(c *Config) (api, console effectiveURL) {
+	api = effectiveURL{name: "api-url", value: c.GetAPIURLQuiet()}
+	if os.Getenv("RUNOS_API_URL") != "" {
+		api.variable = "RUNOS_API_URL"
+	}
+	console = effectiveURL{name: "console-url", value: c.GetConsoleURL()}
+	if os.Getenv("CONSOLE_URL") != "" {
+		console.variable = "CONSOLE_URL"
+	}
+	return api, console
+}
+
+// fix names the step that changes this URL: the variable to unset or correct when one is in force,
+// else the config command. meaning says which URL is right.
+func (u effectiveURL) fix(meaning string) string {
+	if u.variable != "" {
+		return fmt.Sprintf("unset %s, or set it to %s", u.variable, meaning)
+	}
+	return fmt.Sprintf("runos config set %s <url>  (%s)", u.name, meaning)
+}
 
 // fixOptions lays the ways to fix a profile out one per line, so the person reads the command to
 // run instead of a sentence that carries it.
@@ -108,7 +137,7 @@ func CheckEnvironmentConsistency(c *Config, stage ConsistencyStage) *Environment
 	if m := checkOverrides(c); m != nil {
 		return m
 	}
-	api, console := c.GetAPIURLQuiet(), c.GetConsoleURL()
+	api, console := effectiveURLs(c)
 	if m := checkIssuerEnvironment(c.AuthIssuer, api, console); m != nil {
 		return m
 	}
@@ -116,7 +145,7 @@ func CheckEnvironmentConsistency(c *Config, stage ConsistencyStage) *Environment
 		return m
 	}
 	if stage == ConsistencyFull {
-		return checkClearedIssuer(c, api, console)
+		return checkClearedIssuer(c, api.value, console.value)
 	}
 	return nil
 }
@@ -145,39 +174,38 @@ func checkOverrides(c *Config) *EnvironmentMismatch {
 }
 
 // checkIssuerEnvironment is case c.
-func checkIssuerEnvironment(issuer, api, console string) *EnvironmentMismatch {
+func checkIssuerEnvironment(issuer string, api, console effectiveURL) *EnvironmentMismatch {
 	if !isRemoteHTTPS(issuer) {
 		return nil
 	}
 	pairs := []string{"auth-issuer", issuer}
 	options := []string{fixIssuerURL + "  (the issuer of the environment of the URLs)", fixIssuerFirebase}
-	for _, u := range []struct{ name, value string }{{"api-url", api}, {"console-url", console}} {
+	for _, u := range []effectiveURL{api, console} {
 		if u.value == "" || !isLoopbackURL(u.value) && !(isRemoteHTTPS(u.value) && parentDomain(u.value) != parentDomain(issuer)) {
 			continue
 		}
 		pairs = append(pairs, u.name, u.value)
-		options = append(options, fmt.Sprintf("runos config set %s <url>  (the URL of the issuer's environment)", u.name))
+		options = append(options, u.fix("the URL of the issuer's environment"))
 	}
 	if len(pairs) == 2 {
 		return nil
 	}
 	return newMismatch(MismatchIssuer,
 		fmt.Sprintf("The sign-in issuer belongs to another environment than the URLs of this profile; %s.", stopsBefore),
-		fixOptions(append(options, fixConfigEnvCommand)...),
+		fixOptions(options...),
 		pairs...)
 }
 
 // checkURLsAgree is case d.
-func checkURLsAgree(api, console string) *EnvironmentMismatch {
-	if !isRemoteHTTPS(api) || !isRemoteHTTPS(console) || parentDomain(api) == parentDomain(console) {
+func checkURLsAgree(api, console effectiveURL) *EnvironmentMismatch {
+	if !isRemoteHTTPS(api.value) || !isRemoteHTTPS(console.value) || parentDomain(api.value) == parentDomain(console.value) {
 		return nil
 	}
 	return newMismatch(MismatchURLs,
 		fmt.Sprintf("The api-url and the console-url belong to different environments; %s.", stopsBefore),
-		fixOptions("runos config set console-url <url>  (the Console of the api-url's environment)",
-			"runos config set api-url <url>  (the API of the console-url's environment)",
-			fixConfigEnvCommand),
-		"api-url", api, "console-url", console)
+		fixOptions(console.fix("the Console of the api-url's environment"),
+			api.fix("the API of the console-url's environment")),
+		"api-url", api.value, "console-url", console.value)
 }
 
 // checkClearedIssuer is case a. The caller ran the issuer refresh first, so an empty issuer here
@@ -208,11 +236,20 @@ func CheckApprovalOrigin(issuer, consoleURL string, links ...string) *Environmen
 		return newMismatch(MismatchApprovalOrigin,
 			"The identity service returned an approval link that is not on the Console of this profile. The sign-in was stopped before any code was shown or browser opened.",
 			fixOptions(fixIssuerURL+"  (the issuer of the console-url's environment)",
-				"runos config set console-url <url>  (the Console of the issuer's environment)",
+				consoleFix(),
 				fixIssuerFirebase),
 			"console-url", consoleURL, "auth-issuer", issuer)
 	}
 	return nil
+}
+
+// consoleFix is the step that changes the Console URL in force: CONSOLE_URL wins over the saved one.
+func consoleFix() string {
+	u := effectiveURL{name: "console-url"}
+	if os.Getenv("CONSOLE_URL") != "" {
+		u.variable = "CONSOLE_URL"
+	}
+	return u.fix("the Console of the issuer's environment")
 }
 
 // isRemoteHTTPS reports whether raw is an https URL on a host that is not this machine.
