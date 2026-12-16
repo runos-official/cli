@@ -80,11 +80,12 @@ func runCLIStatus(cmd *cobra.Command, args []string) error {
 		status["defaultClusterId"] = defaultCID
 	}
 
-	// Check authentication and get token info. A stored secret credential
-	// or RUNOS_API_KEY counts as authenticated by presence (the same
-	// credential ordinary commands use via auth.ResolveToken); only the
-	// Firebase path needs a network refresh to confirm the session.
-	switch method := resolveAuthMethod(cfg, os.Getenv(auth.APIKeyEnvVar)); method {
+	// API credentials count by presence. For an interactive sign-in,
+	// the configured account profile can confirm the credential's status.
+	method := resolveAuthMethod(cfg, os.Getenv(auth.APIKeyEnvVar))
+	var profile *accountProfile
+	var roidToken string
+	switch method {
 	case authEnvKey, authStoredKey:
 		status["authenticated"] = true
 		status["authMethod"] = string(method)
@@ -99,18 +100,25 @@ func runCLIStatus(cmd *cobra.Command, args []string) error {
 			status["signedInAt"] = cfg.SignedInAt
 		}
 	case authRoid:
-		// The same call ordinary commands make: it spends the stored refresh token when the access
-		// token is stale, so a sign-in roid has ended reads as signed out here too.
-		if _, err := auth.ResolveToken(cfg); err != nil {
-			status["authenticated"] = false
-			status["authError"] = err.Error()
-		} else {
-			status["authenticated"] = true
-			status["authMethod"] = string(method)
-			if cfg.Roid.SignedInAt != "" {
-				status["signedInAt"] = cfg.Roid.SignedInAt
-			}
+		roidToken, err = auth.ResolveToken(cfg)
+		if gate := gateOf(err); gate != nil {
+			return statusRefused(cmd, jsonOutput, gate)
 		}
+		if err != nil {
+			status["authError"] = err.Error()
+			break
+		}
+		status["authenticated"] = true
+		status["authMethod"] = string(method)
+		if cfg.Roid.SignedInAt != "" {
+			status["signedInAt"] = cfg.Roid.SignedInAt
+		}
+		probe, known, gate := probeSessionWithToken(cfg, roidToken)
+		if gate != nil {
+			return statusRefused(cmd, jsonOutput, gate)
+		}
+		applySessionProbe(status, probe, known)
+		profile = probe.profile
 	case authFirebase:
 		_, err := auth.RefreshIDToken(cfg.RefreshToken, cfg.Firebase.APIKey)
 		if err != nil {
@@ -140,25 +148,7 @@ func runCLIStatus(cmd *cobra.Command, args []string) error {
 			if gate != nil {
 				return statusRefused(cmd, jsonOutput, gate)
 			}
-			if known {
-				switch {
-				case !probe.accepted:
-					status["authenticated"] = false
-					status["authError"] = probe.message
-					// A FLAG, not a sentence to match on. Being signed out is a state a caller has a
-					// UI for, and RunOS Desktop was rendering conductor's terminal wording into a
-					// menu-bar dropdown because the flag it needed did not exist.
-					//
-					// Set only for a sign-in that actually AGED OUT. A credential refused for any
-					// other reason is equally unusable, and `authenticated: false` says so, but
-					// calling it expired would be a claim about WHY that this code cannot make.
-					if probe.expired {
-						status["sessionExpired"] = true
-					}
-				case !probe.expiresAt.IsZero():
-					status["sessionExpiresAt"] = probe.expiresAt.UTC().Format(time.RFC3339)
-				}
-			}
+			applySessionProbe(status, probe, known)
 		}
 	}
 
@@ -166,9 +156,12 @@ func runCLIStatus(cmd *cobra.Command, args []string) error {
 	// cluster's name. Best-effort: a network or auth failure just leaves
 	// the fields out so `runos status` keeps working offline.
 	if authenticated, _ := status["authenticated"].(bool); authenticated {
-		profile, profileErr := fetchAccountProfile(cfg)
-		if gate := gateOf(profileErr); gate != nil {
-			return statusRefused(cmd, jsonOutput, gate)
+		if method != authRoid {
+			var profileErr error
+			profile, profileErr = fetchAccountProfile(cfg)
+			if gate := gateOf(profileErr); gate != nil {
+				return statusRefused(cmd, jsonOutput, gate)
+			}
 		}
 		if profile != nil {
 			if profile.CompanyName != "" {
@@ -179,7 +172,7 @@ func runCLIStatus(cmd *cobra.Command, args []string) error {
 			}
 		}
 		if defaultCID != "" {
-			clusters, err := fetchClusters(cfg)
+			clusters, err := fetchClusters(cfg, roidToken)
 			if gate := gateOf(err); gate != nil {
 				return statusRefused(cmd, jsonOutput, gate)
 			}
@@ -320,14 +313,17 @@ type accountProfile struct {
 // statusGetJSON performs an authenticated GET against conductor and
 // decodes the JSON body into out. Returns an error on any failure so
 // callers can treat enrichment as best-effort.
-func statusGetJSON(cfg *config.Config, path string, out any) error {
+func statusGetJSON(cfg *config.Config, token, path string, out any) error {
 	baseURL := cfg.GetAPIURL()
 	if baseURL == "" {
 		return fmt.Errorf("no API URL configured")
 	}
-	token, err := auth.ResolveToken(cfg)
-	if err != nil {
-		return fmt.Errorf("not authenticated: %w", err)
+	if token == "" {
+		var err error
+		token, err = auth.ResolveToken(cfg)
+		if err != nil {
+			return fmt.Errorf("not authenticated: %w", err)
+		}
 	}
 
 	req, err := http.NewRequest(http.MethodGet, strings.TrimRight(baseURL, "/")+path, nil)
@@ -370,6 +366,7 @@ type sessionProbe struct {
 	accepted  bool
 	expiresAt time.Time
 	message   string
+	profile   *accountProfile
 	/*
 	 Whether the refusal was specifically a sign-in that AGED OUT, as opposed to a credential
 	 conductor will not take for some other reason.
@@ -385,13 +382,19 @@ type sessionProbe struct {
 }
 
 func probeSession(cfg *config.Config) (sessionProbe, bool, error) {
-	aid := cfg.GetAccountID()
-	baseURL := cfg.GetAPIURL()
-	if aid == "" || baseURL == "" {
+	if cfg.GetAccountID() == "" || cfg.GetAPIURLQuiet() == "" {
 		return sessionProbe{}, false, nil
 	}
 	token, err := auth.ResolveToken(cfg)
 	if err != nil {
+		return sessionProbe{}, false, nil
+	}
+	return probeSessionWithToken(cfg, token)
+}
+
+func probeSessionWithToken(cfg *config.Config, token string) (sessionProbe, bool, error) {
+	aid, baseURL := cfg.GetAccountID(), cfg.GetAPIURL()
+	if aid == "" || baseURL == "" {
 		return sessionProbe{}, false, nil
 	}
 	result, err := api.NewClient(baseURL).Do(
@@ -401,23 +404,39 @@ func probeSession(cfg *config.Config) (sessionProbe, bool, error) {
 		// Unreachable is not expired, but the version gate is a refusal of this CLI, not a network fact.
 		return sessionProbe{}, false, gateOf(err)
 	}
-	var envelope struct {
-		Code string `json:"code"`
-	}
-	_ = result.Decode(&envelope)
 	accepted, known := sessionProbeVerdict(result.StatusCode)
 	if !known {
 		return sessionProbe{}, false, nil
 	}
 	if !accepted {
-		expired := envelope.Code == api.SessionExpiredCode
+		expired := result.SessionExpired()
 		message := result.ErrorMessage()
 		if !expired {
 			message = refusedCredentialMessage(message, baseURL)
 		}
 		return sessionProbe{accepted: false, message: message, expired: expired}, true, nil
 	}
-	return sessionProbe{accepted: true, expiresAt: result.SessionExpiresAt()}, true, nil
+	probe := sessionProbe{accepted: true, expiresAt: result.SessionExpiresAt()}
+	var profile accountProfile
+	if result.Decode(&profile) == nil {
+		probe.profile = &profile
+	}
+	return probe, true, nil
+}
+
+func applySessionProbe(status map[string]any, probe sessionProbe, known bool) {
+	if !known {
+		return
+	}
+	if !probe.accepted {
+		status["authenticated"] = false
+		status["authError"] = probe.message
+		if probe.expired {
+			status["sessionExpired"] = true
+		}
+	} else if !probe.expiresAt.IsZero() {
+		status["sessionExpiresAt"] = probe.expiresAt.UTC().Format(time.RFC3339)
+	}
 }
 
 /*
@@ -510,7 +529,7 @@ func fetchAccountProfile(cfg *config.Config) (*accountProfile, error) {
 		return nil, nil
 	}
 	var profile accountProfile
-	if err := statusGetJSON(cfg, "/"+url.PathEscape(aid)+"/account/profile", &profile); err != nil {
+	if err := statusGetJSON(cfg, "", "/"+url.PathEscape(aid)+"/account/profile", &profile); err != nil {
 		return nil, err
 	}
 	return &profile, nil
@@ -524,7 +543,7 @@ type statusClusterRow struct {
 }
 
 // fetchClusters lists the account's clusters (cid + name only).
-func fetchClusters(cfg *config.Config) ([]statusClusterRow, error) {
+func fetchClusters(cfg *config.Config, token string) ([]statusClusterRow, error) {
 	aid := cfg.GetAccountID()
 	if aid == "" {
 		return nil, fmt.Errorf("no account id configured")
@@ -532,7 +551,7 @@ func fetchClusters(cfg *config.Config) ([]statusClusterRow, error) {
 	var envelope struct {
 		Clusters []statusClusterRow `json:"clusters"`
 	}
-	if err := statusGetJSON(cfg, "/"+url.PathEscape(aid)+"/clusters", &envelope); err != nil {
+	if err := statusGetJSON(cfg, token, "/"+url.PathEscape(aid)+"/clusters", &envelope); err != nil {
 		return nil, err
 	}
 	return envelope.Clusters, nil

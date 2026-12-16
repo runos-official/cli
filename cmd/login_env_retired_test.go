@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"strings"
@@ -49,17 +50,31 @@ func signedInOnBeta() *config.Config {
 func stubEndedSignIns(t *testing.T) *int {
 	t.Helper()
 	ended := 0
-	previous := endStoredRoidSignIn
-	endStoredRoidSignIn = func(*cobra.Command, *config.Config) { ended++ }
-	t.Cleanup(func() { endStoredRoidSignIn = previous })
+	previous := prepareRetiredRoidSignIn
+	prepareRetiredRoidSignIn = func(context.Context, *config.Config) (finishRetirement, error) {
+		return func(_ context.Context, complete func(func() error) error) error {
+			ended++
+			return complete(func() error { return nil })
+		}, nil
+	}
+	t.Cleanup(func() { prepareRetiredRoidSignIn = previous })
 	return &ended
 }
 
-func runMove(cfg *config.Config, report signInReporter) (string, bool) {
+func runMove(t *testing.T, cfg *config.Config, report signInReporter) (string, bool) {
+	t.Helper()
+	if !config.Exists() {
+		if err := cfg.Save(); err != nil {
+			t.Fatal(err)
+		}
+	}
 	cmd := &cobra.Command{}
 	var stderr bytes.Buffer
 	cmd.SetErr(&stderr)
-	moved := moveOffRetiredEnvironment(cmd, cfg, report)
+	moved, err := moveOffRetiredEnvironment(cmd, cfg, report)
+	if err != nil {
+		stderr.WriteString(err.Error())
+	}
 	return stderr.String(), moved
 }
 
@@ -69,7 +84,7 @@ func TestABetaEnvironmentMovesToTheCDNDefaultAndEndsTheBetaSession(t *testing.T)
 	ended := stubEndedSignIns(t)
 	cfg := signedInOnBeta()
 
-	stderr, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}})
+	stderr, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}})
 
 	if !moved {
 		t.Fatal("a beta config was not moved")
@@ -102,7 +117,7 @@ func TestBetaURLsWithoutTheLabelMoveToo(t *testing.T) {
 	cfg := signedInOnBeta()
 	cfg.Env, cfg.EnvAPIURL = "", ""
 
-	if _, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}}); !moved || cfg.Env != "prod" || cfg.RefreshToken != "" {
+	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); !moved || cfg.Env != "prod" || cfg.RefreshToken != "" {
 		t.Fatalf("moved=%v cfg=%+v", moved, cfg)
 	}
 }
@@ -112,9 +127,9 @@ func TestACustomEnvironmentIsNeverMoved(t *testing.T) {
 	stubIssuerConfig(t, retiredCDN(), nil)
 	ended := stubEndedSignIns(t)
 	cfg := signedInOnBeta()
-	cfg.SetAPIURL("http://localhost:3025") // a hand-set URL that is not the beta entry
+	cfg.SetAPIURL("http://localhost:3025", nil) // a hand-set URL that is not the beta entry
 
-	stderr, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}})
+	stderr, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}})
 
 	if moved || stderr != "" || *ended != 0 || cfg.ConductorURL != "http://localhost:3025" || cfg.RefreshToken != "refresh-1" {
 		t.Fatalf("moved=%v stderr=%q ended=%d cfg=%+v, want custom left alone", moved, stderr, *ended, cfg)
@@ -127,7 +142,7 @@ func TestAnAPIURLOverrideKeepsABetaConfigAsItIs(t *testing.T) {
 	calls := stubIssuerConfig(t, retiredCDN(), nil)
 	cfg := signedInOnBeta()
 
-	if _, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}}); moved || *calls != 0 || cfg.Env != "beta" {
+	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); moved || *calls != 0 || cfg.Env != "beta" {
 		t.Fatalf("moved=%v fetches=%d env=%q", moved, *calls, cfg.Env)
 	}
 }
@@ -138,7 +153,7 @@ func TestAnUnreadableCDNChangesNothing(t *testing.T) {
 	ended := stubEndedSignIns(t)
 	cfg := signedInOnBeta()
 
-	stderr, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}})
+	stderr, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}})
 
 	if moved || stderr != "" || *ended != 0 || cfg.Env != "beta" || cfg.RefreshToken != "refresh-1" || cfg.Roid == nil {
 		t.Fatalf("moved=%v stderr=%q ended=%d cfg=%+v", moved, stderr, *ended, cfg)
@@ -152,7 +167,7 @@ func TestAConfigOnTheDefaultEnvironmentNeverAsksTheCDN(t *testing.T) {
 	cfg.ApplyEnvironment("prod", "https://console.example.com", "https://api.example.com")
 	cfg.AuthIssuer = refreshIssuer
 
-	if _, moved := runMove(cfg, textSignIn{out: &bytes.Buffer{}}); moved || *calls != 0 {
+	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); moved || *calls != 0 {
 		t.Fatalf("moved=%v fetches=%d", moved, *calls)
 	}
 }
@@ -167,8 +182,8 @@ func TestTheSessionNoticeAppearsOnce(t *testing.T) {
 	var stdout bytes.Buffer
 	report := &jsonSignIn{out: &stdout}
 
-	first, _ := runMove(cfg, report)
-	second, moved := runMove(cfg, report)
+	first, _ := runMove(t, cfg, report)
+	second, moved := runMove(t, cfg, report)
 
 	if strings.Count(first, "\n") != 1 || second != "" || moved {
 		t.Fatalf("first=%q second=%q moved=%v", first, second, moved)
@@ -188,25 +203,34 @@ func TestTheNoticeComesBeforeTheRevokeAndASlowRevokeDoesNotStallLogin(t *testing
 	release := make(chan struct{})
 	t.Cleanup(func() { close(release) })
 	shown := make(chan string, 1)
-	previous := endStoredRoidSignIn
+	previous := prepareRetiredRoidSignIn
 	previousWait := endSignInWait
 	endSignInWait = 50 * time.Millisecond
 	cmd := &cobra.Command{}
 	var stderr safeBuffer
 	cmd.SetErr(&stderr)
-	endStoredRoidSignIn = func(*cobra.Command, *config.Config) {
-		shown <- stderr.String()
-		<-release // the retired host never answers
+	prepareRetiredRoidSignIn = func(context.Context, *config.Config) (finishRetirement, error) {
+		return func(context.Context, func(func() error) error) error {
+			shown <- stderr.String()
+			<-release // the retired host never answers
+			return nil
+		}, nil
 	}
-	t.Cleanup(func() { endStoredRoidSignIn = previous; endSignInWait = previousWait })
+	t.Cleanup(func() { prepareRetiredRoidSignIn = previous; endSignInWait = previousWait })
 	cfg := signedInOnBeta()
+	if err := cfg.Save(); err != nil {
+		t.Fatal(err)
+	}
 
-	returned := make(chan bool, 1)
-	go func() { returned <- moveOffRetiredEnvironment(cmd, cfg, textSignIn{out: io.Discard}) }()
+	returned := make(chan error, 1)
+	go func() {
+		_, err := moveOffRetiredEnvironment(cmd, cfg, textSignIn{out: io.Discard})
+		returned <- err
+	}()
 	select {
-	case moved := <-returned:
-		if !moved {
-			t.Fatal("not moved")
+	case err := <-returned:
+		if err == nil || !strings.Contains(err.Error(), "Run 'runos login' again to retry") || strings.Contains(err.Error(), "runos logout") {
+			t.Fatalf("pending cleanup returned %v, want retry instructions", err)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the sign-in is still waiting for the revoke after 2s; the wait must be bounded")
@@ -218,6 +242,10 @@ func TestTheNoticeComesBeforeTheRevokeAndASlowRevokeDoesNotStallLogin(t *testing
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("the revoke never started")
+	}
+	saved, err := config.Load()
+	if err != nil || saved.Env != "prod" || saved.Roid == nil || saved.Roid.Issuer != "https://id.beta.example.com" {
+		t.Fatalf("timed-out cleanup lost the sign-in reference: %v", err)
 	}
 }
 

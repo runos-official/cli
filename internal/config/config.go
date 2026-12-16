@@ -2,7 +2,9 @@
 package config
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,8 +12,6 @@ import (
 	"path/filepath"
 	"sort"
 	"time"
-
-	"github.com/runos-official/cli/internal/securestore"
 )
 
 const (
@@ -73,14 +73,20 @@ type Config struct {
 	// compares it against ConductorURL, so an api-url set by hand cannot
 	// leave the `env` label naming an environment the CLI no longer talks
 	// to (B3). Empty on a config written before this field existed.
-	EnvAPIURL        string          `json:"env_api_url,omitempty"`
-	AccountID        string          `json:"account_id,omitempty"`
-	DefaultClusterID string          `json:"default_cluster_id,omitempty"`
-	RefreshToken     string          `json:"refresh_token,omitempty"`
-	APIKey           string          `json:"api_key,omitempty"` // stored secret credential (a Personal Access Token or an Account API Key); set by `runos login --api-key`, takes precedence over Firebase, overridden by the RUNOS_API_KEY env var
-	Firebase         *FirebaseConfig `json:"firebase,omitempty"`
-	SignedInAt       string          `json:"signed_in_at,omitempty"` // RFC3339 timestamp of login
-	KnownAccounts    []KnownAccount  `json:"known_accounts,omitempty"`
+	EnvAPIURL string `json:"env_api_url,omitempty"`
+	// EnvConsoleURL, EnvAuthIssuer and AuthIssuerExplicit are the preset provenance (FCR 3277): what
+	// the named environment wrote, and whether the issuer is the person's own choice. See
+	// env_provenance.go.
+	EnvConsoleURL      string          `json:"env_console_url,omitempty"`
+	EnvAuthIssuer      string          `json:"env_auth_issuer,omitempty"`
+	AuthIssuerExplicit bool            `json:"auth_issuer_explicit,omitempty"`
+	AccountID          string          `json:"account_id,omitempty"`
+	DefaultClusterID   string          `json:"default_cluster_id,omitempty"`
+	RefreshToken       string          `json:"refresh_token,omitempty"`
+	APIKey             string          `json:"api_key,omitempty"` // stored secret credential (a Personal Access Token or an Account API Key); set by `runos login --api-key`, takes precedence over Firebase, overridden by the RUNOS_API_KEY env var
+	Firebase           *FirebaseConfig `json:"firebase,omitempty"`
+	SignedInAt         string          `json:"signed_in_at,omitempty"` // RFC3339 timestamp of login
+	KnownAccounts      []KnownAccount  `json:"known_accounts,omitempty"`
 	// AuthIssuer is the roid issuer the environment signs in through.
 	// Empty means Firebase. Environment state: logout keeps it.
 	AuthIssuer string      `json:"auth_issuer,omitempty"`
@@ -237,6 +243,10 @@ func LoadLocal() (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
+	return loadLocal(path)
+}
+
+func loadLocal(path string) (*Config, error) {
 	data, err := os.ReadFile(path)
 	if os.IsNotExist(err) {
 		return nil, ErrConfigNotFound
@@ -316,32 +326,6 @@ func (c *Config) GetAccountID() string {
 	return c.AccountID
 }
 
-// Save writes the config to disk, creating the config directory if needed. The file holds the
-// sign-in, so Save replaces it in one rename (FCR 1576): an interrupted write leaves the old file
-// whole, and the mode ends 0600 even when the old file was looser.
-func (c *Config) Save() error {
-	dir, err := Dir()
-	if err != nil {
-		return err
-	}
-
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return err
-	}
-
-	path, err := configPath()
-	if err != nil {
-		return err
-	}
-
-	data, err := json.MarshalIndent(c, "", "  ")
-	if err != nil {
-		return err
-	}
-
-	return securestore.WriteFileAtomic(path, data, 0600)
-}
-
 // GetConsoleURL returns the console URL, preferring the CONSOLE_URL environment variable.
 func (c *Config) GetConsoleURL() string {
 	if envURL := os.Getenv("CONSOLE_URL"); envURL != "" {
@@ -390,12 +374,24 @@ func FetchRemoteConfig() (*RemoteConfig, error) {
 	return FetchRemoteConfigWithin(10 * time.Second)
 }
 
-// FetchRemoteConfigWithin is FetchRemoteConfig with the caller's deadline, for a fetch that
-// must not hold up what the person asked for.
+// FetchRemoteConfigWithin reads the CDN catalog with the given request timeout.
 func FetchRemoteConfigWithin(timeout time.Duration) (*RemoteConfig, error) {
-	client := &http.Client{Timeout: timeout} // no CLI user agent: the CDN, not conductor
+	if timeout <= 0 {
+		return FetchRemoteConfigContext(context.Background())
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	return FetchRemoteConfigContext(ctx)
+}
 
-	resp, err := client.Get(remoteConfigURL)
+// FetchRemoteConfigContext reads the CDN catalog with the caller's cancellation and deadline.
+func FetchRemoteConfigContext(ctx context.Context) (*RemoteConfig, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, remoteConfigURL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("failed to prepare the catalog request: %w", err)
+	}
+	client := &http.Client{} // no CLI user agent: the CDN, not conductor
+	resp, err := client.Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("failed to fetch remote config: %w", err)
 	}
@@ -418,14 +414,30 @@ func FetchRemoteConfigWithin(timeout time.Duration) (*RemoteConfig, error) {
 	return &rc, nil
 }
 
-// InitFromRemote fetches the remote config and applies the default environment.
+// InitFromRemote initializes a missing local config from the remote default environment.
 func InitFromRemote() (*Config, error) {
 	rc, err := FetchRemoteConfig()
 	if err != nil {
 		return nil, err
 	}
 
-	return applyRemoteEnv(rc, rc.Default)
+	path, unlock, err := lockConfig()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	cfg, err := loadLocal(path)
+	if !errors.Is(err, ErrConfigNotFound) {
+		return cfg, err
+	}
+	cfg = &Config{}
+	if err := configureRemoteEnv(cfg, rc, rc.Default); err != nil {
+		return nil, err
+	}
+	if err := cfg.saveLocked(path); err != nil {
+		return nil, fmt.Errorf("failed to save config: %w", err)
+	}
+	return cfg, nil
 }
 
 // InitFromRemoteEnv fetches the remote config and applies the named environment.
@@ -444,6 +456,21 @@ var authNoticeWriter io.Writer = os.Stderr
 
 // applyRemoteEnv creates or updates the local config from a remote environment entry.
 func applyRemoteEnv(rc *RemoteConfig, envName string) (*Config, error) {
+	// Load existing config to preserve auth state when switching environments.
+	cfg, _ := Load()
+	if cfg == nil {
+		cfg = &Config{}
+	}
+	if err := configureRemoteEnv(cfg, rc, envName); err != nil {
+		return nil, err
+	}
+	if err := cfg.Save(); err != nil {
+		return nil, fmt.Errorf("failed to save config: %w", err)
+	}
+	return cfg, nil
+}
+
+func configureRemoteEnv(cfg *Config, rc *RemoteConfig, envName string) error {
 	env, ok := rc.Environments[envName]
 	if !ok {
 		// List available environments in error message
@@ -452,23 +479,11 @@ func applyRemoteEnv(rc *RemoteConfig, envName string) (*Config, error) {
 			available = append(available, k)
 		}
 		sort.Strings(available)
-		return nil, fmt.Errorf("unknown environment: %s (available: %v)", envName, available)
+		return fmt.Errorf("unknown environment: %s (available: %v)", envName, available)
 	}
-
-	// Load existing config to preserve auth state when switching environments
-	cfg, _ := Load()
-	if cfg == nil {
-		cfg = &Config{}
-	}
-
 	cfg.ApplyEnvironment(envName, env.Domains.Console, env.Domains.APIURL())
 	if err := cfg.ApplyEnvironmentAuth(env.Auth); err != nil {
 		fmt.Fprintf(authNoticeWriter, "Note: the %s environment names an identity-service issuer this CLI will not use (%v). Signing in through Firebase.\n", envName, err)
 	}
-
-	if err := cfg.Save(); err != nil {
-		return nil, fmt.Errorf("failed to save config: %w", err)
-	}
-
-	return cfg, nil
+	return nil
 }

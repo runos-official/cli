@@ -20,24 +20,28 @@ import "os"
 // by hand.
 const EnvCustom = "custom"
 
-// GetEnv returns the environment label that matches the URLs actually in
-// force, rather than the last one `config env` stamped in.
+// GetEnv returns the environment label that matches the URLs and issuer actually in force,
+// rather than the last one `config env` stamped in.
 //
-// Three ways the label stops being true, all caught here:
+// The label stops being true when:
 //
-//   - RUNOS_API_URL overrides the stored URL for this process,
-//   - the stored URL is not the one the environment wrote (EnvAPIURL),
+//   - RUNOS_API_URL or CONSOLE_URL overrides the stored URL for this process,
+//   - a stored URL is not the one the environment wrote (EnvAPIURL, EnvConsoleURL),
+//   - the issuer is not the one the environment wrote (EnvAuthIssuer), or the person chose one
+//     that differs from it,
 //   - no environment was ever applied.
 //
-// One case it cannot judge: a config written before EnvAPIURL was
-// recorded has nothing to compare against, so the stored label is
-// reported as-is. The next `config env <name>` or `config set api-url`
-// records the pair and the check becomes exact.
+// One case it cannot judge: a config written before the provenance fields were recorded has
+// nothing to compare against, so the stored label is reported as-is. The next `config env <name>`
+// or URL setter records them and the check becomes exact.
 func (c *Config) GetEnv() string {
 	if c == nil {
 		return ""
 	}
 	if envURL := os.Getenv("RUNOS_API_URL"); envURL != "" && envURL != c.ConductorURL {
+		return EnvCustom
+	}
+	if envURL := os.Getenv("CONSOLE_URL"); envURL != "" && envURL != c.ConsoleURL {
 		return EnvCustom
 	}
 	if c.Env == "" {
@@ -46,24 +50,13 @@ func (c *Config) GetEnv() string {
 	if c.EnvAPIURL != "" && c.EnvAPIURL != c.ConductorURL {
 		return EnvCustom
 	}
-	return c.Env
-}
-
-// SetAPIURL records a new API URL, keeping the environment label ONLY
-// when the URL is still the one that environment wrote. Callers use this
-// instead of assigning ConductorURL directly, so the label cannot be left
-// describing an environment the CLI no longer talks to.
-//
-// The comparison is against EnvAPIURL rather than the current
-// ConductorURL, which is what heals a config written before EnvAPIURL
-// existed: there the CLI has no evidence the label holds, so any
-// `config set api-url` on it reports `custom` from then on.
-func (c *Config) SetAPIURL(url string) {
-	if url != c.EnvAPIURL {
-		c.Env = EnvCustom
-		c.EnvAPIURL = ""
+	if c.EnvConsoleURL != "" && c.EnvConsoleURL != c.ConsoleURL {
+		return EnvCustom
 	}
-	c.ConductorURL = url
+	if c.issuerDiffersFromPreset() {
+		return EnvCustom
+	}
+	return c.Env
 }
 
 // ApplyEnvironment records the URLs a named environment wrote, so a
@@ -73,4 +66,5 @@ func (c *Config) ApplyEnvironment(name, consoleURL, apiURL string) {
 	c.ConsoleURL = consoleURL
 	c.ConductorURL = apiURL
 	c.EnvAPIURL = apiURL
+	c.EnvConsoleURL = consoleURL
 }
