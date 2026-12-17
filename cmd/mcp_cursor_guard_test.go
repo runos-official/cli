@@ -41,7 +41,7 @@ var cursorGuardCases = []cursorGuardCase{
 	},
 	{
 		name:       "the sensitive-read server is asked about",
-		payload:    `{"mcp_server_name":"runos-sensitive-read","tool_name":"clusters_kubeconfig","tool_input":{}}`,
+		payload:    `{"mcp_server_name":"runos-sensitive-read","tool_name":"services_postgresql_credentials","tool_input":{}}`,
 		permission: "ask",
 	},
 	{

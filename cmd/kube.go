@@ -14,15 +14,22 @@ import (
 	"github.com/spf13/cobra"
 )
 
+// kubeAccessScope says what a personal credential reaches. Roid and the
+// applier decide the real scope; this text only states it, once, for the help
+// and the success output.
+const kubeAccessScope = "Your access covers the namespaces that an account administrator labelled runos.com/roid-access=true. Cluster-scoped reads, such as listing nodes or namespaces, are not part of it."
+
 var kubeCmd = &cobra.Command{
 	Use:   "kube",
 	Short: "Use kubectl with your own RunOS identity",
-	Long: `Use kubectl on a RunOS cluster as yourself, with the role RunOS gave you,
-instead of with the cluster admin kubeconfig.
+	Long: `Use kubectl on a RunOS cluster as yourself, with the role RunOS gave you.
+RunOS no longer hands out a cluster's admin kubeconfig.
 
 'runos kube access' adds a cluster to your kubeconfig. The entry holds no
 secret: each time kubectl needs a credential it asks the RunOS CLI, which asks
-the identity service for a short token (5 to 15 minutes) for your sign-in.`,
+the identity service for a short token (5 to 15 minutes) for your sign-in.
+
+` + kubeAccessScope,
 }
 
 var kubeAccessCmd = &cobra.Command{
@@ -31,6 +38,8 @@ var kubeAccessCmd = &cobra.Command{
 	Long: `Add a cluster, a user and a context to your kubeconfig. The user runs
 'runos kube credential', so kubectl gets a short token for you from the RunOS
 identity service each time it needs one. The kubeconfig holds no token.
+
+` + kubeAccessScope + `
 
 Other entries in the file stay as they are. An entry with the same name is
 replaced. The current context changes only if the file has none, or with
@@ -47,7 +56,7 @@ A personal access token or API key does not work for Kubernetes access.
 Examples:
   runos kube access --cluster mycluster
   runos kube access --cluster mycluster --server https://203.0.113.10:6443 --ca-file ca.crt
-  kubectl --context runos-mycluster get namespaces`,
+  kubectl --context runos-mycluster get pods --namespace my-namespace`,
 	Args: cobra.NoArgs,
 	RunE: runKubeAccessCmd,
 }
@@ -151,7 +160,8 @@ func runKubeAccess(w io.Writer, o kubeAccessOptions) error {
 		return err
 	}
 	fmt.Fprintf(w, "Added context %q to %s.\n", o.Name, path)
-	fmt.Fprintf(w, "Sign in with 'runos login' if you have not, then try:\n  kubectl --context %s get namespaces\n", o.Name)
+	fmt.Fprintln(w, kubeAccessScope)
+	fmt.Fprintf(w, "Sign in with 'runos login' if you have not, then try:\n  kubectl --context %s get pods --namespace <namespace>\n", o.Name)
 	return nil
 }
 

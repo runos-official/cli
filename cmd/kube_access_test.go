@@ -94,7 +94,7 @@ func TestKubeAccessRefusesBadInputWithoutWriting(t *testing.T) {
 	}
 }
 
-func TestKubeAccessIsAHandWrittenCommandBesideClustersKubeconfig(t *testing.T) {
+func TestKubeAccessIsAHandWrittenCommandUnderKube(t *testing.T) {
 	if kubeAccessCmd.Hidden {
 		t.Error("kube access is the command people run")
 	}
@@ -214,6 +214,60 @@ func TestKubeAccessMapsConductorRefusalsToPlainMessagesAndWritesNothing(t *testi
 			}
 			if _, serr := os.Stat(o.Kubeconfig); serr == nil {
 				t.Error("a kubeconfig was written")
+			}
+		})
+	}
+}
+
+func TestKubeAccessOutputSuggestsANamespacedCommand(t *testing.T) {
+	cases := []struct{ name, ctx string }{
+		{"default name", "runos-cl-1"},
+		{"name flag", "my-ctx"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			o := baseAccess(t)
+			if c.name == "name flag" {
+				o.Name = c.ctx
+			}
+			var out bytes.Buffer
+			if err := runKubeAccess(&out, o); err != nil {
+				t.Fatal(err)
+			}
+			for _, want := range []string{
+				"Added context \"" + c.ctx + "\"",
+				"kubectl --context " + c.ctx + " get pods --namespace",
+				"runos.com/roid-access=true",
+			} {
+				if !strings.Contains(out.String(), want) {
+					t.Errorf("output lacks %q:\n%s", want, out.String())
+				}
+			}
+			if strings.Contains(out.String(), "get namespaces") {
+				t.Errorf("output suggests a cluster-scoped read:\n%s", out.String())
+			}
+		})
+	}
+}
+
+func TestKubeHelpStatesTheScopeAndTheEndOfTheAdminKubeconfig(t *testing.T) {
+	cases := []struct {
+		name string
+		long string
+		want []string
+	}{
+		{"kube", kubeCmd.Long, []string{"runos.com/roid-access=true", "no longer", "admin kubeconfig"}},
+		{"kube access", kubeAccessCmd.Long, []string{"runos.com/roid-access=true", "runos login", "personal access token"}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			for _, want := range c.want {
+				if !strings.Contains(c.long, want) {
+					t.Errorf("help lacks %q:\n%s", want, c.long)
+				}
+			}
+			if strings.Contains(c.long, "get namespaces") {
+				t.Errorf("help suggests a cluster-scoped read:\n%s", c.long)
 			}
 		})
 	}
