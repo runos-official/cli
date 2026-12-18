@@ -1,6 +1,6 @@
 # Changelog
 
-## v1.26.1
+## v1.27.0
 
 ### Changed
 
