@@ -84,7 +84,7 @@ func runMatrixDeploy(t *testing.T, w *stateWorld, yaml string, flags map[string]
 	out := "== error ==\n" + errText + "\n== stdout ==\n" + stdout + "== stderr ==\n" + strings.Join(kept, "")
 	out = strings.ReplaceAll(out, dir, "<DIR>")
 	out = strings.ReplaceAll(out, srv.URL, "<URL>")
-	return matrixRun{requests: w.requests(), out: out}
+	return matrixRun{requests: w.requests(), out: normaliseArchiveSize(out)}
 }
 
 const (
@@ -256,5 +256,20 @@ func TestRetiredScopedFlag_HiddenAndAccepted(t *testing.T) {
 				t.Errorf("%s help still lists the retired flag:\n%s", c.name, help)
 			}
 		})
+	}
+}
+
+// TestMatrixOutputIgnoresArchiveSize: the tarball carries file times, so
+// two runs a second apart compress to sizes one byte apart (release gate of
+// v1.27.0-rc.1: 146 against 145). The size says nothing about the retired
+// flag, so the matrix compares output with the size masked.
+func TestMatrixOutputIgnoresArchiveSize(t *testing.T) {
+	a := normaliseArchiveSize("Creating archive...\nArchive size: 146 bytes\nUploading archive...\n")
+	b := normaliseArchiveSize("Creating archive...\nArchive size: 145 bytes\nUploading archive...\n")
+	if a != b {
+		t.Fatalf("outputs that differ only in archive size compare unequal:\n%s\n---\n%s", a, b)
+	}
+	if !strings.Contains(a, "Archive size: <SIZE> bytes") {
+		t.Fatalf("archive size line not masked: %q", a)
 	}
 }
