@@ -22,6 +22,7 @@
 - The confirmation of a revoke or a delete no longer repeats a RunOS secret that was given in place of the public id. It asks for the id.
 - `runos config env` no longer brings back an earlier sign-in when another command signs in at the same moment.
 - The guard that keeps a credential out of the output of the key commands now also covers a field with an empty name.
+- A refused credential that expired now shows when it expired.
 
 ## v1.27.0
 
