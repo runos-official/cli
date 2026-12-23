@@ -10,6 +10,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"strings"
+
+	"github.com/runos-official/cli/internal/config"
 )
 
 // Session is what the control plane returns from POST /:aid/:cid/sessions.
@@ -69,6 +71,9 @@ func ParseSession(body []byte) (*Session, error) {
 	// rather than after a customer's log has it.
 	if strings.Contains(s.URL, s.Pass) {
 		return nil, fmt.Errorf("the session address contains the pass, which must never travel in a URL")
+	}
+	if err := config.ValidateSessionURL(s.URL); err != nil {
+		return nil, err
 	}
 	return &s, nil
 }

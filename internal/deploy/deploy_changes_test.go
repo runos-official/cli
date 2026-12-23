@@ -231,3 +231,33 @@ func TestExplainAppPrepareRefusalOtherRefusalsStayAsTheyWere(t *testing.T) {
 		}
 	}
 }
+
+// FCR 2924: the server lists these fields because the request holds them, not because they differ.
+func TestThePlanListsWhatTheRequestSetsApartFromTheChanges(t *testing.T) {
+	config := func(target, change string) Change {
+		return Change{Kind: "config", Target: target, Change: change, Decision: "permit"}
+	}
+	var b bytes.Buffer
+	WriteDecision(&b, &DeployDecision{Decision: "permit", Changes: []Change{
+		config("replicas", "update"), config("healthCheckPath", "remove"),
+		config("customEnvVars", "update"), config("customSecretEnvVars", "update"),
+		config("buildArgs", "update"), config("secretFiles", "update"), config("secretFiles", "remove"),
+	}})
+	changes, requestSet, ok := strings.Cut(b.String(), requestSetHeading)
+	if !ok || strings.Contains(requestSetHeading, "runos.yaml") {
+		t.Fatalf("heading %q in:\n%s", requestSetHeading, b.String())
+	}
+	for target, verbs := range map[string][]string{"replicas": {"update"}, "healthCheckPath": {"remove"}} {
+		if !strings.Contains(changes, target) || strings.Contains(requestSet, target) || !strings.Contains(changes, verbs[0]) {
+			t.Errorf("%s is not a detected change:\n%s", target, b.String())
+		}
+	}
+	for _, target := range []string{"customEnvVars", "customSecretEnvVars", "buildArgs", "secretFiles"} {
+		if strings.Contains(changes, target) || !strings.Contains(requestSet, target) {
+			t.Errorf("%s is not listed as set by the request:\n%s", target, b.String())
+		}
+	}
+	if strings.Count(requestSet, " set ") != 4 || strings.Count(requestSet, " clear ") != 1 {
+		t.Errorf("want four sets and one clear:\n%s", requestSet)
+	}
+}

@@ -195,6 +195,15 @@ func (c *Config) ActivateStoredAccount(accountID, usedAt string) bool {
 	return false
 }
 
+// ActivateAccount makes accountID the active account of a sign-in that is not bound to one account,
+// which is the sign-in through the RunOS identity service. It keeps the sign-in, and drops the
+// default cluster on a real change, as ActivateStoredAccount does.
+func (c *Config) ActivateAccount(accountID, usedAt string) {
+	c.forgetDefaultClusterOnAccountChange(accountID)
+	c.AccountID = accountID
+	c.RememberAccount(accountID, usedAt)
+}
+
 // HasStoredCredential reports whether switching to an account could skip the
 // browser. Present so a caller can say so before trying, rather than after.
 func (c *Config) HasStoredCredential(accountID string) bool {

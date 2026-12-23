@@ -137,7 +137,8 @@ dnsprobe:
 # Usage: make release VERSION=v1.7.0   (add CHECK=1 to run gates only, no push)
 .PHONY: release
 release:
-	@test -n "$(VERSION)" || { echo "$(RED)set VERSION, e.g. make release VERSION=v1.7.0$(NC)"; exit 1; }
+	@printf '%s\n' '$(VERSION)' | grep -Eq '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$$' || \
+		{ echo "$(RED)set VERSION to a version, e.g. make release VERSION=v1.7.0$(NC)"; exit 1; }
 	@scripts/release.sh $(VERSION) $(if $(CHECK),--check,)
 
 .PHONY: version

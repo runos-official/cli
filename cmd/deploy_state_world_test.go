@@ -98,6 +98,10 @@ type stateWorld struct {
 	// refusedBody answers a preparation request without decideOnly
 	// with a 403 and this body; nil answers 200 with a job.
 	refusedBody []byte
+	// onPrepare runs before the answer to a preparation request, with the
+	// directory of the deploy.
+	onPrepare func(dir string)
+	dir       string
 }
 
 // newStateWorld returns the world the golden tests use: one CLI app with
@@ -359,6 +363,9 @@ func (w *stateWorld) serve() *httptest.Server {
 			if w.decideBody != nil && strings.Contains(string(body), `"decideOnly":true`) {
 				rw.Write(w.decideBody)
 				return
+			}
+			if w.onPrepare != nil {
+				w.onPrepare(w.dir)
 			}
 			if w.refusedBody != nil {
 				rw.WriteHeader(http.StatusForbidden)

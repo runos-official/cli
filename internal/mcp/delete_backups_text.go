@@ -11,7 +11,7 @@ import (
 
 // What the MCP server does with the input deleteBackups, said after the manifest text, which
 // describes the API request and belongs to Conductor.
-const mcpDeletesBackupsText = "The text above describes the API request. With deleteBackups=true and confirm=true this tool sends the second step itself: it deletes the backup files of each backup owner, permanently. Do not send the backup delete again."
+const mcpDeletesBackupsText = "The text above describes the API request. With deleteBackups=true and confirm=true this tool sends the second step itself: it deletes the backup files of each backup owner, permanently. Do not send a backup delete again that the tool sent: the result names each one."
 
 // mcpDeletesBackupsAfterJobText is added for a delete that answers a job. The minutes are
 // those of backupWaitLimit, which is read here before any test can shorten it.

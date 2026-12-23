@@ -69,6 +69,33 @@ func TestAnAcceptedDeployWritesTheMergedEnvFile(t *testing.T) {
 	}
 }
 
+// The write waits for the server, and the question of the deploy waits for
+// the user. An env file that the user saves in that time must stay.
+func TestAnEditDuringTheDeployStays(t *testing.T) {
+	const edit = "# edited\nLOG_LEVEL=error\nMINE=1\n"
+	for name, before := range map[string]map[string]string{"the file existed": commentedEnv, "the file is new": nil} {
+		t.Run(name, func(t *testing.T) {
+			w := newStateWorld(t)
+			w.onPrepare = func(dir string) {
+				if err := os.WriteFile(filepath.Join(dir, commentedEnvName), []byte(edit), 0o600); err != nil {
+					t.Error(err)
+				}
+			}
+			run := runDeployInWorldWith(t, w, commentedYAML, before, map[string]string{"force": "true"})
+			if run.err != nil {
+				t.Fatalf("deploy: %v", run.err)
+			}
+			got, err := deploy.LoadEnvFile(filepath.Join(run.dir, commentedEnvName))
+			if err != nil || got["LOG_LEVEL"] != "error" || got["MINE"] != "1" {
+				t.Errorf("the edit is lost: %v, %v", got, err)
+			}
+			if !strings.Contains(run.stderr, commentedEnvName+" changed while this deploy ran") {
+				t.Errorf("stderr does not name the file:\n%s", run.stderr)
+			}
+		})
+	}
+}
+
 // The reported refusal: the user moved a name to requires.db.env and
 // deleted it from the plain file. The server's plain copy came back into
 // the file, and the claimed-names check then refused the deploy for it.
@@ -103,8 +130,9 @@ func TestTheServersPlainCopyOfAClaimedNameStaysOut(t *testing.T) {
 
 // Nothing in the help said that a deploy writes local files.
 func TestDeployHelpSaysWhichLocalFilesItWrites(t *testing.T) {
-	for _, want := range []string{"changes none of your files", "comments in them are not kept"} {
-		if !strings.Contains(deployCmd.Long, want) {
+	for _, want := range []string{"changes none of your files", "comments in them are not kept", "comments and the order of its keys are not kept"} {
+		// The help breaks its lines inside a sentence.
+		if !strings.Contains(strings.Join(strings.Fields(deployCmd.Long), " "), want) {
 			t.Errorf("the deploy help does not say %q", want)
 		}
 	}

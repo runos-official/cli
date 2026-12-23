@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	wantMCPDeletesBackups = "The text above describes the API request. With deleteBackups=true and confirm=true this tool sends the second step itself: it deletes the backup files of each backup owner, permanently. Do not send the backup delete again."
+	wantMCPDeletesBackups = "The text above describes the API request. With deleteBackups=true and confirm=true this tool sends the second step itself: it deletes the backup files of each backup owner, permanently. Do not send a backup delete again that the tool sent: the result names each one."
 
 	wantMCPAfterJob = "The tool waits for the delete job, for at most 10 minutes. If the wait ends before the job ends, the tool deletes no backup file, and the result says how to delete them. If the delete needs an approval, this call deletes no backup file: send the delete by owner yourself after the service is gone."
 )

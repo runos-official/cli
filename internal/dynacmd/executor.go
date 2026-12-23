@@ -217,6 +217,9 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 	if err != nil {
 		return wrapPreNetwork(fmt.Errorf("failed to collect input: %w", err))
 	}
+	if err := refuseSecretPositional(args, cmdDef, body); err != nil {
+		return wrapPreNetwork(err)
+	}
 
 	// The cluster is read after the input, because the -f body file can name it.
 	cid := resolveClusterTarget(cmd, cmdDef, args, body, cfg).id

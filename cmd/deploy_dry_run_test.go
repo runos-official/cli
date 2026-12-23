@@ -67,6 +67,7 @@ func runDeployInWorldWith(t *testing.T, w *stateWorld, yaml string, extra map[st
 	os.Unsetenv("RUNOS_SCOPED")
 	yamlPath := writeDeployFixture(t, yaml)
 	run := worldDeployRun{dir: filepath.Dir(yamlPath)}
+	w.dir = run.dir
 	for name, content := range extra {
 		if err := os.WriteFile(filepath.Join(run.dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)
@@ -511,5 +512,13 @@ func TestDeployHelpDocumentsDryRun(t *testing.T) {
 		if !strings.Contains(help, want) {
 			t.Errorf("deploy help lacks %q:\n%s", want, help)
 		}
+	}
+}
+
+// FCR 2925: the start of every command can write the command list of the CLI, also before a refusal.
+func TestTheDryRunHelpStatesTheRealScopeOfNoWrite(t *testing.T) {
+	text := strings.Join(strings.Fields(deployDryRunHelp), " ")
+	if strings.Contains(text, "writes no local file") || !strings.Contains(text, "writes no file of your project") {
+		t.Errorf("the help claims more than the dry run keeps:\n%s", deployDryRunHelp)
 	}
 }

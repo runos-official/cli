@@ -181,27 +181,43 @@ func TestMCPServiceDeleteWithBackupsWaitsAndRunsTheSecondStep(t *testing.T) {
 	}
 }
 
-// A wait that ends early is an error that names each deletion and the tools that follow and
-// read it. Every delete of the second step is still sent.
-func TestMCPDeleteWhoseWaitEndsEarlyNamesEachDeletion(t *testing.T) {
+// A wait that ends early is an error. It names the deletion that was sent, with the tools that
+// follow and read it, and the owners whose delete was not sent. No delete starts after the limit
+// (FCR 3313).
+func TestMCPDeleteWhoseWaitEndsEarlySendsNoFurtherDelete(t *testing.T) {
 	previous := backupWaitLimit
-	backupWaitLimit = time.Nanosecond
 	t.Cleanup(func() { backupWaitLimit = previous })
+	for _, tc := range []struct {
+		name     string
+		limit    time.Duration
+		triggers []string
+		want     []string
+	}{
+		{"before the first delete", time.Nanosecond, nil, []string{"cluster abc123 in integration intg1", "service postgresql-ab123 in integration intg1", "the wait ended before 2 of 2 backup deletes were sent"}},
+		{"during the follow of the first delete", 2 * time.Second, []string{"cluster_delete"}, []string{
+			"service postgresql-ab123 in integration intg1", "the wait ended before 1 of 2 backup deletes were sent, and 1 sent delete did not complete",
+			"tool jobs_follow with {\"job_id\":\"" + backupfixture.DeleteJobID,
+			"tool integrations_backup-deletions_show with {\"deletionId\":\"del-1\",\"integrationId\":\"intg1\"}"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			backupWaitLimit = tc.limit
+			c, e := newMCPBackupFixture(t)
+			c.On(http.MethodDelete, mcpClusterPath, http.StatusOK,
+				backupfixture.BackupOwnersResult(t, true, nil, backupfixture.ClusterOwner(), backupfixture.ServiceOwner()))
+			c.Accept("del-1", backupfixture.DeleteJobID)
+			c.Accept("del-2", backupfixture.SecondJobID)
+			c.Job(backupfixture.DeleteJobID, "running", "null")
+			c.Job(backupfixture.SecondJobID, "running", "null")
 
-	c, e := newMCPBackupFixture(t)
-	c.On(http.MethodDelete, mcpClusterPath, http.StatusOK,
-		backupfixture.BackupOwnersResult(t, true, nil, backupfixture.ClusterOwner(), backupfixture.ServiceOwner()))
-	c.Accept("del-1", backupfixture.DeleteJobID)
-	c.Accept("del-2", backupfixture.SecondJobID)
+			_, err := e.Execute(mcpClusterTool, map[string]any{"cid": "abc123", "deleteBackups": true, "confirm": true})
 
-	_, err := e.Execute(mcpClusterTool, map[string]any{"cid": "abc123", "deleteBackups": true, "confirm": true})
-
-	if err == nil {
-		t.Fatal("a wait that ends early is an error")
+			if err == nil {
+				t.Fatal("a wait that ends early is an error")
+			}
+			assertToolHolds(t, err.Error(), tc.want...)
+			assertSentTriggers(t, c, tc.triggers...)
+		})
 	}
-	assertToolHolds(t, err.Error(), "del-1", "del-2", "tool jobs_follow with {\"job_id\":\""+backupfixture.SecondJobID,
-		"tool integrations_backup-deletions_show with {\"deletionId\":\"del-2\",\"integrationId\":\"intg1\"}")
-	assertSentTriggers(t, c, "cluster_delete", "cluster_delete")
 }
 
 func TestMCPRefusedClusterDeleteSendsNoDeleteByOwner(t *testing.T) {

@@ -188,8 +188,12 @@ func switchWithStoredCredential(cmd *cobra.Command, cfg *config.Config, requeste
 	}
 
 	before := cfg.Clone()
+	now := time.Now().UTC().Format(time.RFC3339)
 	sharedActiveSession := shareActiveSessionWith(cfg, requestedAccountID)
-	if !cfg.ActivateStoredAccount(requestedAccountID, time.Now().UTC().Format(time.RFC3339)) {
+	if !sharedActiveSession && roidSignInOpens(cfg, requestedAccountID) {
+		cfg.ActivateAccount(requestedAccountID, now)
+		sharedActiveSession = true
+	} else if !cfg.ActivateStoredAccount(requestedAccountID, now) {
 		*cfg = before
 		return false, nil
 	}

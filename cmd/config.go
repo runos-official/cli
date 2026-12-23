@@ -202,7 +202,7 @@ func validateConfigSet(key, value string) error {
 		}
 		u, err := url.Parse(value)
 		if err != nil || u.Scheme == "" || u.Host == "" {
-			return fmt.Errorf("%s must be a valid URL with scheme and host (got %q)", key, value)
+			return fmt.Errorf("%s must be a valid URL with scheme and host (got %q)", key, config.PrintedAddress(value))
 		}
 		if u.Scheme != "http" && u.Scheme != "https" {
 			return fmt.Errorf("%s scheme must be http or https (got %q)", key, u.Scheme)
@@ -303,7 +303,11 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		return fmt.Errorf("failed to save config: %w", err)
 	}
 
-	fmt.Printf("Set %s = %s\n", key, value)
+	shown := value
+	if key == "console-url" || key == "api-url" {
+		shown = config.PrintedAddress(value)
+	}
+	fmt.Printf("Set %s = %s\n", key, shown)
 	if clearedIssuer != "" {
 		fmt.Print(clearedIssuerNotice(clearedIssuer))
 	}
@@ -331,8 +335,8 @@ func runConfigGet(cmd *cobra.Command, args []string) error {
 		"env":         cfg.GetEnv(),
 		"account-id":  cfg.AccountID,
 		"cid":         cfg.DefaultClusterID,
-		"console-url": cfg.GetConsoleURL(),
-		"api-url":     cfg.GetAPIURL(),
+		"console-url": config.PrintedAddress(cfg.GetConsoleURL()),
+		"api-url":     config.PrintedAddress(cfg.GetAPIURL()),
 		"auth-issuer": cfg.AuthIssuer,
 	}
 

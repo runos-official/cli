@@ -64,6 +64,10 @@ func (r BackupReporter) deleteOwners(ctx context.Context, list BackupOwnersList,
 	}
 	incomplete := 0
 	for i, entry := range list.BackupOwners {
+		// The wait of an MCP tool has a limit, and no permanent delete starts after it (FCR 3313).
+		if found && ctx.Err() != nil {
+			return r.stopLate(list.BackupOwners[i:], total, incomplete, owner)
+		}
 		fmt.Fprintf(r.Out, "\n[%d/%d] Backup files of %s %s in integration %s\n", i+1, len(list.BackupOwners),
 			output.Printable(entry.OwnerKind), output.Printable(entry.OwnerID), output.Printable(entry.IntegrationID))
 		sent := false
@@ -92,6 +96,16 @@ func (r BackupReporter) deleteOwners(ctx context.Context, list BackupOwnersList,
 			owner, incomplete, len(list.BackupOwners))
 	}
 	return nil
+}
+
+// stopLate reports the owners whose delete was not sent because the wait ended first. The printed
+// delete commands stay right: they delete the rest.
+func (r BackupReporter) stopLate(unsent []output.BackupOwner, total, incomplete int, owner string) error {
+	fmt.Fprint(r.Out, "\nThe wait of this delete ended. No further delete of backup files was sent.\n")
+	r.printUnsent(unsent)
+	fmt.Fprintln(r.Out, "To delete them, run the delete command of each of these owners above.")
+	return fmt.Errorf("the %s is deleted, but the wait ended before %d of %d backup deletes were sent%s; the files of those owners stay",
+		owner, len(unsent), total, sentIncomplete(incomplete))
 }
 
 // PrintOwners prints the second step of a service delete as commands, and sends nothing. A

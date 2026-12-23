@@ -9,6 +9,7 @@ import (
 
 	"github.com/runos-official/cli/internal/api"
 	"github.com/runos-official/cli/internal/apitimeout"
+	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/manifest"
 	"github.com/runos-official/cli/internal/roidapi"
@@ -45,14 +46,9 @@ var stepUpEligibleCommands = map[string]bool{
 // waiting (Client.WaitForStepUp) are the exact functions
 // internal/roidapi's own static access commands use.
 //
-// Returns handled=false when cmdDef is not step-up-eligible or the
-// refusal is not the step-up shape. That covers story 347 S3: a
-// machine credential's request to one of these human-only commands
-// gets the server's plain human-only refusal, never the step-up shape
-// (the manifest documents every one of these routes as human-only), so
-// this function never attempts the human challenge for it -- there is
-// nothing here that simulates a human; it only reacts to what the
-// server actually sent.
+// Returns handled=false when cmdDef is not step-up-eligible, when the
+// refusal is not the step-up shape, or when the request went out with a
+// secret credential (story 347 S3), whatever shape the refusal has.
 func (e *Executor) completeStepUpIfRequired(
 	cmdDef manifest.Command,
 	endpoint string,
@@ -64,6 +60,10 @@ func (e *Executor) completeStepUpIfRequired(
 	apiErr *APIError,
 ) (respBody []byte, respHeaders http.Header, err error, handled bool) {
 	if !stepUpEligibleCommands[cmdDef.Command] {
+		return nil, nil, nil, false
+	}
+	// No person stands behind a secret credential, so the server's refusal is the answer (FCR 2673).
+	if kind := auth.Kind(cfg); kind == auth.CredentialEnvKey || kind == auth.CredentialStoredKey {
 		return nil, nil, nil, false
 	}
 	refusal := roidapi.Refusal(&api.Result{StatusCode: apiErr.StatusCode, Body: apiErr.Body})

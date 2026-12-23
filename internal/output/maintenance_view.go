@@ -83,8 +83,9 @@ func (f *Formatter) formatMaintenanceView(data []byte, _ *manifest.Output) (bool
 //
 // DETECTION IS BY SHAPE, never by the command path, which copies the
 // teardown hook beside it. Two keys engage the hook: a top-level
-// `generatedAt`, and a top-level `clusters` array whose every element is
-// an object. The first key is what carries the discrimination.
+// `generatedAt`, and a top-level `clusters` that is an array or null. The
+// first key is what carries the discrimination. An element that is not an
+// object is skipped, so it costs no other cluster its table (FCR 1997).
 // `clusters/list` also answers `{"clusters":[...]}`, including an empty
 // list, and it does not carry `generatedAt`.
 //
@@ -108,15 +109,13 @@ func maintenanceClusters(envelope map[string]any) ([]map[string]any, bool) {
 	}
 	list, ok := raw.([]any)
 	if !ok {
-		return nil, false
+		return nil, raw == nil
 	}
 	clusters := make([]map[string]any, 0, len(list))
 	for _, item := range list {
-		cluster, ok := item.(map[string]any)
-		if !ok {
-			return nil, false
+		if cluster, ok := item.(map[string]any); ok {
+			clusters = append(clusters, cluster)
 		}
-		clusters = append(clusters, cluster)
 	}
 	return clusters, true
 }
@@ -142,8 +141,7 @@ func printMaintenanceCluster(cluster map[string]any) {
 	fmt.Println()
 	printMaintenanceNodeTable(nodes, maintenanceNodeColumns)
 	for _, node := range nodes {
-		fmt.Printf("\n  Node %s (%s)\n",
-			maintenanceValue(node["name"]), maintenanceValue(node["nid"]))
+		fmt.Printf("\n  %s\n", maintenanceNodeHeading(node))
 		printIndentedObject(markedMap(omitKeys(node, maintenanceDetailOmitKeys(maintenanceNodeColumns)...)), "    ")
 	}
 }
@@ -153,10 +151,32 @@ func maintenanceNodes(cluster map[string]any) []map[string]any {
 	nodes := make([]map[string]any, 0, len(list))
 	for _, item := range list {
 		if node, ok := item.(map[string]any); ok {
-			nodes = append(nodes, node)
+			nodes = append(nodes, withNodeLabel(node))
 		}
 	}
 	return nodes
+}
+
+// withNodeLabel returns node, or a copy whose name is the node id when it has no stored name. A
+// node without a name is not a missing fact, and the Console shows the id too (FCR 2081). The
+// hostname is never the name; the detail block prints it under its own key.
+func withNodeLabel(node map[string]any) map[string]any {
+	if maintenanceValue(node["name"]) != absentMarker || maintenanceValue(node["nid"]) == absentMarker {
+		return node
+	}
+	labelled := omitKeys(node)
+	labelled["name"] = node["nid"]
+	return labelled
+}
+
+// maintenanceNodeHeading is the title of a node's detail block. A node shown by its id does not
+// repeat it.
+func maintenanceNodeHeading(node map[string]any) string {
+	name, nid := maintenanceValue(node["name"]), maintenanceValue(node["nid"])
+	if name == nid && nid != absentMarker {
+		return "Node " + nid
+	}
+	return fmt.Sprintf("Node %s (%s)", name, nid)
 }
 
 // printMaintenanceNodeTable prints the node rows as one aligned table

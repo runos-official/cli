@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// One confirmation covers one account and one API address (finding 504). A delete with backup
+// One confirmation covers one person, one account and one API address (finding 504, FCR 3312). A delete with backup
 // files runs for a long time, and another shell can change the saved sign-in during the run.
 // Every later request of the confirmation is checked against the saved sign-in that it is
 // about to use. A moved sign-in stops the run: nothing is redirected, and nothing is signed in
@@ -28,6 +28,8 @@ type AccountMovedError struct {
 	// nowAccount and nowAPI are those of the saved sign-in. Both addresses are the full saved
 	// values, which can hold a credential: print them through shownAddress only.
 	nowAccount, nowAPI string
+	// otherPerson says that the saved sign-in is not the one of the person who confirmed.
+	otherPerson bool
 }
 
 // Error gives the sentence of the change in the form of a Go error.
@@ -37,6 +39,9 @@ func (e *AccountMovedError) Error() string {
 }
 
 func (e *AccountMovedError) sentence() string {
+	if e.otherPerson && e.nowAccount == e.account && e.nowAPI == e.api {
+		return fmt.Sprintf("The saved sign-in is no longer the one of the person who confirmed this command. The confirmation was for account %s.", output.Printable(e.account))
+	}
 	now := output.Printable(e.nowAccount)
 	if now == "" {
 		now = "not set"
@@ -60,6 +65,9 @@ func (e *AccountMovedError) sentence() string {
 // wayBack is what a person does before a command can reach the confirmed account again.
 func (e *AccountMovedError) wayBack() string {
 	account := "switch to account " + output.Printable(e.account)
+	if e.otherPerson {
+		account = "sign in again as the person who confirmed, with account " + output.Printable(e.account)
+	}
 	if e.nowAPI == e.api {
 		return account
 	}
@@ -80,17 +88,19 @@ func SentTo(cmdDef manifest.Command, cfg *config.Config, apiURL string) Destinat
 }
 
 // StillSaved returns an AccountMovedError when cfg, the saved sign-in that a request is about
-// to use, no longer holds the account and the API address of d. The zero Destination, of a
+// to use, no longer holds the person, the account and the API address of d. The zero Destination, of a
 // call that no confirmation covers, binds nothing.
 func (d Destination) StillSaved(cfg *config.Config) error {
 	if d.accountID == "" {
 		return nil
 	}
-	account, apiURL := cfg.GetAccountID(), cfg.GetAPIURLQuiet()
-	if account == d.accountID && apiURL == d.apiURL {
+	// The user name and password of an address are never sent, so they make no other target.
+	account, apiURL, confirmedURL := cfg.GetAccountID(), cfg.GetAPIURLQuiet(), config.WithoutUserInfo(d.apiURL)
+	otherPerson := d.personID != "" && savedPerson(cfg) != d.personID
+	if account == d.accountID && apiURL == confirmedURL && !otherPerson {
 		return nil
 	}
-	return &AccountMovedError{account: d.accountID, api: d.apiURL, nowAccount: account, nowAPI: apiURL}
+	return &AccountMovedError{account: d.accountID, api: confirmedURL, nowAccount: account, nowAPI: apiURL, otherPerson: otherPerson}
 }
 
 // confirmSend refuses a call that moved while its question was open, then records where a
@@ -148,24 +158,33 @@ func (r BackupReporter) follow(ctx context.Context, jobID string) (*jobs.JobStat
 // fails. incomplete counts the earlier deletes that did not complete. offered says that the
 // owner list above holds delete commands.
 func (r BackupReporter) stopOwners(moved *AccountMovedError, unsent []output.BackupOwner, total, incomplete int, offered bool, owner string) error {
-	fmt.Fprintf(r.Out, "\n%s No further delete of backup files was sent.\nThe files of these owners stay:\n", moved.sentence())
-	for _, entry := range unsent {
-		fmt.Fprintf(r.Out, "  %s %s in integration %s\n",
-			output.Printable(entry.OwnerKind), output.Printable(entry.OwnerID), output.Printable(entry.IntegrationID))
-	}
+	fmt.Fprintf(r.Out, "\n%s No further delete of backup files was sent.\n", moved.sentence())
+	r.printUnsent(unsent)
 	fmt.Fprintf(r.Out, "To delete them, %s and delete them by owner.\n", moved.wayBack())
 	if offered {
 		fmt.Fprintln(r.Out, "Do not run a delete command that is printed above before that: it runs with the sign-in that is saved then.")
 	}
-	earlier := ""
-	switch {
-	case incomplete == 1:
-		earlier = ", and 1 sent delete did not complete"
-	case incomplete > 1:
-		earlier = fmt.Sprintf(", and %d sent deletes did not complete", incomplete)
-	}
 	return fmt.Errorf("the %s is deleted, but %d of %d backup deletes were not sent%s; the files of those owners stay: %w",
-		owner, len(unsent), total, earlier, moved)
+		owner, len(unsent), total, sentIncomplete(incomplete), moved)
+}
+
+func (r BackupReporter) printUnsent(unsent []output.BackupOwner) {
+	fmt.Fprintln(r.Out, "The files of these owners stay:")
+	for _, entry := range unsent {
+		fmt.Fprintf(r.Out, "  %s %s in integration %s\n",
+			output.Printable(entry.OwnerKind), output.Printable(entry.OwnerID), output.Printable(entry.IntegrationID))
+	}
+}
+
+// sentIncomplete is the part of an error that counts the sent deletes that did not complete.
+func sentIncomplete(count int) string {
+	switch {
+	case count == 1:
+		return ", and 1 sent delete did not complete"
+	case count > 1:
+		return fmt.Sprintf(", and %d sent deletes did not complete", count)
+	}
+	return ""
 }
 
 // printUnfollowed prints an accepted delete whose job the moved sign-in kept this command from

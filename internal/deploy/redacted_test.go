@@ -84,3 +84,19 @@ func TestValidateUploadURLHidesTheURL(t *testing.T) {
 		}
 	}
 }
+
+// FCR 2607: the check is about the transport. The server may name an upload host of its own.
+func TestValidateUploadURLChecksTheTransportAndNotTheHost(t *testing.T) {
+	for uploadURL, accepted := range map[string]bool{
+		"/upload/abc":                         true,
+		"https://api.example.test/upload/abc": true,
+		"https://store.example.org/abc":       true,
+		"http://store.example.org/abc":        false,
+		"http://api.example.test/upload/abc":  false,
+		"ftp://store.example.org/abc":         false,
+	} {
+		if err := validateUploadURL("https://api.example.test", uploadURL); (err == nil) != accepted {
+			t.Errorf("validateUploadURL(%q) = %v, want accepted %v", uploadURL, err, accepted)
+		}
+	}
+}

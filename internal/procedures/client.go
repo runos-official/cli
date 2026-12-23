@@ -355,6 +355,11 @@ func statusError(result *api.Result, act string) error {
 	if message := result.ErrorMessage(); message != "" {
 		return fmt.Errorf("could not %s (HTTP %d): %s", act, result.StatusCode, message)
 	}
+	if result.StatusCode == http.StatusNotFound {
+		// A handler that misses a cluster or a Procedure names it. A 404 with no message is a
+		// server without these routes, and an offline cluster never answers this way (FCR 2017).
+		return fmt.Errorf("could not %s: HTTP 404. This RunOS server does not offer Procedures; the cluster is not the cause", act)
+	}
 	return fmt.Errorf("could not %s: HTTP %d", act, result.StatusCode)
 }
 
