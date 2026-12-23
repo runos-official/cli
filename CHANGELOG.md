@@ -5,6 +5,7 @@
 ### Fixed
 
 - `runos clusters kubeconfig`, which v1.27.0 removed, now says that the command was removed and names `runos kube access`. Before, a CLI with the current command list printed only `unknown command`. The exit code is still 1.
+- The warning about an API URL without https, and the refusal of such a URL, no longer print a credential that the URL holds as user information, in its query or in its fragment. They show the scheme and the host.
 
 ## v1.27.0
 
