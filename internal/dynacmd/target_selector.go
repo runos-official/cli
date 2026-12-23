@@ -100,6 +100,19 @@ func selectorFault(name string, value any) string {
 	return fault
 }
 
+// PathArgumentFault says why the argument of a tool call that the endpoint binds in the request
+// path names no one target, or "" for a usable value and for every other field. The cluster has
+// its own rule (ClusterIDFault).
+func PathArgumentFault(cmdDef manifest.Command, name string, value any, present bool) string {
+	if name == "cid" || !selectsTarget(cmdDef, name) {
+		return ""
+	}
+	if !present {
+		return "missing"
+	}
+	return selectorFault(name, value)
+}
+
 // positionalSlot returns the argument index of a positional field, or -1.
 func positionalSlot(cmdDef manifest.Command, name string) int {
 	if cmdDef.Input == nil {

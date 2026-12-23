@@ -286,6 +286,10 @@ func (e *CommandExecutor) buildEndpointWithCID(endpoint string, args map[string]
 					}
 				}
 			}
+			// A path without its value, or with a list in it, addresses something else (FCR 3280).
+			if fault := dynacmd.PathArgumentFault(*cmdDef, field.Name, val, ok); fault != "" {
+				return "", fmt.Errorf("%s names no target, because it is %s. Nothing was sent. Pass one value for %s", field.Name, fault, field.Name)
+			}
 			if ok {
 				valStr := dynacmd.QueryParamValue(val)
 				// Handle both placeholder styles: {name} and :name (URL-encode for safety)

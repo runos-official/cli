@@ -33,6 +33,7 @@
 - The help of `runos login` now names `RUNOS_ACCOUNT_ID` as the way to address another account for one command. Before, it named a flag that the other commands do not have.
 - `runos update` now installs only an archive whose digest is in the RunOS registry, as the installer does. It installs nothing when the registry (`runoscdn.com`) does not answer or does not know the version yet. Before, it compared the archive only with a checksum file of the same GitHub release.
 - The refusal of an API URL no longer prints its path, because a path can hold a credential too.
+- An MCP tool now refuses a call whose id is missing, null, empty or a list. Before, it sent the request to a wrong address, for example a delete with an empty last part.
 
 ## v1.27.0
 
