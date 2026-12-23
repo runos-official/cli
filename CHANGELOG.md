@@ -19,6 +19,7 @@
 - When the CLI could not load its command list, an unknown command or flag now gives that as the cause, with the answer of the server, for example a 403 that names the missing permission. Before, it called the list out of date, or the API unreachable.
 - A command no longer goes missing when the server lists it after a command below it, and a command whose definition does not fit the CLI now fails alone. Before, it stopped every command.
 - The commands that need an extra confirmation no longer say that a security key is needed, because the rules of the account decide that. The confirmation page names what it asks for.
+- The confirmation of a revoke or a delete no longer repeats a RunOS secret that was given in place of the public id. It asks for the id.
 
 ## v1.27.0
 
