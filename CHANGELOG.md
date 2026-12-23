@@ -42,6 +42,7 @@
 - A list whose page is empty but names a next page now says that more pages exist. Before, it said `No items found`.
 - `runos deploy --dry-run` now lists an empty `secretFiles` list under what the request sets, as a clear, and not under the detected changes. The heading says that the request carries these fields, because they can also come from an env file or `--build-arg`. `--json` is unchanged.
 - When the server refuses the sign-in, the CLI and its MCP server now ask for a newer command list once in ten minutes. Before, every command and every MCP tool call asked again.
+- After a switch of the environment or the API address, the next command now uses the command list of that server. Before, the list of the other server stayed for up to an hour.
 
 ## v1.27.0
 
