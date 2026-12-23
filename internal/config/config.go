@@ -324,11 +324,12 @@ func (c *Config) GetAccountID() string {
 }
 
 // GetConsoleURL returns the console URL, preferring the CONSOLE_URL environment variable.
+// It has no user name or password (see withoutUserInfo).
 func (c *Config) GetConsoleURL() string {
 	if envURL := os.Getenv("CONSOLE_URL"); envURL != "" {
-		return envURL
+		return withoutUserInfo(envURL)
 	}
-	return c.ConsoleURL
+	return withoutUserInfo(c.ConsoleURL)
 }
 
 // GetDefaultClusterID returns the default cluster ID, preferring the RUNOS_CLUSTER_ID environment variable.

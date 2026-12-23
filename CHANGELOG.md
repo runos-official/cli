@@ -30,6 +30,7 @@
 - The refusal of an API URL no longer prints its path, because a path can hold a credential too.
 - `runos deploy` no longer writes over an env file that you change while the deploy waits at its question or prepares. It keeps your version and says so. The help now also says that an accepted deploy writes `runos.yaml` again, without its comments and in its own key order.
 - A RunOS secret that is given in place of an id is now refused by every command that the server lists, also with `--yes`. Before, it went into the address of the request, and an error about a flag with another value printed it.
+- No output or error of the CLI shows a user name or password that is part of the API URL or the Console URL, also when `runos config set` refuses the value. The CLI no longer sends that part with a request.
 
 ## v1.27.0
 

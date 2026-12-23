@@ -16,12 +16,13 @@ func (c *Config) GetAPIURL() string {
 	return u
 }
 
-// GetAPIURLQuiet selects the same URL for advisory reads that must print no warnings.
+// GetAPIURLQuiet selects the same URL for advisory reads that must print no warnings. It has no
+// user name or password (see withoutUserInfo).
 func (c *Config) GetAPIURLQuiet() string {
 	if envURL := os.Getenv("RUNOS_API_URL"); envURL != "" {
-		return envURL
+		return withoutUserInfo(envURL)
 	}
-	return c.ConductorURL
+	return withoutUserInfo(c.ConductorURL)
 }
 
 /*
