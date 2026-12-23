@@ -72,7 +72,7 @@ if (-not [string]::IsNullOrEmpty($pin)) {
     try {
         $current = Invoke-RestMethod -Uri "$registryBase/current.json" -TimeoutSec 30 -MaximumRedirection 0
     } catch {
-        Abort-Install "could not resolve the current validated version"
+        Abort-Install "could not resolve the current validated version ($($_.Exception.Message))"
     }
     $tag = [string]$current.version
     if ([string]::IsNullOrEmpty($tag)) {
@@ -85,11 +85,14 @@ if (-not [string]::IsNullOrEmpty($pin)) {
 
 # Fetch the validated digest for this exact tag + platform.
 $digestUrl = "$registryBase/$tag/runos-$platform-$arch.sha256"
-$expected = ""
 try {
     $resp = Invoke-WebRequest -Uri $digestUrl -UseBasicParsing -TimeoutSec 30 -MaximumRedirection 0
     $expected = ([string]$resp.Content).Trim().ToLower()
 } catch {
+    # Only a 404 says that the registry has no digest.
+    if ([int]$_.Exception.Response.StatusCode -ne 404) {
+        Abort-Install "could not read the validated digest of $tag ($($_.Exception.Message))"
+    }
     $expected = ""
 }
 if ([string]::IsNullOrEmpty($expected)) {
@@ -112,8 +115,7 @@ if (!(Test-Path $installDir)) {
 # Download the archive by EXACT tag into a temp dir (never Expand-Archive'd
 # before verification).
 $archiveUrl = "https://github.com/runos-official/cli/releases/download/$tag/runos-$platform-$arch.zip"
-$tmpDir = Join-Path $env:TEMP "runos-install"
-if (Test-Path $tmpDir) { Remove-Item -Recurse -Force $tmpDir }
+$tmpDir = Join-Path $env:TEMP ("runos-install-" + [guid]::NewGuid().ToString("N"))
 New-Item -ItemType Directory -Path $tmpDir -Force | Out-Null
 $archivePath = Join-Path $tmpDir "runos.zip"
 
@@ -124,8 +126,9 @@ Write-Host ""
 try {
     Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath -UseBasicParsing
 } catch {
+    $cause = $_.Exception.Message
     Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
-    Abort-Install "could not download the release archive for $tag"
+    Abort-Install "could not download the release archive for $tag ($cause)"
 }
 
 # Verify the download against the validated digest. Fail closed.
@@ -185,7 +188,7 @@ function Test-AttestationNotRun($check) {
     if ($check.Code -eq 4) { return $true }
     $reasons = @(
         'HTTP 401', 'HTTP 429', 'HTTP 5[0-9][0-9]', '(returned|http) status code:? 5[0-9][0-9]', 'rate limit',
-        'error connecting to', 'dial tcp', 'proxyconnect tcp', 'no such host', 'connection refused', 'connection reset by peer',
+        'Proxy Authentication Required', 'error connecting to', 'dial tcp', 'read tcp', 'write tcp', 'proxyconnect tcp', 'no such host', 'connection refused', 'connection reset by peer',
         'network is unreachable', 'no route to host', 'i/o timeout', 'TLS handshake timeout', 'Client[.]Timeout exceeded',
         # gh could not load the trust roots of Sigstore, which it gets from the network.
         'no valid Sigstore verifiers could be initialized', 'public good verifier is not available'
@@ -220,33 +223,72 @@ if (-not $gh) {
     }
 }
 
-# Verified: write the new binary beside the old one, and give it the name when it is complete. A full
-# disk then leaves the old one, or none, and never a broken one.
-if (Test-Path $target -PathType Container) { Abort-Install "$target is a folder" }
-$newBinary = Join-Path $installDir (".runos-new." + [guid]::NewGuid().ToString("N") + ".exe")
+# Verified: write the new files beside the old ones, and give them their names when they are complete. A
+# full disk then leaves the old runos, or none, and never a broken one.
+
+# Move-WithRetry: a program such as a virus scanner can hold a new file for a moment.
+function Move-WithRetry([string]$from, [string]$to) {
+    for ($try = 1; ; $try++) {
+        try { Move-Item -LiteralPath $from -Destination $to; return } catch { if ($try -ge 5) { throw } }
+        Start-Sleep -Milliseconds 300
+    }
+}
+
+# Install-File gives a complete new file its name. Windows cannot overwrite a program that runs, but it can
+# rename one, so the old file first goes aside, as in `runos update`. When the new file cannot take its
+# place, the old one goes back. When that fails too, both files stay and the text names them.
+function Install-File([string]$new, [string]$name) {
+    $place = Join-Path $installDir $name
+    $aside = $new -replace '[.]new$', '.old'
+    $hadOld = Test-Path -LiteralPath $place
+    try {
+        if ($hadOld) { Move-WithRetry $place $aside }
+        Move-WithRetry $new $place
+    } catch {
+        $cause = $_.Exception.Message
+        if ($hadOld -and -not (Test-Path -LiteralPath $place)) {
+            try { Move-WithRetry $aside $place } catch {
+                Abort-Install "could not put $name in $installDir ($cause). The old file is now $aside and the new one is ${new}: rename one of them to $name"
+            }
+        }
+        Remove-NewFiles
+        Abort-Install "could not put $name in $installDir ($cause)"
+    }
+    # Windows keeps the old file while it runs. The next install removes it.
+    Remove-Item -LiteralPath $aside -Force -ErrorAction SilentlyContinue
+}
+
+function Remove-NewFiles {
+    foreach ($file in $newFiles.Values) { Remove-Item -LiteralPath $file -Force -ErrorAction SilentlyContinue }
+}
+
+if (Test-Path -LiteralPath $target -PathType Container) { Abort-Install "$target is a folder" }
+$newFiles = @{}
 try {
     Expand-Archive -Path $archivePath -DestinationPath $tmpDir -Force
-    $unpacked = Join-Path $tmpDir "runos.exe"
-    Copy-Item $unpacked $newBinary
-    $size = (Get-Item $newBinary -Force).Length
-    if ($size -eq 0 -or $size -ne (Get-Item $unpacked).Length) { throw "the file is not complete" }
-} catch {
-    Remove-Item -Force $newBinary -ErrorAction SilentlyContinue
-    Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
-    Abort-Install "could not write runos.exe to $installDir (is the disk full?)"
-}
-Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
-try {
-    if (Test-Path $target) {
-        # One step for the file system. A null backup name must be NullString, or PowerShell passes "".
-        [System.IO.File]::Replace($newBinary, $target, [NullString]::Value)
-    } else {
-        [System.IO.File]::Move($newBinary, $target)
+    # The VPN needs wintun.dll beside runos.exe. Old releases do not have it.
+    foreach ($name in "runos.exe", "wintun.dll") {
+        $unpacked = Join-Path $tmpDir $name
+        if ($name -ne "runos.exe" -and -not (Test-Path -LiteralPath $unpacked)) { continue }
+        $newFiles[$name] = Join-Path $installDir (".$name." + [guid]::NewGuid().ToString("N") + ".new")
+        Copy-Item $unpacked $newFiles[$name]
+        $size = (Get-Item -LiteralPath $newFiles[$name] -Force).Length
+        if ($size -eq 0 -or $size -ne (Get-Item -LiteralPath $unpacked).Length) { throw "the file is not complete" }
     }
 } catch {
-    Remove-Item -Force $newBinary -ErrorAction SilentlyContinue
-    Abort-Install "could not put runos.exe in $installDir (does runos still run? close it and run this installer again)"
+    $cause = $_.Exception.Message
+    Remove-NewFiles
+    Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
+    Abort-Install "could not write runos.exe to $installDir ($cause)"
 }
+Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
+
+# runos.exe comes last: a new runos.exe without its driver would have no VPN.
+if ($newFiles["wintun.dll"]) { Install-File $newFiles["wintun.dll"] "wintun.dll" }
+Install-File $newFiles["runos.exe"] "runos.exe"
+Get-ChildItem -Path $installDir -Filter "*.old" -Force |
+    Where-Object { $_.Name -match '^[.](runos[.]exe|wintun[.]dll)[.][0-9a-f]{32}[.]old$' } |
+    Remove-Item -Force -ErrorAction SilentlyContinue
 
 Write-Host "Installed to $target" -ForegroundColor Green
 

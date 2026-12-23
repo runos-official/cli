@@ -140,7 +140,8 @@ if [ -n "$RELEASE" ]; then
     TAG="$RELEASE"
     PINNED="1"
 else
-    CURRENT_JSON=$(curl -fsSL --proto-redir =https "${REGISTRY_BASE}/current.json" 2>/dev/null || true)
+    # curl itself names the cause of a failure.
+    CURRENT_JSON=$(curl -fsSL --proto-redir =https "${REGISTRY_BASE}/current.json") || CURRENT_JSON=""
     if [ -z "$CURRENT_JSON" ]; then
         abort "could not resolve the current validated version"
     fi
@@ -153,7 +154,15 @@ fi
 
 # Fetch the validated digest for this exact tag + platform.
 DIGEST_URL="${REGISTRY_BASE}/${TAG}/runos-${PLATFORM}-${ARCH}.sha256"
-EXPECTED=$(curl -fsSL --proto-redir =https "$DIGEST_URL" 2>/dev/null | tr -d '[:space:]' || true)
+CURL_ERROR=$(mktemp)
+if ! EXPECTED=$(curl -fsSL --proto-redir =https "$DIGEST_URL" 2>"$CURL_ERROR" | tr -d '[:space:]'); then
+    CAUSE=$(cat "$CURL_ERROR")
+    rm -f "$CURL_ERROR"
+    # Only a 404 says that the registry has no digest.
+    [[ "$CAUSE" == *"error: 404"* ]] || abort "could not read the validated digest of ${TAG} (${CAUSE})"
+    EXPECTED=""
+fi
+rm -f "$CURL_ERROR"
 EXPECTED=$(printf '%s' "$EXPECTED" | tr '[:upper:]' '[:lower:]')
 if [ -z "$EXPECTED" ]; then
     if [ -n "$PINNED" ]; then
@@ -224,7 +233,7 @@ attestation_not_run() {
     # gh ends with 4 when there is no sign-in.
     [ "$1" -eq 4 ] && return 0
     local reason='HTTP 401|HTTP 429|HTTP 5[0-9][0-9]|(returned|http) status code:? 5[0-9][0-9]|rate limit'
-    reason="$reason|error connecting to|dial tcp|proxyconnect tcp|no such host|connection refused|connection reset by peer"
+    reason="$reason|Proxy Authentication Required|error connecting to|dial tcp|read tcp|write tcp|proxyconnect tcp|no such host|connection refused|connection reset by peer"
     reason="$reason|network is unreachable|no route to host|i/o timeout|TLS handshake timeout|Client[.]Timeout exceeded"
     # gh could not load the trust roots of Sigstore, which it gets from the network.
     reason="$reason|no valid Sigstore verifiers could be initialized|public good verifier is not available"
