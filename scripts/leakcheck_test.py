@@ -77,6 +77,33 @@ RUNOS_RK_TOKEN = "rk_" + "B" * 43
 RUNOS_NTK_PREFIX = "runos" + "_ntk_"
 RUNOS_NTK_TOKEN = RUNOS_NTK_PREFIX + "AbCdEfGhJk.MnPqRsTuVwXyZ23456789AbCdEfGhJkMn"
 
+# 1.6.0 (FCR 3920): EVERY token prefix that RunOS issues, with the code that
+# makes it. A new prefix gets a row here first; the row fails until the checker
+# knows the shape.
+UNAMBIGUOUS_32 = "MnPqRsTuVwXyZ23456789AbCdEfGhJkMn"[:32]
+BASE64URL_43 = ("Ab3xK9zQ7mN2pR5tV8wY-Cd1Ef4Gh7" + "Jk0Mn_Pq2x1Yz")[:43]
+UUID_ID = "12345678-90ab-cdef-1234-567890abcdef"
+ISSUED_TOKENS = [
+    # (prefix, the rest of a token, made by)
+    ("runos" + "_pat_", "AbCdEfGhJk." + UNAMBIGUOUS_32, "conductor, legacy API key"),
+    ("runos" + "_pat_", UUID_ID + "." + BASE64URL_43, "roid credentialstore, personal access token"),
+    ("runos" + "_key_", UUID_ID + "." + BASE64URL_43, "roid credentialstore, account API key"),
+    ("runos" + "_ntk_", "AbCdEfGhJk." + UNAMBIGUOUS_32, "conductor crypto.ts, notify key"),
+    ("runos" + "_vpn_", "ab12c." + UNAMBIGUOUS_32, "conductor vpn/sessionToken.ts, VPN device session"),
+    ("r" + "k_", BASE64URL_43, "roid personalkeys.go and accounts.go, older key"),
+    ("a" + "t_", BASE64URL_43, "roid climcp issuer, CLI access token"),
+    ("r" + "t_", BASE64URL_43, "roid climcp issuer and oidcop.go, refresh token"),
+    ("m" + "cp_", BASE64URL_43, "roid climcp issuer, MCP token"),
+    ("o" + "at_", BASE64URL_43, "roid oidcop.go, OIDC access token"),
+    ("x" + "at_", BASE64URL_43, "roid oidcop.go, exchanged token"),
+    ("p" + "rq_", BASE64URL_43, "roid platformreqtoken.go, platform requester"),
+    ("p" + "rr_", BASE64URL_43, "roid platformreqtoken.go, platform requester refresh"),
+    ("p" + "rd_", BASE64URL_43, "roid platformread.go, platform reader"),
+    ("r" + "rt_", BASE64URL_43, "roid signer/rostertoken, emergency roster"),
+    ("r" + "jt_", BASE64URL_43, "roid agentid, agent join token"),
+    ("c" + "s_", BASE64URL_43, "roid registry.go, OAuth client secret"),
+]
+
 # The SHAPE of the pasted terminal output that shipped in
 # cmd/preflight/tls_failure_kind_test.go: a private source address dialling a
 # public destination. Both are stand-ins, not the addresses from the incident,
@@ -279,6 +306,23 @@ def main() -> int:
         "the account's notify key is %s\n" % RUNOS_NTK_TOKEN,
         RUNOS_NTK_TOKEN[:22],
     )
+    # 1.6.0 (FCR 3920): every prefix, at the end of a line, in quotes and in a URL.
+    for prefix, rest, maker in ISSUED_TOKENS:
+        token = prefix + rest
+        for place, text in (("bare", "%s\n"), ("quoted", 'x = "%s"\n'), ("in a URL", "https://example.com/?t=%s&x=1\n")):
+            expect_catch("%s (%s), %s" % (prefix, maker, place), text % token, token[:40])
+    expect_catch(
+        "a prefix that no one added here yet",
+        "runos" + "_new_AbCdEfGhJk." + UNAMBIGUOUS_32 + "\n",
+        "runos" + "_new_AbCdEfGhJk",
+    )
+    # 1.6.1: base64url puts "-" and "_" at any place.
+    expect_catch(
+        "a new prefix whose secret has an early dash and underscore",
+        "runos" + "_new_AbCdEfGhJk.Ab-3_K9zQ7mN2pR5tV8wY1Cd1Ef4\n",
+        "runos" + "_new_AbCdEfGhJk",
+    )
+    expect_clean("lower-case words in the place of a secret", "runos" + "_pat_abc123.the-secret-half-extra\n")
     # The already-shipped pasted output, both addresses in one line.
     expect_catch("pasted source address in a shipped test comment", '// "the secure handshake FAILED: %s",\n' % PASTED_ERROR, PASTED_SRC)
     expect_catch("pasted destination address in the same line", '// "the secure handshake FAILED: %s",\n' % PASTED_ERROR, PASTED_DST)
@@ -292,6 +336,9 @@ def main() -> int:
     expect_catch("non-contiguous mask-shaped quad", "mask %s\n" % dotted(255, 255, 1, 0), dotted(255, 255, 1, 0))
     expect_catch("contiguous mask below /8", "base %s/2\n" % dotted(192, 0, 0, 0), dotted(192, 0, 0, 0))
     expect_catch("wildcard mask, not a netmask", "acl %s\n" % dotted(0, 255, 255, 255), dotted(0, 255, 255, 255))
+    # 1.3.1: only the grammar of apt makes a quad a Debian version.
+    expect_catch("arbitrary quad in zero slash eight", "the node answers at %s\n" % dotted(0, 42, 17, 9), dotted(0, 42, 17, 9))
+    expect_catch("quad in zero slash eight followed by a number", "  %s 500\n" % dotted(0, 42, 17, 9), dotted(0, 42, 17, 9))
 
     # Credentials, which are never baselineable.
     expect_catch("AWS access key id", "aws_access_key_id = %s\n" % AWS_KEY_ID, AWS_KEY_ID)
@@ -368,6 +415,25 @@ def main() -> int:
     expect_clean(
         "RunOS account API key placeholder in documentation",
         "runos login --api-key %s<id>.<secret>\n" % RUNOS_KEY_PREFIX,
+    )
+    for prefix in sorted({row[0] for row in ISSUED_TOKENS}):
+        expect_clean("%s named in prose" % prefix, "The %s prefix; %s<id>.<secret>.\n" % (prefix, prefix))
+    for prefix in sorted({row[0] for row in ISSUED_TOKENS if not row[0].startswith("runos")} - {"r" + "k_"}):
+        expect_clean("%s inside a long name" % prefix, "func TestRepo%s%s() {}\n" % (prefix, "LongName_" * 6))
+        expect_clean("%s before a longer word" % prefix, "%s%s\n" % (prefix, "a" * 44))
+        expect_clean("%s before a shorter word" % prefix, "%s%s\n" % (prefix, "a" * 42))
+    expect_clean(
+        "the signed pass of one session, as in the public test vectors",
+        "runos" + "_pass_v1." + BASE64URL_43.replace("-", "a") + "." + BASE64URL_43 + "\n",
+    )
+    expect_clean(
+        "installed Debian package version in captured apt policy output",
+        "  Installed: %s\n" % dotted(0, 99, 49, 3),
+    )
+    expect_clean(
+        "candidate Debian package version in captured apt simulation output",
+        "Inst package [%s] (%s Ubuntu:24.04/noble-updates [all])\n"
+        % (dotted(0, 99, 49, 3), dotted(0, 99, 49, 4)),
     )
     expect_clean(
         "Notify API key placeholder in documentation",

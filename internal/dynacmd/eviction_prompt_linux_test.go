@@ -41,6 +41,7 @@ func evictionTestTerminal(t *testing.T) (*os.File, *os.File) {
 func TestEvictionHostnameTimeoutOnBothSurfaces(t *testing.T) {
 	for _, interactive := range []bool{false, true} {
 		t.Run(fmt.Sprintf("interactive=%v", interactive), func(t *testing.T) {
+			warnEnv(t, "https://api.example.test") // the question records the saved sign-in
 			useNodeNameConfig(t, &config.Config{})
 			loadNodeNameConfig = func() (*config.Config, error) {
 				time.Sleep(nodeNameDeadline + 100*time.Millisecond)
@@ -95,6 +96,7 @@ func TestEvictionHostnameTimeoutOnBothSurfaces(t *testing.T) {
 func TestEvictionHostnameInteractiveMatrix(t *testing.T) {
 	for _, tc := range evictionCases() {
 		t.Run(tc.name, func(t *testing.T) {
+			warnEnv(t, "https://api.example.test") // the question records the saved sign-in
 			requests := useEvictionCase(t, tc)
 			c := evictionLeaf(t)
 			master, slave := evictionTestTerminal(t)

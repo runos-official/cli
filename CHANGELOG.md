@@ -39,30 +39,31 @@
 - `runos update` now installs only an archive whose digest is in the RunOS registry, as the installer does. It installs nothing when the registry (`runoscdn.com`) does not answer or does not know the version yet. Before, it compared the archive only with a checksum file of the same GitHub release.
 - The refusal of an API URL no longer prints its path, because a path can hold a credential too.
 - An MCP tool now refuses a call whose id is missing, null, empty or a list. Before, it sent the request to a wrong address, for example a delete with an empty last part.
-- A running MCP server now refuses every call after the saved sign-in changed to another API address, and asks for a restart. Before, it sent the new credential to the old API.
+- A running MCP server now refuses every call after the saved sign-in changed to another API address, and asks for a restart. Before, most tools sent the new credential to the old API, and `deploy`, `run`, `jobs_follow` and the pull, diff and sync tools acted in the new environment.
 - The refusal of a wrong `cid` by an MCP tool that reads a YAML file now says that the file names the cluster. Before, it promised the default cluster.
 - The MCP delete tools now say that only a backup delete that the tool sent must not be sent again.
 - An MCP delete with `deleteBackups` starts no further delete after its wait of 10 minutes, and names the owners whose files stay.
 - `runos deploy` no longer writes over an env file that you change while the deploy waits at its question or prepares. It keeps your version and says so. The help now also says that an accepted deploy writes `runos.yaml` again, without its comments and in its own key order.
-- A RunOS secret that is given in place of an id is now refused by every command that the server lists, also with `--yes`. Before, it went into the address of the request, and an error about a flag with another value printed it.
+- A RunOS secret that is given in place of an id is now refused by every command that the server lists, also with `--yes`, and by every MCP tool that the server lists. Before, it went into the address of the request, and an error about a flag with another value printed it.
 - No output or error of the CLI shows a user name or password that is part of the API URL or the Console URL, also when `runos config set` refuses the value. The CLI no longer sends that part with a request.
 - A change that the server accepts with an empty answer, such as `runos clusters delete`, now says on stderr that it succeeded and names its target. Stdout, `--json` and the exit code are unchanged.
 - The maintenance view shows a node without a name by its node id. Before, it showed `(not reported)`.
 - The confirmation of a storage eviction by node id now says when the storage has no name for that node, because the server refuses such an eviction.
 - `runos procedures` now says that the server does not offer Procedures when it answers with a bare 404.
 - A command of a module that is not enabled now names that module also when an id is given. Before, it was an unknown command.
-- A boolean flag with its value after a space, such as `--vm-host false`, is now refused with the right spelling, `--vm-host=false`. Before, the flag was set to true and `false` was taken as an argument.
+- A boolean flag with its value after a space, such as `--vm-host false`, is now refused with the right spelling, `--vm-host=false`, where `false` cannot be an argument: the flag always needs a value, or the command has no free place. Before, the flag was set to true and `false` was taken as an argument.
 - The maintenance view no longer loses every cluster when the server sends an empty entry in its cluster list, or no list.
 - A key command that the server refuses until a person confirms it now prints that refusal at once when the CLI uses an API key or an access token. Before, it asked for a confirmation in the browser and waited up to five minutes.
 - A list whose page is empty but names a next page now says that more pages exist. Before, it said `No items found`.
 - `runos deploy --dry-run` now lists an empty `secretFiles` list under what the request sets, as a clear, and not under the detected changes. The heading says that the request carries these fields, because they can also come from an env file or `--build-arg`. `--json` is unchanged.
-- When the server refuses the sign-in, the CLI and its MCP server now ask for a newer command list once in ten minutes. Before, every command and every MCP tool call asked again.
+- When the server refuses the sign-in, the CLI and its MCP server now ask for a newer command list once in ten minutes. A new sign-in or another credential asks at once. Before, every command and every MCP tool call asked again.
 - After a switch of the environment or the API address, the next command now uses the command list of that server. Before, the list of the other server stayed for up to an hour.
 - `runos deploy` now says what stays on the server when the archive cannot be made or uploaded: the deploy job, with the command that cancels it, and a new app, with the command that deletes it. The exit code is still 1.
 - `runos shell` and `runos vms ssh` now refuse a session address without encryption, unless it is on this machine, before they send the session pass.
 - `runos account switch` now uses a sign-in through the RunOS identity service when the person is a member of the account. Before, it opened the older browser sign-in.
-- A delete that also deletes backup files now stops when another person signs in to the same account while it runs, and names the files that stay. Before, the rest of the deletes went out in the name of that person. This covers sign-ins through the RunOS identity service.
+- A delete that also deletes backup files now stops when another person signs in to the same account while it runs, and names the files that stay. Before, the rest of the deletes went out in the name of that person. It stops for another key or another kind of sign-in too. A destructive command that asks a question sends nothing when the sign-in changes before the answer.
 - `runos account account-api-keys list` and `runos account personal-access-tokens list` now show the public id, the type and the custodial account of each credential in columns of their own. Before, they stood in one cell that was cut. `--json` is unchanged.
+- `runos agents list` shows a node without a name by its node id, as the maintenance view does.
 
 ## v1.27.0
 

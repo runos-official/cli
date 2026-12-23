@@ -2,6 +2,8 @@ package dynacmd
 
 import (
 	"context"
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"strings"
 
@@ -22,16 +24,17 @@ type Destination struct {
 	accountID string
 	clusterID string
 	apiURL    string
-	// personID is the person of a sign-in through the RunOS identity service. The config names no
-	// person for another credential, so it is empty then.
-	personID string
+	// signer is the credential that signs the request (signedInAs), or "" when it is not recorded.
+	// It is never printed.
+	signer string
 }
 
 func destinationOf(cmdDef manifest.Command, cfg *config.Config, clusterID string) Destination {
-	var d Destination
+	// The signer counts for every command: `DELETE /user/account` names no account, and acts on the
+	// person who is signed in.
+	d := Destination{signer: signedInAs(cfg)}
 	if strings.Contains(cmdDef.Endpoint, ":aid") {
 		d.accountID = cfg.GetAccountID()
-		d.personID = savedPerson(cfg)
 	}
 	if addressesCluster(cmdDef) {
 		d.clusterID = clusterID
@@ -39,19 +42,26 @@ func destinationOf(cmdDef manifest.Command, cfg *config.Config, clusterID string
 	return d
 }
 
-func savedPerson(cfg *config.Config) string {
-	if auth.Kind(cfg) != auth.CredentialRoid {
-		return ""
+// signedInAs tells one saved sign-in from another: the kind of the credential, and what the config
+// knows of its owner. That is the person of a sign-in through the RunOS identity service, the time
+// of a browser sign-in, which names no person, and a digest of a stored key. A renewed token of one
+// sign-in changes none of them.
+func signedInAs(cfg *config.Config) string {
+	kind, owner := auth.Kind(cfg), ""
+	switch kind {
+	case auth.CredentialRoid:
+		owner = cfg.Roid.PersonID
+	case auth.CredentialInteractive:
+		owner = cfg.SignedInAt
+	case auth.CredentialStoredKey:
+		owner = fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.APIKey)))
 	}
-	return cfg.Roid.PersonID
+	return string(kind) + ":" + owner
 }
 
 // questionDestination is the destination of the call that the question is about to describe.
 // It uses the config that the target line was built from, when the line needed one.
 func questionDestination(cmdDef manifest.Command, call destructiveCall) (Destination, error) {
-	if !strings.Contains(cmdDef.Endpoint, ":aid") && !addressesCluster(cmdDef) {
-		return Destination{}, nil
-	}
 	cfg := call.cfg
 	if cfg == nil {
 		loaded, err := config.Load()
@@ -85,8 +95,8 @@ func confirmedOf(c *cobra.Command) *Destination {
 	return d
 }
 
-// refuseMovedDestination refuses a confirmed call whose account or cluster is not the one of
-// the question. A call with no question (--yes) passes.
+// refuseMovedDestination refuses a confirmed call whose account, cluster or sign-in is not the one
+// of the question. A call with no question (--yes) passes.
 func refuseMovedDestination(c *cobra.Command, cmdDef manifest.Command, cfg *config.Config, clusterID string) error {
 	shown := confirmedOf(c)
 	if shown == nil {
@@ -98,6 +108,9 @@ func refuseMovedDestination(c *cobra.Command, cmdDef manifest.Command, cfg *conf
 	}
 	if now.clusterID != shown.clusterID {
 		return movedError("cluster", shown.clusterID, now.clusterID)
+	}
+	if now.signer != shown.signer {
+		return errors.New("the sign-in changed while the question was open: this command would now run as another person or with another credential. Nothing was sent. Run the command again")
 	}
 	return nil
 }

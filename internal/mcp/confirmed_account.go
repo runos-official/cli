@@ -26,6 +26,26 @@ func (e *CommandExecutor) refuseOtherAPI(cfg *config.Config) error {
 		config.ShownAddress(now), config.ShownAddress(e.baseURL))
 }
 
+// refuseChangedAPI is refuseOtherAPI on the saved sign-in of this moment. A config that cannot be
+// read refuses nothing here: the call reads it again and reports it.
+func (e *CommandExecutor) refuseChangedAPI() error {
+	cfg, err := config.Load()
+	if err != nil {
+		return nil
+	}
+	return e.refuseOtherAPI(cfg)
+}
+
+// refuseChangedAPI covers what does not pass the executor: a tool that starts a runos program,
+// which reads the new sign-in and would act in the new environment, and a refresh of the command
+// list, which would send the new credential to the old API.
+func (s *Server) refuseChangedAPI() error {
+	if e, ok := s.executor.(interface{ refuseChangedAPI() error }); ok {
+		return e.refuseChangedAPI()
+	}
+	return nil
+}
+
 // signIn reads the saved config of one request and resolves its token. A request of a
 // confirmation is refused with a dynacmd.AccountMovedError when the saved sign-in left
 // confirmed; the zero Destination binds nothing. A non-nil sent receives where the request

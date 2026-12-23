@@ -130,6 +130,9 @@ func (s *Server) refreshManifestIfDrifted() bool {
 	if !s.lastVersionProbe.IsZero() && time.Since(s.lastVersionProbe) < versionProbeInterval {
 		return false
 	}
+	if s.refuseChangedAPI() != nil {
+		return false
+	}
 	s.lastVersionProbe = time.Now()
 	serverVersion, err := s.reloader.ServerVersion()
 	if err != nil || serverVersion == "" || serverVersion == s.manifest.Version {
@@ -157,6 +160,9 @@ func (s *Server) manifestDriftNote(err error) string {
 		return ""
 	}
 	if s.driftChecked {
+		return ""
+	}
+	if s.refuseChangedAPI() != nil {
 		return ""
 	}
 	s.driftChecked = true

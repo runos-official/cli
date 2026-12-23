@@ -103,7 +103,7 @@ func agentsNodes(cluster map[string]any) []map[string]any {
 	nodes := make([]map[string]any, 0, len(raw))
 	for _, item := range raw {
 		if node, ok := item.(map[string]any); ok {
-			nodes = append(nodes, node)
+			nodes = append(nodes, withNodeLabel(node))
 		}
 	}
 	return nodes

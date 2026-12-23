@@ -128,6 +128,7 @@ func authenticateAndSwitchAccount(cmd *cobra.Command, requestedAccountID string)
 	if err := cfg.Save(); err != nil {
 		return fmt.Errorf("failed to save account context: %w", err)
 	}
+	forgetCommandListChecks(cfg)
 
 	socketPath, _ := cmd.Flags().GetString("socket")
 	vpnResult := disconnectVPNForAccountChange(socketPath, previousAccountID, cfg.GetAccountID())
