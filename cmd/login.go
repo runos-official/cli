@@ -370,6 +370,14 @@ func loginWithAPIKey(cmd *cobra.Command, apiKey string) error {
 	return nil
 }
 
+// forgetCommandListChecks lets the next command ask for the command list again after a new sign-in
+// (FCR 1390).
+func forgetCommandListChecks(cfg *config.Config) {
+	if configDir, err := config.Dir(); err == nil {
+		manifest.NewLoader(cfg.GetAPIURLQuiet(), configDir).ForgetChecks()
+	}
+}
+
 // warmManifestCache best-effort fetches the CLI manifest right after a
 // successful login so the dynamic commands (apps show, services list, ...)
 // are available on the very next invocation, with no manual 'runos

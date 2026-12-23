@@ -107,6 +107,15 @@ func (l *Loader) Load() (*Manifest, error) {
 		return localManifest, nil
 	}
 
+	// A refused sign-in stays refused until it changes, so the next commands do
+	// not ask again (FCR 1390).
+	if refused := l.pausedRefusal(); refused != nil {
+		if localErr == nil {
+			return localManifest, nil
+		}
+		return nil, fmt.Errorf("no manifest available: %w (the server refused this sign-in: %w)", localErr, refused)
+	}
+
 	// Try to check for updates
 	remoteVersion, err := l.fetchVersion()
 	if err != nil {
@@ -117,11 +126,7 @@ func (l *Loader) Load() (*Manifest, error) {
 		// commands at all because a fetch failed would be worse than a
 		// stale list the API will refuse route by route.
 		if localErr == nil {
-			// A refused sign-in stays refused until the person signs in
-			// again, so the next commands do not ask again (FCR 1390).
-			if !mismatch && refusedSession(err) {
-				_ = cacheManager.Set(versionCheckCacheKey, localManifest.Version, refusedCheckTTL)
-			}
+			l.rememberRefusal(err)
 			return localManifest, nil
 		}
 		// I25-D: fresh install (no local manifest) AND version-check
@@ -132,6 +137,7 @@ func (l *Loader) Load() (*Manifest, error) {
 		// declaring nothing is available.
 		rawJSON, accountID, fetchErr := l.fetchManifestRaw()
 		if fetchErr != nil {
+			l.rememberRefusal(fetchErr)
 			// Wrap both errors (Go 1.20+ multi-%w) so callers can
 			// errors.Is the fetch failure (notably auth.ErrNotAuthenticated
 			// on a fresh, pre-login install) and keep first-run output
@@ -159,6 +165,7 @@ func (l *Loader) Load() (*Manifest, error) {
 	// Fetch new manifest (raw JSON bytes)
 	rawJSON, accountID, err := l.fetchManifestRaw()
 	if err != nil {
+		l.rememberRefusal(err)
 		if localErr == nil {
 			return localManifest, nil
 		}
@@ -172,13 +179,6 @@ func (l *Loader) Load() (*Manifest, error) {
 
 	// Parse and return
 	return parseManifest(rawJSON)
-}
-
-// LoadAfterSignIn is Load for a sign-in that was just made. It always asks the server: the last
-// check can be the refusal of the expired sign-in, which is kept for a while (FCR 1390).
-func (l *Loader) LoadAfterSignIn() (*Manifest, error) {
-	_ = cache.NewManager(l.configDir).Delete(versionCheckCacheKey)
-	return l.Load()
 }
 
 // refusedSession reports whether the server answered err and refuses this credential.

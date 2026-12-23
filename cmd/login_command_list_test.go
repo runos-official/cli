@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/runos-official/cli/internal/cache"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/manifest"
 )
@@ -63,5 +64,37 @@ func TestANewSignInReadsTheCommandListAgain(t *testing.T) {
 	signIn()
 	if got := loaded(); got != "2.0.0" {
 		t.Errorf("after a new sign-in: version = %q, want the list of the server, 2.0.0", got)
+	}
+}
+
+// `account add` and `account switch` sign in through the browser too.
+func TestABrowserSignInOfTheAccountCommandsEndsThePause(t *testing.T) {
+	conductor := newFakeConductor(t)
+	daemon := newFakeDaemon(t)
+	fakeFirebase(t)
+	stubBrowserSignIn(t)
+	writeConfig(t, conductor.server.URL, "", false)
+	conductor.signInAccount = "aaaaa"
+	conductor.memberships = []string{"aaaaa"}
+	dir, err := config.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := cache.NewManager(dir)
+	keys := []string{"manifest_version_check", "manifest_refused"}
+	for _, key := range keys {
+		if err := checks.Set(key, "1.0.0", time.Hour); err != nil {
+			t.Fatal(err)
+		}
+	}
+	command := switchTestCommand()
+	_ = command.Flags().Set("socket", daemon.path)
+	if err := authenticateAndSwitchAccount(command, ""); err != nil {
+		t.Fatalf("account add: %v", err)
+	}
+	for _, key := range keys {
+		if !checks.IsExpired(key) {
+			t.Errorf("%s still holds the next command back", key)
+		}
 	}
 }
