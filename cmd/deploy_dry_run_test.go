@@ -514,3 +514,11 @@ func TestDeployHelpDocumentsDryRun(t *testing.T) {
 		}
 	}
 }
+
+// FCR 2925: the start of every command can write the command list of the CLI, also before a refusal.
+func TestTheDryRunHelpStatesTheRealScopeOfNoWrite(t *testing.T) {
+	text := strings.Join(strings.Fields(deployDryRunHelp), " ")
+	if strings.Contains(text, "writes no local file") || !strings.Contains(text, "writes no file of your project") {
+		t.Errorf("the help claims more than the dry run keeps:\n%s", deployDryRunHelp)
+	}
+}
