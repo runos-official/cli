@@ -15,9 +15,17 @@ permissions:
 
 jobs:
   installer:
-    name: Windows installer
+    name: Windows installer (${{ matrix.part.name }})
     runs-on: windows-latest
-    timeout-minutes: 15
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # One install takes up to 45 seconds here. A new test falls into the last part.
+        part:
+          - { name: stops, tests: "-run TestTheWindowsInstallerNeedsAYesToo/stops" }
+          - { name: goes on, tests: "-run TestTheWindowsInstallerNeedsAYesToo/goes_on" }
+          - { name: the rest, tests: "-run Windows -skip TestTheWindowsInstallerNeedsAYesToo" }
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -27,4 +35,4 @@ jobs:
           go-version-file: go.mod
 
       - name: Test the installer
-        run: go test ./installer -run Windows -count=1 -v
+        run: go test ./installer ${{ matrix.part.tests }} -count=1 -v -timeout 20m

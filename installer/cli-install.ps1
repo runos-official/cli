@@ -123,8 +123,12 @@ Write-Host "Downloading RunOS CLI $tag from GitHub..." -ForegroundColor Yellow
 Write-Host "  Source: $archiveUrl"
 Write-Host "  View source code: https://github.com/runos-official/cli"
 Write-Host ""
+# No answer in a minute, or a transfer that stops for a minute, ends with an error. Only newer versions of
+# PowerShell have the second limit. Windows PowerShell 5.1 gives up by itself after 5 minutes.
+$download = @{ Uri = $archiveUrl; OutFile = $archivePath; UseBasicParsing = $true; TimeoutSec = 60 }
+if ((Get-Command Invoke-WebRequest).Parameters.ContainsKey("OperationTimeoutSeconds")) { $download.OperationTimeoutSeconds = 60 }
 try {
-    Invoke-WebRequest -Uri $archiveUrl -OutFile $archivePath -UseBasicParsing
+    Invoke-WebRequest @download
 } catch {
     $cause = $_.Exception.Message
     Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
