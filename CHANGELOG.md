@@ -33,6 +33,7 @@
 - No output or error of the CLI shows a user name or password that is part of the API URL or the Console URL, also when `runos config set` refuses the value. The CLI no longer sends that part with a request.
 - A change that the server accepts with an empty answer, such as `runos clusters delete`, now says on stderr that it succeeded and names its target. Stdout, `--json` and the exit code are unchanged.
 - The maintenance view shows a node without a name by its node id. Before, it showed `(not reported)`.
+- The confirmation of a storage eviction by node id now says when the storage has no name for that node, because the server refuses such an eviction.
 
 ## v1.27.0
 
