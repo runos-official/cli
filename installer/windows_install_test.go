@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -21,18 +22,101 @@ import (
 // its digest, the unpacking and the files are real. Stand-ins answer for the downloads and for gh.
 // On Linux and macOS it is PowerShell 7. The CI job on Windows runs them in Windows PowerShell 5.1, which
 // most customers have: it hands over the stderr of a program and its arguments in another way.
+// PowerShell needs seconds to start, so the tests run side by side.
 
 // TestMain lets the test binary play the programs that the installer starts, so that they are real
 // programs on Windows too: gh, and a runos that still runs.
 func TestMain(m *testing.M) {
 	switch strings.TrimSuffix(filepath.Base(os.Args[0]), ".exe") {
 	case "gh":
+		notePid()
 		os.Exit(playGh())
 	case "runos":
-		time.Sleep(time.Minute)
+		if slices.Equal(os.Args[1:], []string{"version"}) {
+			notePid()
+			fmt.Println("v1.22.3")
+			os.Exit(0)
+		}
+		time.Sleep(10 * time.Minute) // until the test ends it
 		os.Exit(0)
 	}
-	os.Exit(m.Run())
+	code := m.Run()
+	if err := removeGh(); err != nil && code == 0 {
+		fmt.Fprintln(os.Stderr, "a stand-in for gh still runs:", err)
+		code = 1
+	}
+	os.Exit(code)
+}
+
+// notePid writes down which programs the installer started, see stillRuns.
+func notePid() {
+	file, err := os.OpenFile(filepath.Join(os.Getenv("WORK"), "pids"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+	if err == nil {
+		_, err = fmt.Fprintln(file, os.Getpid())
+		_ = file.Close()
+	}
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+}
+
+// stillRuns gives the programs that the installer started and that go on after it. None may: it would keep
+// a file in the folder of the user in use. It also says how many there were.
+func stillRuns(dir string) (alive []int, started int) {
+	raw, _ := os.ReadFile(filepath.Join(dir, "pids"))
+	for _, word := range strings.Fields(string(raw)) {
+		pid, _ := strconv.Atoi(word)
+		if started++; pidRuns(pid) {
+			alive = append(alive, pid)
+		}
+	}
+	return alive, started
+}
+
+// ghFolder holds the stand-in for gh, one for all tests. It is a copy: Windows deletes no other name of a
+// program that runs, and the test program runs.
+var ghFolder = sync.OnceValues(func() (string, error) {
+	dir, err := os.MkdirTemp("", "installer-gh")
+	if err != nil {
+		return "", err
+	}
+	name := "gh"
+	if runtime.GOOS == "windows" {
+		name = "gh.exe"
+	}
+	body, err := testProgram()
+	if err != nil {
+		return "", err
+	}
+	ghMade = dir
+	return dir, os.WriteFile(filepath.Join(dir, name), body, 0o755)
+})
+
+var ghMade string
+
+func removeGh() error {
+	if ghMade == "" {
+		return nil
+	}
+	return removeSoon(ghMade)
+}
+
+// removeSoon removes a folder. A virus scanner can hold a new program for some seconds.
+func removeSoon(dir string) error {
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if err := os.RemoveAll(dir); err == nil || time.Now().After(end) {
+			return err
+		}
+	}
+}
+
+func testProgram() ([]byte, error) {
+	self, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	return os.ReadFile(self)
 }
 
 // ghQuestion is what the installer must ask gh, after the path of the archive.
@@ -84,8 +168,8 @@ const newDriver = "the driver of the VPN\n"
 // asOnWindows gives the script the commands and the start that it has on Windows: `irm ... | iex` in a
 // window that stays open.
 const asOnWindows = `
-function Note($uri, $redirects) {
-    Add-Content "$env:WORK/downloads.log" "$uri redirects=$redirects"
+function Note($uri, $redirects, $seconds) {
+    Add-Content "$env:WORK/downloads.log" "$uri redirects=$redirects seconds=$seconds"
     if ($env:NO_DOWNLOAD -and "$uri".EndsWith($env:NO_DOWNLOAD)) {
         if (-not $env:NOT_FOUND) { throw "The remote name could not be resolved" }
         $missing = New-Object System.Exception "The remote server returned an error: (404) Not Found."
@@ -94,11 +178,11 @@ function Note($uri, $redirects) {
     }
 }
 function Invoke-RestMethod { param($Uri, $TimeoutSec, $MaximumRedirection)
-    Note $Uri $MaximumRedirection
+    Note $Uri $MaximumRedirection $TimeoutSec
     [pscustomobject]@{ version = "v1.22.3" }
 }
-function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec, $MaximumRedirection)
-    Note $Uri $MaximumRedirection
+function Invoke-WebRequest { param($Uri, $OutFile, [switch]$UseBasicParsing, $TimeoutSec, $OperationTimeoutSeconds, $MaximumRedirection)
+    Note $Uri $MaximumRedirection "$TimeoutSec,$OperationTimeoutSeconds"
     if ($OutFile) { [IO.File]::Copy("$env:WORK/archive.zip", $OutFile.Replace("\", "/"), $true); return }
     [pscustomobject]@{ Content = (Get-FileHash "$env:WORK/archive.zip" -Algorithm SHA256).Hash.ToLower() }
 }
@@ -161,25 +245,6 @@ func powershellEnv(bin string, more ...string) []string {
 	return append(append(env, "PATH="+path), more...)
 }
 
-// playAs puts the test binary at path, under the name of the program that it plays.
-func playAs(t *testing.T, path string) {
-	t.Helper()
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if os.Link(self, path) == nil {
-		return
-	}
-	body, err := os.ReadFile(self)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(path, body, 0o755); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // has looks for a text, also when PowerShell broke the line that holds it.
 func has(out, text string) bool {
 	return strings.Contains(strings.NewReplacer("\r", "", "\n", "").Replace(out), text)
@@ -206,12 +271,12 @@ func (w world) installOnWindowsIn(t *testing.T, dir string) (int, string, string
 		}
 	}
 	write("bin/README", "the only commands of this world", 0o600)
+	path := filepath.Join(dir, "bin")
 	if !w.noGh {
-		name := "gh"
-		if runtime.GOOS == "windows" {
-			name = "gh.exe"
+		var err error
+		if path, err = ghFolder(); err != nil {
+			t.Fatal(err)
 		}
-		playAs(t, filepath.Join(dir, "bin", name))
 	}
 	write("gh.out", w.ghOutput, 0o600)
 	write("world.ps1", asOnWindows, 0o600)
@@ -221,7 +286,7 @@ func (w world) installOnWindowsIn(t *testing.T, dir string) (int, string, string
 
 	var archive bytes.Buffer
 	zipped := zip.NewWriter(&archive)
-	content := map[string]string{"runos.exe": newRunos, "wintun.dll": newDriver, "LICENSE.wintun.txt": "a licence"}
+	content := map[string]string{"runos.exe": w.newProgram(t), "wintun.dll": newDriver, "LICENSE.wintun.txt": "a licence"}
 	if w.noDriver {
 		delete(content, "wintun.dll")
 	}
@@ -250,7 +315,7 @@ func (w world) installOnWindowsIn(t *testing.T, dir string) (int, string, string
 		args = append([]string{"-ExecutionPolicy", "Bypass"}, args...)
 	}
 	cmd := exec.Command(shell, args...)
-	cmd.Env = powershellEnv(filepath.Join(dir, "bin"), "WORK="+dir, "HOME="+dir, "TEMP="+dir, "TMP="+dir, "TMPDIR="+dir,
+	cmd.Env = powershellEnv(path, "WORK="+dir, "HOME="+dir, "TEMP="+dir, "TMP="+dir, "TMPDIR="+dir,
 		"LOCALAPPDATA="+dir, "SCRIPT="+script, "GH_EXIT="+w.ghExit, "GH_HOST=ghe.example.com", "BROKEN_GH="+w.brokenGh)
 	if w.diskFull {
 		cmd.Env = append(cmd.Env, "DISK_FULL=1")
@@ -277,7 +342,23 @@ func (w world) installOnWindowsIn(t *testing.T, dir string) (int, string, string
 	} else if err != nil {
 		t.Fatal(err)
 	}
+	alive, started := stillRuns(dir)
+	if len(alive) != 0 || (started == 0) != (w.noGh && !w.realRunos) {
+		t.Errorf("the installer started %d programs, and %v still run after it", started, alive)
+	}
 	return code, string(out), dir
+}
+
+// newProgram is the new runos.exe: a text, or a program that runs, a little different from the old one.
+func (w world) newProgram(t *testing.T) string {
+	if !w.realRunos {
+		return newRunos
+	}
+	body, err := testProgram()
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(body) + "new"
 }
 
 // complete is the install folder after an install.
@@ -297,9 +378,10 @@ func windowsRunos(dir string) (string, string) {
 
 // TestTheWindowsInstallerNeedsAYesToo: the same rule and the same answers of gh as for cli-install.sh.
 func TestTheWindowsInstallerNeedsAYesToo(t *testing.T) {
+	t.Parallel()
 	for name, w := range noYes() {
 		t.Run("stops: "+name, func(t *testing.T) {
-			t.Parallel() // PowerShell needs seconds to start
+			t.Parallel()
 			code, out, dir := w.installOnWindows(t)
 			got, files := windowsRunos(dir)
 			if code != 1 || got != "" || files != "" || !has(out, "Installation aborted") || !has(out, whatToDo) {
@@ -312,7 +394,7 @@ func TestTheWindowsInstallerNeedsAYesToo(t *testing.T) {
 	}
 	for name, w := range notRun {
 		t.Run("goes on: "+name, func(t *testing.T) {
-			t.Parallel() // PowerShell needs seconds to start
+			t.Parallel()
 			code, out, dir := w.installOnWindows(t)
 			got, files := windowsRunos(dir)
 			if code != 0 || got != newRunos || files != complete || !has(out, "Signature verification skipped") || has(out, "RemoteException") {
@@ -331,6 +413,7 @@ func TestTheWindowsInstallerNeedsAYesToo(t *testing.T) {
 
 // TestAFullDiskKeepsTheOldBinaryOnWindows: as TestAFullDiskKeepsTheOldBinary.
 func TestAFullDiskKeepsTheOldBinaryOnWindows(t *testing.T) {
+	t.Parallel()
 	for old, want := range map[string]string{"": "", "the old runos": "runos.exe"} {
 		code, out, dir := world{noGh: true, diskFull: true, oldRunos: old}.installOnWindows(t)
 		if got, files := windowsRunos(dir); code != 1 || got != old || files != want || !has(out, "Installation aborted") {
@@ -378,6 +461,7 @@ func TestAMoveThatFailsNeverLeavesTheUserWithoutRunosOnWindows(t *testing.T) {
 // TestAReleaseWithoutTheDriverSaysSo: the first releases had no VPN on Windows, and a new archive could
 // lose the file.
 func TestAReleaseWithoutTheDriverSaysSoOnWindows(t *testing.T) {
+	t.Parallel()
 	const missing = "has no wintun.dll"
 	code, out, dir := world{noGh: true, noDriver: true}.installOnWindows(t)
 	if got, files := windowsRunos(dir); code != 0 || got != newRunos || files != "runos.exe" || !has(out, missing) {
@@ -391,6 +475,7 @@ func TestAReleaseWithoutTheDriverSaysSoOnWindows(t *testing.T) {
 // TestAnInstallRemovesWhatAStoppedOneLeft: a window that closes at the wrong moment leaves files, and a
 // runos that ran could not be removed.
 func TestAnInstallRemovesWhatAStoppedOneLeftOnWindows(t *testing.T) {
+	t.Parallel()
 	dir := t.TempDir()
 	folder := filepath.Join(dir, "RunOS", "bin")
 	if err := os.MkdirAll(folder, 0o755); err != nil {
@@ -410,6 +495,7 @@ func TestAnInstallRemovesWhatAStoppedOneLeftOnWindows(t *testing.T) {
 
 // TestAFailedDownloadSaysWhyOnWindows: as TestAFailedDownloadSaysWhy.
 func TestAFailedDownloadSaysWhyOnWindows(t *testing.T) {
+	t.Parallel()
 	for _, w := range noNetwork(".zip") {
 		code, out, dir := w.installOnWindows(t)
 		if got, _ := windowsRunos(dir); code != 1 || got != "" || !has(out, "The remote name could not be resolved") || has(out, "is pending") {
@@ -426,6 +512,7 @@ func TestAFailedDownloadSaysWhyOnWindows(t *testing.T) {
 // https to http, so the pointer and the digest allow none. GitHub redirects the archive, and the digest
 // guards that one.
 func TestTheWindowsInstallerTakesTheDigestFromTheRegistryItself(t *testing.T) {
+	t.Parallel()
 	_, out, dir := world{noGh: true}.installOnWindows(t)
 	raw, _ := os.ReadFile(filepath.Join(dir, "downloads.log"))
 	calls := strings.Split(strings.TrimSpace(string(raw)), "\n")
@@ -433,20 +520,31 @@ func TestTheWindowsInstallerTakesTheDigestFromTheRegistryItself(t *testing.T) {
 		t.Fatalf("%d downloads, want the pointer, the digest and the archive: %q\n%s", len(calls), calls, out)
 	}
 	for _, call := range calls[:2] {
-		if !strings.HasSuffix(strings.TrimSpace(call), "redirects=0") {
+		if !strings.Contains(call, "redirects=0 ") {
 			t.Errorf("%s: can follow a redirect", call)
 		}
 	}
 }
 
 // TestWindowsPowerShellAndARealServer: the stand-ins above only see that the script asks for no
-// redirect, and an error of their own for a missing page. This is what PowerShell does with a real server.
+// redirect and has limits, and give an error of their own for a missing page. This is what PowerShell does
+// with a real server.
 func TestWindowsPowerShellAndARealServer(t *testing.T) {
+	t.Parallel()
 	mux := http.NewServeMux()
 	mux.HandleFunc("/digest", func(w http.ResponseWriter, _ *http.Request) { _, _ = fmt.Fprint(w, "the digest") })
 	mux.Handle("/moved", http.RedirectHandler("/digest", http.StatusFound))
+	end := make(chan struct{})
+	mux.HandleFunc("/silent", func(http.ResponseWriter, *http.Request) { <-end })
+	mux.HandleFunc("/stops", func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Length", "1000000")
+		_, _ = w.Write(make([]byte, 1000))
+		w.(http.Flusher).Flush()
+		<-end
+	})
 	server := httptest.NewServer(mux)
 	defer server.Close()
+	defer close(end)
 	cmd := exec.Command(powershell(t), "-NoProfile", "-NonInteractive", "-Command", `
 $ErrorActionPreference = "Stop"
 $ProgressPreference = "SilentlyContinue"
@@ -456,10 +554,15 @@ foreach ($page in "digest", "moved") {
     try { $got += "$page " + (Invoke-RestMethod -Uri "$env:SERVER/$page" -TimeoutSec 30 -MaximumRedirection 0) } catch { $got += "$page refused" }
 }
 try { [void](Invoke-WebRequest -Uri "$env:SERVER/missing" -UseBasicParsing -TimeoutSec 30 -MaximumRedirection 0) } catch { $got += "missing " + [int]$_.Exception.Response.StatusCode }
+try { Invoke-WebRequest -Uri "$env:SERVER/silent" -OutFile "$env:HOME/out" -UseBasicParsing -TimeoutSec 2 } catch { $got += "silent ends" }
+# Windows PowerShell 5.1 does not have this limit. It ends after 5 minutes by itself, too long for a test.
+if ((Get-Command Invoke-WebRequest).Parameters.ContainsKey("OperationTimeoutSeconds")) {
+    try { Invoke-WebRequest -Uri "$env:SERVER/stops" -OutFile "$env:HOME/out" -UseBasicParsing -TimeoutSec 60 -OperationTimeoutSeconds 2 } catch { $got += "stops ends" }
+} else { $got += "stops ends" }
 Write-Output ($got -join ", ")`)
 	cmd.Env = powershellEnv("", "SERVER="+server.URL, "HOME="+t.TempDir())
 	out, err := cmd.CombinedOutput()
-	if want := "digest the digest, digest the digest, moved refused, moved refused, missing 404"; err != nil || !has(string(out), want) {
+	if want := "digest the digest, digest the digest, moved refused, moved refused, missing 404, silent ends, stops ends"; err != nil || !has(string(out), want) {
 		t.Errorf("%v, want %q\n%s", err, want, out)
 	}
 }
@@ -467,6 +570,7 @@ Write-Output ($got -join ", ")`)
 // TestAWindowsScriptThatIsCutOffIsAnError: as TestAScriptThatIsCutOffIsAnError. PowerShell reads a whole
 // script before it runs a line, so it is enough that no part of the script can be read as a script.
 func TestAWindowsScriptThatIsCutOffIsAnError(t *testing.T) {
+	t.Parallel()
 	cmd := exec.Command(powershell(t), "-NoProfile", "-NonInteractive", "-Command", `
 $ErrorActionPreference = "Stop"
 $script = (Get-Content -Raw cli-install.ps1).TrimEnd()
