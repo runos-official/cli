@@ -442,6 +442,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 
 	// Prepare deployment.
 	progress("Preparing deployment...\n")
+	newApp := deployConfig.ID == ""
 	prepResp, err := prepareDeployment(svc, deployConfig)
 	if err != nil {
 		return fmt.Errorf("failed to prepare deployment: %w", err)
@@ -497,7 +498,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	progress("Creating archive...\n")
 	tarball, err := createDeployTarball(body.archiveRoot)
 	if err != nil {
-		return fmt.Errorf("failed to create archive: %w", err)
+		return unfinishedDeploy(fmt.Errorf("failed to create archive: %w", err), prepResp, newApp, cid)
 	}
 
 	progress("Archive size: %d bytes\n", tarball.Len())
@@ -510,7 +511,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// Upload tarball
 	progress("Uploading archive...\n")
 	if err := svc.UploadTarball(prepResp.UploadURL, prepResp.Token, tarball); err != nil {
-		return fmt.Errorf("failed to upload archive: %w", err)
+		return unfinishedDeploy(fmt.Errorf("failed to upload archive: %w", err), prepResp, newApp, cid)
 	}
 
 	progress("Upload complete.\n")
