@@ -266,10 +266,13 @@ if (Test-Path -LiteralPath $target -PathType Container) { Abort-Install "$target
 $newFiles = @{}
 try {
     Expand-Archive -Path $archivePath -DestinationPath $tmpDir -Force
-    # The VPN needs wintun.dll beside runos.exe. Old releases do not have it.
+    # The VPN needs wintun.dll beside runos.exe. The first releases do not have it.
     foreach ($name in "runos.exe", "wintun.dll") {
         $unpacked = Join-Path $tmpDir $name
-        if ($name -ne "runos.exe" -and -not (Test-Path -LiteralPath $unpacked)) { continue }
+        if ($name -ne "runos.exe" -and -not (Test-Path -LiteralPath $unpacked)) {
+            Write-Host "RunOS CLI $tag has no $name, so the VPN of runos does not work with it." -ForegroundColor Yellow
+            continue
+        }
         $newFiles[$name] = Join-Path $installDir (".$name." + [guid]::NewGuid().ToString("N") + ".new")
         Copy-Item $unpacked $newFiles[$name]
         $size = (Get-Item -LiteralPath $newFiles[$name] -Force).Length
@@ -286,8 +289,9 @@ Remove-Item -Recurse -Force $tmpDir -ErrorAction SilentlyContinue
 # runos.exe comes last: a new runos.exe without its driver would have no VPN.
 if ($newFiles["wintun.dll"]) { Install-File $newFiles["wintun.dll"] "wintun.dll" }
 Install-File $newFiles["runos.exe"] "runos.exe"
-Get-ChildItem -Path $installDir -Filter "*.old" -Force |
-    Where-Object { $_.Name -match '^[.](runos[.]exe|wintun[.]dll)[.][0-9a-f]{32}[.]old$' } |
+# What a stopped install left goes too.
+Get-ChildItem -LiteralPath $installDir -Force |
+    Where-Object { $_.Name -match '^[.](runos[.]exe|wintun[.]dll)[.][0-9a-f]{32}[.](old|new)$' } |
     Remove-Item -Force -ErrorAction SilentlyContinue
 
 Write-Host "Installed to $target" -ForegroundColor Green
