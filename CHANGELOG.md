@@ -27,6 +27,7 @@
 - The source archive of `runos deploy` and of an image build no longer records the user name, the group name and the ids of the machine that made it.
 - The help of `runos login` now names `RUNOS_ACCOUNT_ID` as the way to address another account for one command. Before, it named a flag that the other commands do not have.
 - `runos update` now installs only an archive whose digest is in the RunOS registry, as the installer does. It installs nothing when the registry (`runoscdn.com`) does not answer or does not know the version yet. Before, it compared the archive only with a checksum file of the same GitHub release.
+- The refusal of an API URL no longer prints its path, because a path can hold a credential too.
 
 ## v1.27.0
 

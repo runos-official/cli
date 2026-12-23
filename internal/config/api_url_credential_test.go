@@ -18,6 +18,10 @@ func TestAPIURLTextsHideACredential(t *testing.T) {
 		"http://api.example.test/#" + secret,
 		"user:" + secret + "@api.example.test",
 		"http://user:" + secret + "%zz@api.example.test",
+		"http://api.example.test/hooks/" + secret,
+		"http:/api.example.test/" + secret,
+		"api.example.test/" + secret,
+		`http:\\api.example.test\` + secret,
 	} {
 		t.Setenv("RUNOS_API_URL", value)
 		err := CheckAPIURLTransport(nil)
@@ -44,4 +48,14 @@ func stderrOf(t *testing.T, fn func()) string {
 	w.Close()
 	out, _ := io.ReadAll(r)
 	return string(out)
+}
+
+// An address with nothing to hide is quoted whole, so that the person sees the typing error.
+func TestAPIURLTextsQuoteAPlainAddress(t *testing.T) {
+	for _, value := range []string{"http://api.example.test", "http://api.example.test/", "api.example.test", "htp://api.example.test:8443"} {
+		t.Setenv("RUNOS_API_URL", value)
+		if err := CheckAPIURLTransport(nil); err == nil || !strings.Contains(err.Error(), value) {
+			t.Errorf("err = %v, want one that quotes %s", err, value)
+		}
+	}
 }

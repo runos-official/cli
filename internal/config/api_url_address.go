@@ -23,9 +23,13 @@ func ShownAddress(address string) string {
 }
 
 // rejectedAddress is an address as its refusal quotes it: whole, so that the person sees the
-// typing error, unless it has a part that can hold a credential.
+// typing error, unless it has a part that can hold a credential. A path is such a part.
 func rejectedAddress(address string) string {
-	if strings.ContainsAny(address, "@?#") {
+	_, rest, found := strings.Cut(address, "://")
+	if !found {
+		rest = address
+	}
+	if strings.ContainsAny(address, `@?#\`) || strings.Contains(strings.TrimSuffix(rest, "/"), "/") {
 		return ShownAddress(address)
 	}
 	return address
