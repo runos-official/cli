@@ -83,8 +83,9 @@ func (f *Formatter) formatMaintenanceView(data []byte, _ *manifest.Output) (bool
 //
 // DETECTION IS BY SHAPE, never by the command path, which copies the
 // teardown hook beside it. Two keys engage the hook: a top-level
-// `generatedAt`, and a top-level `clusters` array whose every element is
-// an object. The first key is what carries the discrimination.
+// `generatedAt`, and a top-level `clusters` that is an array or null. The
+// first key is what carries the discrimination. An element that is not an
+// object is skipped, so it costs no other cluster its table (FCR 1997).
 // `clusters/list` also answers `{"clusters":[...]}`, including an empty
 // list, and it does not carry `generatedAt`.
 //
@@ -108,15 +109,13 @@ func maintenanceClusters(envelope map[string]any) ([]map[string]any, bool) {
 	}
 	list, ok := raw.([]any)
 	if !ok {
-		return nil, false
+		return nil, raw == nil
 	}
 	clusters := make([]map[string]any, 0, len(list))
 	for _, item := range list {
-		cluster, ok := item.(map[string]any)
-		if !ok {
-			return nil, false
+		if cluster, ok := item.(map[string]any); ok {
+			clusters = append(clusters, cluster)
 		}
-		clusters = append(clusters, cluster)
 	}
 	return clusters, true
 }

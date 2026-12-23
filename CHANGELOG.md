@@ -37,6 +37,7 @@
 - `runos procedures` now says that the server does not offer Procedures when it answers with a bare 404.
 - A command of a module that is not enabled now names that module also when an id is given. Before, it was an unknown command.
 - A boolean flag with its value after a space, such as `--vm-host false`, is now refused with the right spelling, `--vm-host=false`. Before, the flag was set to true and `false` was taken as an argument.
+- The maintenance view no longer loses every cluster when the server sends an empty entry in its cluster list, or no list.
 
 ## v1.27.0
 
