@@ -524,6 +524,11 @@ func TestTheWindowsInstallerTakesTheDigestFromTheRegistryItself(t *testing.T) {
 			t.Errorf("%s: can follow a redirect", call)
 		}
 	}
+	for i, want := range []string{"seconds=30", "seconds=30,", "seconds=60,60"} {
+		if !strings.HasSuffix(strings.TrimSpace(calls[i]), want) {
+			t.Errorf("%s: want %s, so that no download waits for ever", calls[i], want)
+		}
+	}
 }
 
 // TestWindowsPowerShellAndARealServer: the stand-ins above only see that the script asks for no

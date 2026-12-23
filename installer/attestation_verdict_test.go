@@ -243,6 +243,9 @@ func TestNoDownloadFollowsARedirectToHTTP(t *testing.T) {
 		t.Fatalf("%d downloads, want the pointer, the digest and the archive: %q", len(calls), calls)
 	}
 	for _, call := range calls {
+		if !strings.Contains(call, "--connect-timeout 30 --speed-limit 1 --speed-time 60 ") {
+			t.Errorf("curl %s: can wait for ever", call)
+		}
 		if !strings.Contains(call, "--proto-redir =https ") {
 			t.Errorf("curl %s: can follow a redirect to http", call)
 		}

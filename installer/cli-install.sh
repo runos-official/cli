@@ -130,7 +130,9 @@ sha256_of() {
     fi
 }
 
-# Every download below refuses a redirect from https to http (--proto-redir).
+# Every download below refuses a redirect from https to http. It ends with an error when there is no
+# connection in 30 seconds, or when nothing arrives for a minute.
+CURL_ARGS=(-fsSL --proto-redir =https --connect-timeout 30 --speed-limit 1 --speed-time 60)
 
 # Resolve the version (tag) to install: the --release pin, else the validated
 # current.json pointer. A pin that has no validated digest yet fails closed
@@ -141,7 +143,7 @@ if [ -n "$RELEASE" ]; then
     PINNED="1"
 else
     # curl itself names the cause of a failure.
-    CURRENT_JSON=$(curl -fsSL --proto-redir =https "${REGISTRY_BASE}/current.json") || CURRENT_JSON=""
+    CURRENT_JSON=$(curl "${CURL_ARGS[@]}" "${REGISTRY_BASE}/current.json") || CURRENT_JSON=""
     if [ -z "$CURRENT_JSON" ]; then
         abort "could not resolve the current validated version"
     fi
@@ -155,7 +157,7 @@ fi
 # Fetch the validated digest for this exact tag + platform.
 DIGEST_URL="${REGISTRY_BASE}/${TAG}/runos-${PLATFORM}-${ARCH}.sha256"
 CURL_ERROR=$(mktemp)
-if ! EXPECTED=$(curl -fsSL --proto-redir =https "$DIGEST_URL" 2>"$CURL_ERROR" | tr -d '[:space:]'); then
+if ! EXPECTED=$(curl "${CURL_ARGS[@]}" "$DIGEST_URL" 2>"$CURL_ERROR" | tr -d '[:space:]'); then
     CAUSE=$(cat "$CURL_ERROR")
     rm -f "$CURL_ERROR"
     # Only a 404 says that the registry has no digest.
@@ -195,7 +197,7 @@ echo -e "${YELLOW}Downloading RunOS CLI ${TAG} from GitHub...${NC}"
 echo -e "  Source: ${ARCHIVE_URL}"
 echo -e "  View source code: https://github.com/runos-official/cli"
 echo ""
-if ! curl -fsSL --proto-redir =https -o "$ARCHIVE_PATH" "$ARCHIVE_URL"; then
+if ! curl "${CURL_ARGS[@]}" -o "$ARCHIVE_PATH" "$ARCHIVE_URL"; then
     abort "could not download the release archive for ${TAG}"
 fi
 
