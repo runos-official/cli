@@ -1,4 +1,5 @@
 #!/bin/bash
+{ # The shell reads up to the closing brace before it runs a line, so a download that is cut off is an error.
 #
 # RunOS CLI installer.
 #
@@ -199,7 +200,7 @@ if [ "$ACTUAL" != "$EXPECTED" ]; then
     echo -e "  ${YELLOW}computed:${NC} ${ACTUAL}"
     abort "verification failed: archive digest does not match the validated digest"
 fi
-echo -e "${GREEN}Verified build provenance (sha256 matches the validated registry).${NC}"
+echo -e "${GREEN}Verified digest (sha256 matches the validated registry).${NC}"
 
 # --- Layer 2: signature-level attestation check (optional, defense-in-depth) ---
 # When the GitHub CLI is present, verify the downloaded ARCHIVE against its build-provenance
@@ -222,7 +223,7 @@ warn_attestation() {
 attestation_not_run() {
     # gh ends with 4 when there is no sign-in.
     [ "$1" -eq 4 ] && return 0
-    local reason='HTTP 401|HTTP 429|HTTP 5[0-9][0-9]|returned status code 5[0-9][0-9]|rate limit'
+    local reason='HTTP 401|HTTP 429|HTTP 5[0-9][0-9]|(returned|http) status code:? 5[0-9][0-9]|rate limit'
     reason="$reason|error connecting to|dial tcp|proxyconnect tcp|no such host|connection refused|connection reset by peer"
     reason="$reason|network is unreachable|no route to host|i/o timeout|TLS handshake timeout|Client[.]Timeout exceeded"
     # gh could not load the trust roots of Sigstore, which it gets from the network.
@@ -244,14 +245,16 @@ elif gh_too_old; then
     warn_attestation "this 'gh' is too old for 'attestation verify' (need gh >= 2.49)"
 else
     # GH_HOST: someone who works with a GitHub Enterprise server must ask github.com here.
-    ATTEST_OUT=$(GH_HOST=github.com gh attestation verify "$ARCHIVE_PATH" \
+    # The exit code alone is no yes: gh 2.61.0 to 2.66.1 can end with 0 without a check (CVE-2025-25204).
+    # A yes is exit 0 with a verification result in the JSON.
+    ATTEST_OUT=$(GH_HOST=github.com gh attestation verify "$ARCHIVE_PATH" --format json \
         --repo "$ATTEST_REPO" \
         --cert-identity-regex "$ATTEST_SAN_REGEX" \
         --cert-oidc-issuer "$ATTEST_OIDC_ISSUER" 2>&1) && ATTEST_RC=0 || ATTEST_RC=$?
 
-    if [ "$ATTEST_RC" -eq 0 ]; then
+    if [ "$ATTEST_RC" -eq 0 ] && [[ "$ATTEST_OUT" == *'"verificationResult"'* ]]; then
         echo -e "${GREEN}Verified build-provenance attestation signature (gh attestation verify).${NC}"
-    elif attestation_not_run "$ATTEST_RC" "$ATTEST_OUT"; then
+    elif [ "$ATTEST_RC" -ne 0 ] && attestation_not_run "$ATTEST_RC" "$ATTEST_OUT"; then
         warn_attestation "gh could not complete attestation verification ($(printf '%s' "$ATTEST_OUT" | grep -v '^$' | head -n1))"
     else
         printf '%s\n' "$ATTEST_OUT" >&2
@@ -330,3 +333,4 @@ if [ -n "$RUNOS_BIN" ]; then
     echo -e "    2. Run ${GREEN}runos mcp configure claude${NC} in your project directory"
     echo ""
 fi
+}

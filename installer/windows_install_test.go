@@ -143,6 +143,7 @@ func windowsRunos(dir string) (string, int) {
 func TestTheWindowsInstallerNeedsAYesToo(t *testing.T) {
 	for name, w := range noYes() {
 		t.Run("stops: "+name, func(t *testing.T) {
+			t.Parallel() // PowerShell needs seconds to start
 			code, out, dir := w.installOnWindows(t)
 			got, files := windowsRunos(dir)
 			if code != 1 || got != "" || files != 0 || !strings.Contains(out, "Installation aborted") || !strings.Contains(out, whatToDo) {
@@ -155,6 +156,7 @@ func TestTheWindowsInstallerNeedsAYesToo(t *testing.T) {
 	}
 	for name, w := range notRun {
 		t.Run("goes on: "+name, func(t *testing.T) {
+			t.Parallel() // PowerShell needs seconds to start
 			code, out, dir := w.installOnWindows(t)
 			got, files := windowsRunos(dir)
 			if code != 0 || got != newRunos || files != 1 || !strings.Contains(out, "Signature verification skipped") {

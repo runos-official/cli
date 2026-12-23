@@ -47,9 +47,13 @@ repository's release pipeline produced. The chain has three parts:
 3. **Fail-closed installers (curl | bash and PowerShell).** The installer resolves
    the version, downloads the archive by **exact tag** (never `latest/download`),
    fetches the validated digest over plain HTTPS, recomputes the sha256 locally, and
-   compares. A match installs; a mismatch, missing digest, or pinned-but-unvalidated
-   version aborts with nothing installed. The client needs no Sigstore or `gh`
-   tooling, only a sha256 compare. The self-updater (`runos update`) reads the same
+   compares. A mismatch, missing digest, or pinned-but-unvalidated version aborts with
+   nothing installed. When the GitHub CLI (`gh`) is present, a match alone is not enough:
+   `gh` must also confirm the attestation of part 1, with a verification result and not
+   only with exit code 0. The install goes on without that confirmation only when the
+   check could not run (`gh` absent, older than 2.49 or not signed in, no network, a rate
+   limit, a server error), and it says so. Every other answer aborts. Both installers
+   follow this rule. The self-updater (`runos update`) reads the same
    registry, by the exact version, before it downloads anything. It installs nothing
    when the registry does not answer, does not know the version, or holds another
    digest. It also compares the archive with the release's `checksums.txt`.
