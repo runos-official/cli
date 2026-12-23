@@ -22,10 +22,15 @@ func revealCommand(command, method, endpoint, tier string) manifest.Command {
 
 func revealExecutor(t *testing.T, cmd manifest.Command) (*CommandExecutor, *[]string) {
 	t.Helper()
+	return revealExecutorAnswering(t, cmd, `{"username":"admin","password":"fixture-value"}`)
+}
+
+func revealExecutorAnswering(t *testing.T, cmd manifest.Command, answer string) (*CommandExecutor, *[]string) {
+	t.Helper()
 	calls := &[]string{}
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		*calls = append(*calls, r.Method+" "+r.URL.RequestURI())
-		_, _ = w.Write([]byte(`{"username":"admin","password":"fixture-value"}`))
+		_, _ = w.Write([]byte(answer))
 	}))
 	t.Cleanup(srv.Close)
 	t.Setenv("HOME", t.TempDir())
@@ -125,5 +130,70 @@ func TestToolListOffersRevealOnSecretTools(t *testing.T) {
 	}
 	if _, ok := content.InputSchema.Properties[revealArgName]; ok || content.Name == "" {
 		t.Errorf("services_valkey_data must be listed without reveal: %+v", content)
+	}
+}
+
+// A create that finds the user there answers the password in use. That one is
+// hidden like any read of it; a password the call just made is shown, because
+// this is the moment to hand it over.
+func TestCreateDatabaseHidesAPasswordAlreadyInUse(t *testing.T) {
+	const kept, made = `{"username":"u","password":"fixture-value","passwordReused":true}`, `{"username":"u","password":"fixture-value","passwordReused":false}`
+	cases := []struct {
+		name, answer string
+		reveal       any
+		shown        bool
+	}{
+		{"kept", kept, nil, false},
+		{"kept, reveal is not a boolean", kept, "true", false},
+		{"kept, revealed", kept, true, true},
+		{"new", made, nil, true},
+		// An older server does not say which it is.
+		{"unknown", `{"username":"u","password":"fixture-value"}`, nil, false},
+		{"unknown, not a boolean", `{"password":"fixture-value","passwordReused":"false"}`, nil, false},
+		{"not an object", `["fixture-value"]`, nil, false},
+		{"not JSON", `password fixture-value`, nil, false},
+		{"not JSON, revealed", `password fixture-value`, true, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			cmd := revealCommand("services/mysql/{id}/create-database", http.MethodPatch, "/:aid/:cid/services/mysql/:id/create-database", "sensitive_write")
+			executor, calls := revealExecutorAnswering(t, cmd, tc.answer)
+			args := map[string]any{"id": "svc1"}
+			if tc.reveal != nil {
+				args[revealArgName] = tc.reveal
+			}
+			result, err := executor.Execute("services_mysql_create-database", args)
+			if err != nil {
+				t.Fatalf("the database was made, so the call must not fail: %v", err)
+			}
+			if got := strings.Contains(result, "fixture-value"); got != tc.shown {
+				t.Errorf("password shown = %v, want %v: %s", got, tc.shown, result)
+			}
+			if !tc.shown && (!strings.Contains(result, "services_mysql_user-credentials") || !strings.Contains(result, "reveal=true")) {
+				t.Errorf("the answer does not say how to read the password: %s", result)
+			}
+			if len(*calls) != 1 || strings.Contains((*calls)[0], "reveal") {
+				t.Errorf("requests = %q, want one without reveal", *calls)
+			}
+		})
+	}
+}
+
+func TestCreateDatabaseOffersReveal(t *testing.T) {
+	srv := newTestServer("sensitive_write", &mockExecutor{result: "ok"})
+	srv.manifest.Commands = []manifest.Command{
+		revealCommand("services/mysql/{id}/create-database", http.MethodPatch, "/:aid/:cid/services/mysql/:id/create-database", "sensitive_write"),
+		revealCommand("services/postgresql/{id}/create-database", http.MethodPatch, "/:aid/:cid/services/postgresql/:id/create-database", "sensitive_write"),
+	}
+	seen := map[string]Tool{}
+	for _, tool := range srv.buildTools() {
+		seen[tool.Name] = tool
+	}
+	mysql, postgres := seen["services_mysql_create-database"], seen["services_postgresql_create-database"]
+	if prop, ok := mysql.InputSchema.Properties[revealArgName]; !ok || prop.Type != "boolean" || !strings.Contains(mysql.Description, "reveal=true") {
+		t.Errorf("the MySQL tool does not offer reveal: %+v", mysql)
+	}
+	if _, ok := postgres.InputSchema.Properties[revealArgName]; ok || postgres.Name == "" {
+		t.Errorf("the PostgreSQL tool always makes a new password and needs no reveal: %+v", postgres)
 	}
 }
