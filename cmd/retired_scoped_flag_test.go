@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"os"
-	"os/exec"
 	"strings"
 	"testing"
 )
@@ -77,7 +76,7 @@ func TestChangelog_OneEntryForTheRetiredFlag(t *testing.T) {
 // TestChangelog_ReleasedSectionUnchanged (criterion 8): the v1.25.0
 // section equals the one released under tag v1.25.0.
 func TestChangelog_ReleasedSectionUnchanged(t *testing.T) {
-	tagged, err := exec.Command("git", "show", "v1.25.0:CHANGELOG.md").Output()
+	tagged, err := gitHere(t, "show", "v1.25.0:CHANGELOG.md").Output()
 	if err != nil {
 		t.Skipf("tag v1.25.0 is not readable here: %v", err)
 	}

@@ -11,6 +11,14 @@
 #
 set -euo pipefail
 
+# Git sets GIT_DIR, GIT_INDEX_FILE and more for each program that a hook starts. With them the git calls below, a forced
+# push too, would work on the repository of the caller and its real origin. Drop every variable that git itself calls
+# local to one repository.
+GIT_LOCAL="$(env -i PATH="$PATH" git rev-parse --local-env-vars)"
+[[ -n "$GIT_LOCAL" ]] || { echo "git names no local variables" >&2; exit 1; }
+# shellcheck disable=SC2086
+unset $GIT_LOCAL
+
 R="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 T="$(mktemp -d)"
 trap 'rm -rf "$T"' EXIT
