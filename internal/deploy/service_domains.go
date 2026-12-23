@@ -119,8 +119,6 @@ func (s *Service) GetAppCustomDomains(appID string) ([]string, error) {
 }
 
 // uniqueFqdns drops empty and repeated names and keeps the first order.
-// The domain-removal gate reads the app's names through it from either
-// source: the account list or deploy-state's domains.
 func uniqueFqdns(fqdns []string) []string {
 	seen := make(map[string]struct{})
 	var out []string

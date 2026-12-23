@@ -325,6 +325,10 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 			return errors.New("a VCS deploy needs the app id: add `id:` to runos.yaml, or pass --app <id> --sha <sha>")
 		}
 		cmd.SilenceUsage = true
+		force, _ := cmd.Flags().GetBool("force")
+		if err := preDeployDomainRemovalGate(preDeploy, deployConfig, true, force, flagYes); err != nil {
+			return err
+		}
 		configPathForServer := resolveVcsConfigPath(deployConfig, configPath)
 		return runDeployVCS(svc, stateReader, deployConfig.ID, flagSha, configPathForServer, flagAllowDirty, flagFollow, flagYes, jsonOutput, buildArgsCli)
 	}
@@ -410,7 +414,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// not a terminal (CI), --yes is set, or --force is set. A dry run
 	// shows no prompt: the server's change list names a domain removal.
 	if !flagDryRun {
-		if err := preDeployDomainRemovalGate(preDeploy, deployConfig, force, flagYes); err != nil {
+		if err := preDeployDomainRemovalGate(preDeploy, deployConfig, false, force, flagYes); err != nil {
 			cmd.SilenceUsage = true
 			cmd.SilenceErrors = true
 			return err

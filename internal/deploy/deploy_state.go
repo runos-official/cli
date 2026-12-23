@@ -48,6 +48,9 @@ type DeployCapabilities struct {
 	// EnvPreserved is true when a deploy keeps the env vars (plain and
 	// secret) that its body omits.
 	EnvPreserved bool `json:"envPreserved"`
+	// DomainsPreserved is true when a deploy from a repository keeps the
+	// custom domains that the committed runos.yaml says nothing about.
+	DomainsPreserved bool `json:"domainsPreserved"`
 }
 
 // StateDomain is one entry of deploy-state's domains member: a custom
@@ -115,10 +118,10 @@ func (s *DeployState) NetworkAccessLinks() ([]NetworkAccess, error) {
 	return decodeNetworkAccess(raw)
 }
 
-// DomainFqdns returns this app's custom-domain names from the domains
-// member, in the shape GetAppCustomDomains returns. The server answers
-// this app's rows only; the CLI applies no filter of its own.
-func (s *DeployState) DomainFqdns() ([]string, error) {
+// CustomDomains returns this app's custom domains from the domains
+// member, each name once. The server answers this app's rows only; the
+// CLI applies no filter of its own.
+func (s *DeployState) CustomDomains() ([]StateDomain, error) {
 	raw, err := s.Member("domains")
 	if err != nil {
 		return nil, err
@@ -127,11 +130,15 @@ func (s *DeployState) DomainFqdns() ([]string, error) {
 	if err := json.Unmarshal(raw, &domains); err != nil {
 		return nil, fmt.Errorf("failed to parse deploy-state domains: %w", err)
 	}
-	fqdns := make([]string, 0, len(domains))
+	seen := map[string]bool{"": true}
+	var out []StateDomain
 	for _, d := range domains {
-		fqdns = append(fqdns, d.Fqdn)
+		if !seen[d.Fqdn] {
+			seen[d.Fqdn] = true
+			out = append(out, d)
+		}
 	}
-	return uniqueFqdns(fqdns), nil
+	return out, nil
 }
 
 // GetDeployState reads the app's deploy state. A status of 400 or above

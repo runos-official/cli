@@ -274,7 +274,7 @@ func TestPreDeployDomainRemovalGate_ForceStillSurfacesWarning(t *testing.T) {
 	stderr := captureStderr(t, func() {
 		// Force=true, skipPrompt=true: we must still see the warning,
 		// not get a silent skip.
-		if err := preDeployDomainRemovalGate(testStatePhase(svc, srv.URL), c, true, true); err != nil {
+		if err := preDeployDomainRemovalGate(testStatePhase(svc, srv.URL), c, false, true, true); err != nil {
 			t.Fatalf("expected nil with --force, got: %v", err)
 		}
 	})
@@ -315,7 +315,7 @@ func TestPreDeployDomainRemovalGate_NoRemovalNoOutput(t *testing.T) {
 	}
 
 	stderr := captureStderr(t, func() {
-		if err := preDeployDomainRemovalGate(testStatePhase(svc, srv.URL), c, true, false); err != nil {
+		if err := preDeployDomainRemovalGate(testStatePhase(svc, srv.URL), c, false, true, false); err != nil {
 			t.Fatalf("got: %v", err)
 		}
 	})

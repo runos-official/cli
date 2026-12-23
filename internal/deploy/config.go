@@ -49,6 +49,10 @@ func (s StringOrSlice) MarshalJSON() ([]byte, error) {
 	return json.Marshal([]string(s))
 }
 
+// IsZero reports that the key is absent. An explicit empty list is not
+// zero: it says "no domains" and reaches the wire and SaveConfig (FCR 3968).
+func (s StringOrSlice) IsZero() bool { return s == nil }
+
 // BuildArgCliEntry is one `--build-arg KEY=VALUE` flag entry, carried on
 // the deploy request body as a structured list under `buildArgsCli`. The
 // CLI parses + validates + dedup-checks the flag values before sending;
@@ -72,6 +76,14 @@ type MappingDomain struct {
 	EnableCloudflareProxy bool `yaml:"enableCloudflareProxy,omitempty" json:"enableCloudflareProxy,omitempty"`
 }
 
+// DomainList is the domain list of one port. nil means that runos.yaml
+// says nothing about the domains of the port; an empty list means none.
+type DomainList []MappingDomain
+
+// IsZero reports that the key is absent, so that an explicit empty list
+// reaches the wire and survives SaveConfig (FCR 3968).
+func (l DomainList) IsZero() bool { return l == nil }
+
 // ServicePortMapping mirrors the conductor's canonical ServicePortMapping.
 // Sent verbatim to the prepare-cli-deployment endpoint.
 //
@@ -80,9 +92,9 @@ type MappingDomain struct {
 // mapping's port. Multi-port apps can therefore say "this domain → port 3000,
 // that domain → port 9090" unambiguously.
 type ServicePortMapping struct {
-	Port          int             `yaml:"port" json:"port"`
-	StandardHttps *bool           `yaml:"standardHttps,omitempty" json:"standardHttps,omitempty"`
-	Domains       []MappingDomain `yaml:"domains,omitempty" json:"domains,omitempty"`
+	Port          int        `yaml:"port" json:"port"`
+	StandardHttps *bool      `yaml:"standardHttps,omitempty" json:"standardHttps,omitempty"`
+	Domains       DomainList `yaml:"domains,omitempty" json:"domains,omitzero"`
 }
 
 // DeployConfig represents the runos.yaml configuration file.
@@ -192,7 +204,7 @@ type DeployConfig struct {
 	// under `servicePortMappings[].domains` so each domain binds to a
 	// specific port. The conductor still accepts top-level `domain` and
 	// folds it into the first mapping's `domains` for backwards compat.
-	Domain     StringOrSlice                 `yaml:"domain,omitempty" json:"domain,omitempty"`
+	Domain     StringOrSlice                 `yaml:"domain,omitempty" json:"domain,omitzero"`
 	Dockerfile string                        `yaml:"dockerfile,omitempty" json:"dockerfile,omitempty"`
 	StorageMb  *int                          `yaml:"storageMb,omitempty" json:"storageMb,omitempty"`
 	Requires   map[string]ServiceRequirement `yaml:"requires,omitempty" json:"requires,omitempty"`
@@ -723,6 +735,26 @@ func LocalDomainFqdns(c *DeployConfig) []string {
 		}
 	}
 	return out
+}
+
+// SaysNothingAboutDomain reports whether the yaml leaves the domains of
+// port unsaid: it has no list for that port, and no top-level `domain:`,
+// which is the list of the whole app. A port that the yaml does not have is
+// unsaid only when the yaml has no domain list at all. This is how a deploy
+// from a repository reads a committed runos.yaml (FCR 3963).
+func (c *DeployConfig) SaysNothingAboutDomain(port int) bool {
+	if c.Domain != nil {
+		return false
+	}
+	stated, unsaid := false, false
+	for _, m := range c.ServicePortMappings {
+		if m.Domains != nil {
+			stated = true
+		} else if m.Port == port {
+			unsaid = true
+		}
+	}
+	return unsaid || !stated
 }
 
 // HasLegacyFields reports whether the loaded config uses any of the

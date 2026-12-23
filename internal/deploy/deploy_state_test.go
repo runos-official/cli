@@ -68,9 +68,9 @@ func TestDeployState_DecodesContractD(t *testing.T) {
 		t.Errorf("NetworkAccessLinks = %v, %v", links, err)
 	}
 	// One name per fqdn, in answer order, no empty name.
-	fqdns, err := st.DomainFqdns()
-	if err != nil || !reflect.DeepEqual(fqdns, []string{"a.example.com", "b.example.com"}) {
-		t.Errorf("DomainFqdns = %v, %v", fqdns, err)
+	domains, err := st.CustomDomains()
+	if err != nil || len(domains) != 2 || domains[0].Fqdn != "a.example.com" || domains[0].Port != 3000 || domains[1].Fqdn != "b.example.com" {
+		t.Errorf("CustomDomains = %+v, %v", domains, err)
 	}
 	if st.SecretEnvKeys == nil || !reflect.DeepEqual(st.SecretEnvKeys.Keys, []string{"API_TOKEN"}) {
 		t.Errorf("SecretEnvKeys = %+v", st.SecretEnvKeys)
@@ -140,7 +140,7 @@ func TestDeployState_AbsentMemberIsAnError(t *testing.T) {
 		"envVars":       func() error { _, err := st.PlainEnvVars(); return err },
 		"dependencies":  func() error { _, err := st.AppDependencies(); return err },
 		"networkAccess": func() error { _, err := st.NetworkAccessLinks(); return err },
-		"domains":       func() error { _, err := st.DomainFqdns(); return err },
+		"domains":       func() error { _, err := st.CustomDomains(); return err },
 	}
 	for member, check := range checks {
 		err := check()

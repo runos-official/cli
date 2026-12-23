@@ -121,6 +121,13 @@ func preDeployCodeDriftCheck(src apps.CliArchiveLister, cid, configPath string, 
 // destructive-action signal is in the build log no matter how the
 // deploy was invoked.
 //
+// A CLI deploy sends the ports with their complete domain lists, so it
+// removes every domain that the yaml does not name. A deploy from a
+// repository (vcs) is different (FCR 3963): a current server keeps the
+// domains that the yaml says nothing about, and an older one removes them.
+// The gate leaves them out only when the server says that it keeps them.
+// Otherwise it warns that the deploy may remove them (FCR 3968).
+//
 // Skip semantics for the prompt:
 //   - --force: warning prints, proceeds without prompt
 //   - --yes: warning prints, proceeds without prompt
@@ -135,11 +142,11 @@ func preDeployCodeDriftCheck(src apps.CliArchiveLister, cid, configPath string, 
 // Returns nil to proceed; a non-nil error aborts the deploy (only
 // possible when the interactive prompt is reached and the user answers
 // no).
-func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, force, skipPrompt bool) error {
+func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, vcs, force, skipPrompt bool) error {
 	if c == nil || c.ID == "" {
 		return nil
 	}
-	serverDomains, err := src.appDomainFqdns(c.ID)
+	serverDomains, err := src.appDomains(c.ID)
 	if err != nil {
 		// Finding 1435: a 401/403 here has the same "which flag fixes
 		// this" problem as the code-drift gate's fail-closed refusal,
@@ -155,26 +162,44 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, f
 	for _, fqdn := range deploy.LocalDomainFqdns(c) {
 		local[fqdn] = struct{}{}
 	}
-	var removals []string
-	for _, fqdn := range serverDomains {
-		if _, kept := local[fqdn]; !kept {
-			removals = append(removals, fqdn)
+	var removals, possible []string
+	for _, d := range serverDomains {
+		if _, kept := local[d.Fqdn]; kept {
+			continue
+		}
+		if !vcs || !c.SaysNothingAboutDomain(d.Port) {
+			removals = append(removals, d.Fqdn)
+		} else if !src.keepsUnstatedDomains(c.ID) {
+			possible = append(possible, d.Fqdn)
 		}
 	}
-	if len(removals) == 0 {
+	if len(removals)+len(possible) == 0 {
 		return nil
 	}
 
 	// Always surface the warning. Skipping the prompt does not skip
 	// the destructive-action signal (I2-4e' fix).
-	fmt.Fprintln(os.Stderr, "WARNING: this deploy will REMOVE the following custom domain(s) attached to the app:")
-	for _, fqdn := range removals {
-		fmt.Fprintf(os.Stderr, "  - %s\n", fqdn)
+	if len(removals) > 0 {
+		fmt.Fprintln(os.Stderr, "WARNING: this deploy will REMOVE the following custom domain(s) attached to the app:")
+		for _, fqdn := range removals {
+			fmt.Fprintf(os.Stderr, "  - %s\n", fqdn)
+		}
+		fmt.Fprintln(os.Stderr)
 	}
-	fmt.Fprintln(os.Stderr)
+	if len(possible) > 0 {
+		fmt.Fprintln(os.Stderr, "WARNING: this deploy may REMOVE the following custom domain(s) attached to the app:")
+		for _, fqdn := range possible {
+			fmt.Fprintf(os.Stderr, "  - %s\n", fqdn)
+		}
+		fmt.Fprintln(os.Stderr)
+		fmt.Fprintln(os.Stderr, "runos.yaml says nothing about them, and this server does not report that it keeps such domains.")
+	}
 	fmt.Fprintln(os.Stderr, "Removal also drops any provider-managed DNS record (Cloudflare, etc.).")
 	fmt.Fprintln(os.Stderr, "To keep these domains, cancel and add them back to runos.yaml's `domain:` or")
 	fmt.Fprintln(os.Stderr, "`servicePortMappings[].domains[]` before redeploying.")
+	if vcs {
+		fmt.Fprintln(os.Stderr, "This check read the runos.yaml in this directory. The deploy reads the one in the commit.")
+	}
 
 	if force || skipPrompt {
 		fmt.Fprintln(os.Stderr)

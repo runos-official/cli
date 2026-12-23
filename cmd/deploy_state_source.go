@@ -184,9 +184,24 @@ func (p *deployStatePhase) networkAccess(appID string) ([]deploy.NetworkAccess, 
 	return fromPhase(p, appID, p.r.deploySvc.GetNetworkAccess, (*deploy.DeployState).NetworkAccessLinks)
 }
 
-// appDomainFqdns is the domain-removal gate's read: this app's names
-// only, from deploy-state's domains. Only the 404 fallback reads the
-// account-wide list and filters it.
-func (p *deployStatePhase) appDomainFqdns(appID string) ([]string, error) {
-	return fromPhase(p, appID, p.r.deploySvc.GetAppCustomDomains, (*deploy.DeployState).DomainFqdns)
+// appDomains is the domain-removal gate's read: this app's domains only,
+// from deploy-state's domains. Only the 404 fallback reads the
+// account-wide list and filters it; that list gives no port.
+func (p *deployStatePhase) appDomains(appID string) ([]deploy.StateDomain, error) {
+	return fromPhase(p, appID, func(id string) ([]deploy.StateDomain, error) {
+		fqdns, err := p.r.deploySvc.GetAppCustomDomains(id)
+		var domains []deploy.StateDomain
+		for _, fqdn := range fqdns {
+			domains = append(domains, deploy.StateDomain{Fqdn: fqdn})
+		}
+		return domains, err
+	}, (*deploy.DeployState).CustomDomains)
+}
+
+// keepsUnstatedDomains reports whether the server says that a deploy from
+// a repository keeps the domains that runos.yaml says nothing about. An
+// older server does not say it, and removes them.
+func (p *deployStatePhase) keepsUnstatedDomains(appID string) bool {
+	st, err := p.load(appID)
+	return err == nil && st != nil && st.Capabilities.DomainsPreserved
 }
