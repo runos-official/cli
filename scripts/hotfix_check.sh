@@ -17,7 +17,7 @@ source "$HERE/hotfix_lib.sh"
 cd "$HERE/.."
 
 VERSION="${1:-}"; REF="${2:-}"
-[[ -n "$VERSION" ]] || hotfix_die "usage: scripts/hotfix_check.sh vX.Y.Z [reviewed-ref]"
+[[ -n "$VERSION" && $# -le 2 ]] || hotfix_die "usage: scripts/hotfix_check.sh vX.Y.Z [reviewed-ref]"
 for tool in git go python3; do command -v "$tool" >/dev/null 2>&1 || hotfix_die "required tool not found: $tool"; done
 
 SCRATCH=""

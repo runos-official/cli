@@ -95,6 +95,9 @@ H1="$(git -C "$F/seed" rev-parse HEAD)"; ( cd "$F/host" && git fetch --quiet ori
 run_release v1.0.1 hotfix/fix --dry-run && ok "the section is found in a CHANGELOG longer than a pipe buffer" || bad "long CHANGELOG refused: $(cat "$F/err")"
 # Foreman passes the version without the leading v (its ${{ version }} is 1.0.1). Both spellings work.
 run_release 1.0.1 hotfix/fix --dry-run && ok "a version without the leading v is accepted by the release script" || bad "1.0.1 refused: $(cat "$F/err")"
+# An empty second argument must not hide the ref in the third one (FCR 2894).
+set +e; ( cd "$F/host" && "$R/scripts/hotfix_check.sh" v1.0.1 '' hotfix/other ) >"$F/out" 2>"$F/err"; rc=$?; set -e
+[[ "$rc" -ne 0 ]] && grep -q "usage: scripts/hotfix_check.sh" "$F/err" && ok "check refuses a third argument" || bad "check with a third argument (exit $rc): $(tail -1 "$F/err")"
 ( cd "$F/host" && "$R/scripts/hotfix_check.sh" 1.0.1 hotfix/fix ) >"$F/out" 2>"$F/err" || true; grep -q "not a final version" "$F/err" && bad "check refused 1.0.1 as not final" || ok "a version without the leading v passes the check script's version test"
 refuses "a version that is not X.Y.Z is still refused" "not a final version" 1.0 hotfix/fix --dry-run
 
