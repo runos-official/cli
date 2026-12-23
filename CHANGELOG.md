@@ -12,6 +12,7 @@
 - `runos kube access` now quotes a context name with a space, or another character that a shell reads, in the kubectl command that it suggests.
 - `runos whoami` with a secret credential no longer says that the server was not reached when the server answered with a 5xx. The note names the HTTP status, and `--json` adds `server_status`. `verified_reason` stays `unreachable` and the exit code stays 0.
 - `runos status` with `RUNOS_API_KEY` set now names that variable as the source of the credential and says how to stop using it. Before, it called the credential stored and pointed at `runos logout`, which does not clear the variable.
+- `runos deploy` no longer changes `runos.yaml` or your env files before the server accepts the deploy, so a refused deploy leaves them as they were. A plain env var that the server still holds, under a name that a `requires` entry now injects, no longer comes back into your plain env file, where it made the deploy fail. The help says which local files an accepted deploy writes.
 
 ## v1.27.0
 

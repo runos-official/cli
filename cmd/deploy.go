@@ -42,7 +42,7 @@ The runos.yaml file should contain at minimum:
       standardHttps: true
 
 Optional fields include dockerfile, resource limits, and service dependencies.
-` + deployDryRunHelp,
+` + deployLocalFilesHelp + deployDryRunHelp,
 	RunE: runDeploy,
 }
 
@@ -414,12 +414,10 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		}
 	}
 
-	// A dry run builds the same body with every local write kept in
-	// memory, then asks for the decision instead of preparing.
-	files := diskFiles()
-	if flagDryRun {
-		files = memoryFiles()
-	}
+	// Every local write of the body stays in memory until the server
+	// accepts the deploy. A dry run builds the same body, then asks for
+	// the decision instead of preparing.
+	files := memoryFiles()
 	body, err := buildDeployBody(files, preDeploy, deployConfig, configPath, cid, buildArgsCli)
 	if err != nil {
 		return err
@@ -448,6 +446,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	if err != nil {
 		return fmt.Errorf("failed to prepare deployment: %w", err)
 	}
+	files.writeHeld()
 
 	// Conductor advisory warnings (e.g. a nodeAffinityTags pin that
 	// currently matches zero nodes, so pods would sit Unschedulable).

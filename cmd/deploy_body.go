@@ -24,12 +24,13 @@ type deployBody struct {
 // pre-deploy sync, the env files, their local refusals, the secret
 // deletion guard, the archive root and Dockerfile checks, the secret
 // file contents and the --build-arg list. A real deploy and a dry run
-// both call it, so their bodies cannot differ; files decides whether
-// the sync's writes reach the disk.
+// both call it, so their bodies cannot differ; files holds the sync's
+// writes, which reach the disk once the server accepts the deploy.
 func buildDeployBody(files *deployLocalFiles, preDeploy *deployStatePhase, deployConfig *deploy.DeployConfig, configPath, cid string, buildArgsCli []deploy.BuildArgCliEntry) (*deployBody, error) {
 	configDir := filepath.Dir(configPath)
 
-	// Pre-deploy sync: pulls server-side env vars DOWN into the local files
+	// Pre-deploy sync: pulls server-side env vars DOWN into files, which
+	// holds them in memory until the server accepts the deploy (FCR 1164),
 	// so the deploy body the CLI POSTs reflects whatever the console (or a
 	// teammate) set since the last local refresh. Local-wins merge:
 	//
@@ -67,7 +68,7 @@ func buildDeployBody(files *deployLocalFiles, preDeploy *deployStatePhase, deplo
 	envPaths, envConfigChanged := files.resolveEnvFiles(configDir, deployConfig, cid)
 	// Fail loud if the yaml explicitly names an env/secretEnv file that
 	// doesn't exist. preDeploySync ran above, so a fresh checkout whose
-	// file is reconstructable from server state already has it on disk by
+	// file is reconstructable from server state already has it in files by
 	// now; a path still missing here is an operator typo that would
 	// otherwise ship EMPTY env (e.g. silently disabling an app's IP
 	// allowlist). Auto-derived defaults stay exempt (placeholder written

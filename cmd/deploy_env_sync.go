@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 
@@ -32,8 +33,9 @@ type syncResult struct {
 }
 
 // syncAppState syncs dependencies and env vars from the deployed app state.
-// It updates the config and env file in place, through files (a dry run
-// keeps the writes in memory). Returns a result for summary printing.
+// It updates the config and env file in place, through files (which holds
+// the writes in memory before the deploy is accepted). Returns a result for
+// summary printing.
 // src is the deploy-state phase the reads come from (story 490). ids says
 // how a stored dependency id meets a requires entry of the same alias and
 // type (mergeRequireIDs).
@@ -80,7 +82,7 @@ func syncAppState(files *deployLocalFiles, src *deployStatePhase, deployConfig *
 		}
 	} else {
 		result.envVars = envVars
-		if len(envVars) > 0 {
+		if envVars := withoutClaimedNames(envVars, deployConfig); len(envVars) > 0 {
 			path := envPaths.Plain
 			if path == "" {
 				deployConfig.Env = deploy.DefaultEnvFilename(cid, deployConfig.ID)
@@ -100,6 +102,18 @@ func syncAppState(files *deployLocalFiles, src *deployStatePhase, deployConfig *
 	}
 
 	return result, nil
+}
+
+// withoutClaimedNames returns the server's plain env vars without the names
+// that the app's requires entries inject. The platform owns such a name: a
+// plain copy on the server is left over from before the entry, and in the
+// user's file the claimed-names check would refuse it (FCR 1164).
+func withoutClaimedNames(serverVars map[string]string, cfg *deploy.DeployConfig) map[string]string {
+	kept := maps.Clone(serverVars)
+	for _, c := range deployRequiresEnvCollisions(cfg, serverVars) {
+		delete(kept, c.EnvVar)
+	}
+	return kept
 }
 
 // requireIDPolicy says what a stored dependency id does to a requires
