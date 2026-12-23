@@ -3,6 +3,7 @@ package mcp
 import (
 	"encoding/json"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -35,6 +36,7 @@ import (
 
 const (
 	ptpFakeLegacyPAT = "runos_pat_" + "AbCdEfGhJk." + "AbCdAbCdAbCdAbCdAbCdAbCdAbCdAbCd"
+	ptpFakeNotifyKey = "runos_ntk_" + "AbCdEfGhJk." + "AbCdAbCdAbCdAbCdAbCdAbCdAbCdAbCd"
 	ptpFakeTypedPAT  = "runos_pat_" + "11111111-2222-3333-4444-555555555555." +
 		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 	ptpFakeTypedKey = "runos_key_" + "11111111-2222-3333-4444-555555555555." +
@@ -250,6 +252,31 @@ var credentialParityCases = []credentialParityCase{
 		leakableField: "name",
 	},
 	{
+		name:     "account/notify-keys/add",
+		toolName: "account_notify-keys_add",
+		cmdDef: manifest.Command{
+			Command: "account/notify-keys/add", Method: http.MethodPost,
+			Endpoint: "/:aid/account/notify-keys", MCP: []string{"sensitive_write"},
+			Input: &manifest.Input{Fields: []manifest.Field{
+				{Name: "name", Type: "string", Required: true},
+			}},
+		},
+		args:       map[string]any{"name": "ci"},
+		isIssuance: true, secretField: "keyValue", secretShape: ptpFakeNotifyKey,
+		leakableField: "name",
+	},
+	{
+		name:     "account/notify-keys/list",
+		toolName: "account_notify-keys_list",
+		cmdDef: manifest.Command{
+			Command: "account/notify-keys/list", Method: http.MethodGet,
+			Endpoint: "/:aid/account/notify-keys", MCP: []string{"read"},
+			Input: &manifest.Input{Fields: []manifest.Field{}},
+		},
+		args:          map[string]any{},
+		leakableField: "keyValue",
+	},
+	{
 		name:     "account/api-keys/list",
 		toolName: "account_api-keys_list",
 		cmdDef: manifest.Command{
@@ -290,6 +317,19 @@ func newParityExecutor(t *testing.T, cmdDef manifest.Command, handler http.Handl
 	}
 	m := &manifest.Manifest{Commands: []manifest.Command{cmdDef}}
 	return NewCommandExecutor(m, srv.URL)
+}
+
+// FCR 2674: the table below is written by hand, so the registry of the guard says what it must hold.
+func TestEveryCommandThatIssuesASecretHasAParityCase(t *testing.T) {
+	inTable := map[string]string{}
+	for _, tc := range credentialParityCases {
+		if tc.isIssuance {
+			inTable[tc.name] = tc.secretField
+		}
+	}
+	if registered := dynacmd.CredentialIssuingCommands(); !maps.Equal(registered, inTable) {
+		t.Errorf("issuing commands: registry %v, table %v", registered, inTable)
+	}
 }
 
 func TestMCPCredentialTransportAndOutputParity(t *testing.T) {

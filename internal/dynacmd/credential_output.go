@@ -162,6 +162,20 @@ var credentialCommandFamilies = map[string]credentialFamily{
 	},
 }
 
+// CredentialIssuingCommands returns every command of a registered family
+// that shows a new secret once, with the field that holds the secret. The
+// MCP tests take their cases from it, so a new family cannot go unproven
+// there (FCR 2674).
+func CredentialIssuingCommands() map[string]string {
+	issuing := map[string]string{}
+	for prefix, family := range credentialCommandFamilies {
+		for verb := range family.issuanceVerbs {
+			issuing[prefix+"/"+verb] = family.secretField
+		}
+	}
+	return issuing
+}
+
 // credentialFamilyFor reports whether command belongs to a registered
 // credential family, and its verb (everything after "<family>/").
 //
