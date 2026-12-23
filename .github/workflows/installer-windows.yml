@@ -4,7 +4,7 @@ name: Windows installer
 # tests: the rest of the suite is written for Linux and macOS.
 on:
   push:
-    branches: [main, dev, fix/windows-job]
+    branches: [main, dev]
     paths: ["installer/**", ".github/workflows/installer-windows.yml"]
   pull_request:
     branches: [main, dev]
