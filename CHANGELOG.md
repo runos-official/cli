@@ -32,6 +32,7 @@
 - A RunOS secret that is given in place of an id is now refused by every command that the server lists, also with `--yes`. Before, it went into the address of the request, and an error about a flag with another value printed it.
 - No output or error of the CLI shows a user name or password that is part of the API URL or the Console URL, also when `runos config set` refuses the value. The CLI no longer sends that part with a request.
 - A change that the server accepts with an empty answer, such as `runos clusters delete`, now says on stderr that it succeeded and names its target. Stdout, `--json` and the exit code are unchanged.
+- The maintenance view shows a node without a name by its node id. Before, it showed `(not reported)`.
 
 ## v1.27.0
 

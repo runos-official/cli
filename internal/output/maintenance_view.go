@@ -142,8 +142,7 @@ func printMaintenanceCluster(cluster map[string]any) {
 	fmt.Println()
 	printMaintenanceNodeTable(nodes, maintenanceNodeColumns)
 	for _, node := range nodes {
-		fmt.Printf("\n  Node %s (%s)\n",
-			maintenanceValue(node["name"]), maintenanceValue(node["nid"]))
+		fmt.Printf("\n  %s\n", maintenanceNodeHeading(node))
 		printIndentedObject(markedMap(omitKeys(node, maintenanceDetailOmitKeys(maintenanceNodeColumns)...)), "    ")
 	}
 }
@@ -153,10 +152,32 @@ func maintenanceNodes(cluster map[string]any) []map[string]any {
 	nodes := make([]map[string]any, 0, len(list))
 	for _, item := range list {
 		if node, ok := item.(map[string]any); ok {
-			nodes = append(nodes, node)
+			nodes = append(nodes, withNodeLabel(node))
 		}
 	}
 	return nodes
+}
+
+// withNodeLabel returns node, or a copy whose name is the node id when it has no stored name. A
+// node without a name is not a missing fact, and the Console shows the id too (FCR 2081). The
+// hostname is never the name; the detail block prints it under its own key.
+func withNodeLabel(node map[string]any) map[string]any {
+	if maintenanceValue(node["name"]) != absentMarker || maintenanceValue(node["nid"]) == absentMarker {
+		return node
+	}
+	labelled := omitKeys(node)
+	labelled["name"] = node["nid"]
+	return labelled
+}
+
+// maintenanceNodeHeading is the title of a node's detail block. A node shown by its id does not
+// repeat it.
+func maintenanceNodeHeading(node map[string]any) string {
+	name, nid := maintenanceValue(node["name"]), maintenanceValue(node["nid"])
+	if name == nid && nid != absentMarker {
+		return "Node " + nid
+	}
+	return fmt.Sprintf("Node %s (%s)", name, nid)
 }
 
 // printMaintenanceNodeTable prints the node rows as one aligned table
