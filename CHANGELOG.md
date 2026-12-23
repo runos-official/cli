@@ -25,6 +25,7 @@
 - A refused credential that expired now shows when it expired.
 - `runos access explain` now says when a denial is conditional, because the server decided without the full context of a real request. Before, only `--json` showed it.
 - The source archive of `runos deploy` and of an image build no longer records the user name, the group name and the ids of the machine that made it.
+- The help of `runos login` now names `RUNOS_ACCOUNT_ID` as the way to address another account for one command. Before, it named a flag that the other commands do not have.
 
 ## v1.27.0
 
