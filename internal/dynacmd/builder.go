@@ -298,7 +298,7 @@ func (b *Builder) buildLeafCommand(name string, cmdDef manifest.Command) *cobra.
 		// query-style commands like `tools/domain-check` accept their primary
 		// required string field as a positional too, even though the manifest
 		// keeps the field non-positional).
-		Args: cobra.MaximumNArgs(countPositionalFields(cmdDef) + len(conveniencePositionalFields(cmdDef))),
+		Args: positionalArgs(cmdDef),
 		RunE: func(c *cobra.Command, args []string) error {
 			// wrapJSONIfSet routes pre-network refusals raised inside this
 			// RunE through the standard JSON envelope when --json is set,

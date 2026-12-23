@@ -36,6 +36,7 @@
 - The confirmation of a storage eviction by node id now says when the storage has no name for that node, because the server refuses such an eviction.
 - `runos procedures` now says that the server does not offer Procedures when it answers with a bare 404.
 - A command of a module that is not enabled now names that module also when an id is given. Before, it was an unknown command.
+- A boolean flag with its value after a space, such as `--vm-host false`, is now refused with the right spelling, `--vm-host=false`. Before, the flag was set to true and `false` was taken as an argument.
 
 ## v1.27.0
 
