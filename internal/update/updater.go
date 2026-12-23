@@ -223,6 +223,9 @@ func (u *Updater) DownloadAndInstall(latestVersion string) error {
 	if actual != registered {
 		return fmt.Errorf("the update was not installed: the downloaded archive does not match the digest in the RunOS registry (expected sha256 %s, got %s)", registered, actual)
 	}
+	if err := VerifySignature(archivePath, latestVersion, u.progress); err != nil {
+		return err
+	}
 
 	var extractedBinary string
 	if ext == "zip" {

@@ -99,6 +99,8 @@ func newForceHarness(t *testing.T, running, latest string, tamper bool) *forceHa
 	}
 	update.SetReleaseForTest(t, release.URL, h.exe)
 
+	// No program of this machine, so that no test asks a real gh.
+	t.Setenv("PATH", t.TempDir())
 	isolateConfigEnv(t)
 	cfg := &config.Config{ConductorURL: conductor.URL, AccountID: "aaaaa", APIKey: "pat"}
 	if err := cfg.Save(); err != nil {

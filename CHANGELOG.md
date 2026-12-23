@@ -72,6 +72,7 @@
 - The session token of the VPN service counts as a secret now: a command that takes an id refuses it, and a diagnostic report hides all of it.
 - After an older `runos` with the same home directory wrote its own command list, the next command and a new MCP server fetch the list of the account again. Before, they could show commands of a module that the account has not switched on, until the next change of the list.
 - `runos services <type> add --file` accepts a `nodeAffinityTags:` line without a value: the service gets no pin, as with `runos services sync`. Before, the API refused it with a 400.
+- `runos update` now checks the signature of the release as the installers do. When the GitHub CLI (`gh`) is present it must confirm that the release workflow of RunOS built the archive. If it does not, nothing is installed and the exit code is 1. When `gh` is absent, too old, not signed in or has no network, the CLI warns and goes on: the digest is checked in every case.
 
 ## v1.27.0
 
