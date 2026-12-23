@@ -318,6 +318,9 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		if flagDryRun {
 			return errNoVCSDryRun
 		}
+		if deployConfig.ID == "" {
+			return errors.New("a VCS deploy needs the app id: add `id:` to runos.yaml, or pass --app <id> --sha <sha>")
+		}
 		cmd.SilenceUsage = true
 		configPathForServer := resolveVcsConfigPath(deployConfig, configPath)
 		return runDeployVCS(svc, stateReader, deployConfig.ID, flagSha, configPathForServer, flagAllowDirty, flagFollow, flagYes, jsonOutput, buildArgsCli)

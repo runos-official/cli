@@ -102,6 +102,7 @@ type dispatchCell struct {
 	yaml      string
 	flags     map[string]string
 	wantRoute string // the one deploy route the target selects; "" for none
+	wantErr   string // the local refusal of a target that selects no route
 }
 
 var dispatchCells = []dispatchCell{
@@ -131,10 +132,10 @@ var dispatchCells = []dispatchCell{
 		flags: map[string]string{"cid": "k1", "sha": commitSHA}, wantRoute: vcsDeployRoute,
 	},
 	{
-		// The server refuses this today; the cell proves only that the
-		// target, not the retired flag, decides the request.
+		// FCR 2909: refused before the request, whose path would have an
+		// empty app id.
 		name: "VCS, app id unknown", vcs: true, yaml: "app: demo\ndeployType: vcs\nport: 3000\n",
-		flags: map[string]string{"cid": "k1", "sha": commitSHA}, wantRoute: "POST /acc1/k1/apps//deploy",
+		flags: map[string]string{"cid": "k1", "sha": commitSHA}, wantErr: "a VCS deploy needs the app id",
 	},
 }
 
@@ -167,6 +168,12 @@ func TestDeployDispatchMatrix(t *testing.T) {
 						if strings.Contains(r, "prepare-cli-deployment") || strings.Contains(r, "prepareCliDeployment") || strings.HasSuffix(r, "/deploy") {
 							deployRoutes = append(deployRoutes, r)
 						}
+					}
+					if cell.wantErr != "" {
+						if len(deployRoutes) != 0 || !strings.Contains(run.out, cell.wantErr) {
+							t.Errorf("deploy routes = %v, want none and the refusal %q:\n%s", deployRoutes, cell.wantErr, run.out)
+						}
+						return
 					}
 					if len(deployRoutes) != 1 || deployRoutes[0] != cell.wantRoute {
 						t.Errorf("deploy routes = %v, want exactly [%s]", deployRoutes, cell.wantRoute)

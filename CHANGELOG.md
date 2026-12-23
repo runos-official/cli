@@ -7,6 +7,7 @@
 - `runos clusters kubeconfig`, which v1.27.0 removed, now says that the command was removed and names `runos kube access`. Before, a CLI with the current command list printed only `unknown command`. The exit code is still 1.
 - The warning about an API URL without https, and the refusal of such a URL, no longer print a credential that the URL holds as user information, in its query or in its fragment. They show the scheme and the host.
 - An upload that fails or that the CLI refuses, in `runos services harbor build-image` and `runos deploy`, no longer prints the signed upload URL.
+- `runos deploy` with a `runos.yaml` that has `deployType: vcs` and no `id:` now refuses before any request and says that a VCS deploy needs the app id. Before, it sent a request with an empty app id and printed the server's 404.
 
 ## v1.27.0
 
