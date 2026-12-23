@@ -82,6 +82,7 @@ func TestConfirmedDestinationCannotMove(t *testing.T) {
 		{name: "the default cluster of a service delete is swapped", cmd: postgresqlDelete, argv: []string{"svc1"}, after: &config.Config{AccountID: warnTestAccountID, DefaultClusterID: "swapped"}, wantErr: []string{moved, "swapped"}},
 		{name: "the account is switched under a named cluster", cmd: clustersDelete, argv: []string{"abc"}, after: &config.Config{AccountID: "acct2", DefaultClusterID: warnTestClusterID}, wantErr: []string{moved, warnTestAccountID, "acct2"}},
 		{name: "the account is switched under a backup delete", cmd: backupFilesDelete, argv: []string{"intg1", "--key", "k"}, after: &config.Config{AccountID: "acct2", DefaultClusterID: warnTestClusterID}, wantErr: []string{moved, "acct2"}},
+		{name: "another person signs in to the same account", cmd: clustersDelete, argv: []string{"--delete-backups"}, after: &config.Config{AccountID: warnTestAccountID, DefaultClusterID: warnTestClusterID, APIKey: "other-key"}, wantErr: []string{moved, "another person", "Nothing was sent"}},
 		{name: "nothing changes", cmd: clustersDelete, argv: []string{"--delete-backups"}, wantCall: "DELETE " + account + "/clusters/" + warnTestClusterID + "?deleteBackups=true "},
 		{name: "a named cluster does not follow the default", cmd: clustersDelete, argv: []string{"abc"}, after: &config.Config{AccountID: warnTestAccountID, DefaultClusterID: "swapped"}, wantCall: "DELETE " + account + "/clusters/abc?deleteBackups=false "},
 		{name: "the environment default does not follow the saved default", cmd: clustersDelete, env: "fromenv", after: &config.Config{AccountID: warnTestAccountID, DefaultClusterID: "swapped"}, wantCall: "DELETE " + account + "/clusters/fromenv?deleteBackups=false "},
@@ -106,7 +107,10 @@ func TestConfirmedDestinationCannotMove(t *testing.T) {
 			stderr, err := answerYesAtTerminal(t, leaf, func() {
 				if tc.after != nil {
 					changed := *tc.after
-					changed.APIKey, changed.ConductorURL = warnTestPAT, url
+					changed.ConductorURL = url
+					if changed.APIKey == "" {
+						changed.APIKey = warnTestPAT
+					}
 					if err := changed.Save(); err != nil {
 						t.Errorf("save the changed config: %v", err)
 					}

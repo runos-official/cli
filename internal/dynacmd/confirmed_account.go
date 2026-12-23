@@ -7,6 +7,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/jobs"
 	"github.com/runos-official/cli/internal/manifest"
@@ -96,7 +97,11 @@ func (d Destination) StillSaved(cfg *config.Config) error {
 	}
 	// The user name and password of an address are never sent, so they make no other target.
 	account, apiURL, confirmedURL := cfg.GetAccountID(), cfg.GetAPIURLQuiet(), config.WithoutUserInfo(d.apiURL)
-	otherPerson := d.personID != "" && savedPerson(cfg) != d.personID
+	otherPerson := d.signer != "" && signedInAs(cfg) != d.signer
+	// A key and a browser sign-in are kept per account, so a switch back to the account restores them.
+	if account != d.accountID && !strings.HasPrefix(d.signer, string(auth.CredentialRoid)+":") {
+		otherPerson = false
+	}
 	if account == d.accountID && apiURL == confirmedURL && !otherPerson {
 		return nil
 	}

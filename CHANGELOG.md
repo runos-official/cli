@@ -56,7 +56,7 @@
 - `runos deploy` now says what stays on the server when the archive cannot be made or uploaded: the deploy job, with the command that cancels it, and a new app, with the command that deletes it. The exit code is still 1.
 - `runos shell` and `runos vms ssh` now refuse a session address without encryption, unless it is on this machine, before they send the session pass.
 - `runos account switch` now uses a sign-in through the RunOS identity service when the person is a member of the account. Before, it opened the older browser sign-in.
-- A delete that also deletes backup files now stops when another person signs in to the same account while it runs, and names the files that stay. Before, the rest of the deletes went out in the name of that person. This covers sign-ins through the RunOS identity service.
+- A delete that also deletes backup files now stops when another person signs in to the same account while it runs, and names the files that stay. Before, the rest of the deletes went out in the name of that person. It stops for another key or another kind of sign-in too. A destructive command that asks a question sends nothing when the sign-in changes before the answer.
 - `runos account account-api-keys list` and `runos account personal-access-tokens list` now show the public id, the type and the custodial account of each credential in columns of their own. Before, they stood in one cell that was cut. `--json` is unchanged.
 - `runos agents list` shows a node without a name by its node id, as the maintenance view does.
 

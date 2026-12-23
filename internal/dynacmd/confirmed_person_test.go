@@ -21,6 +21,13 @@ func TestTheConfirmationStaysWithThePersonWhoGaveIt(t *testing.T) {
 		}
 		return cfg
 	}
+	browser := func(at string) *config.Config {
+		cfg := signedIn("", "")
+		cfg.Firebase, cfg.RefreshToken, cfg.SignedInAt = &config.FirebaseConfig{}, "refresh-"+at, at
+		return cfg
+	}
+	renewed := browser("t1")
+	renewed.RefreshToken = "renewed"
 	command := manifest.Command{Endpoint: "/:aid/clusters/:cid"}
 	for _, tc := range []struct {
 		name          string
@@ -31,6 +38,12 @@ func TestTheConfirmationStaysWithThePersonWhoGaveIt(t *testing.T) {
 		{"another person", signedIn("p1", ""), signedIn("p2", ""), true},
 		{"a key in place of the person", signedIn("p1", ""), signedIn("p1", "test-key"), true},
 		{"the same key", signedIn("", "test-key"), signedIn("", "test-key"), false},
+		{"a person in place of the key", signedIn("", "test-key"), signedIn("p2", ""), true},
+		{"another key", signedIn("", "test-key"), signedIn("", "other-key"), true},
+		{"a person in place of a browser sign-in", browser("t1"), signedIn("p2", ""), true},
+		{"another browser sign-in", browser("t1"), browser("t2"), true},
+		{"a renewed token of one browser sign-in", browser("t1"), renewed, false},
+		{"signed out", signedIn("p1", ""), signedIn("", ""), true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			moved := movedSignIn(SentTo(command, tc.before, api).StillSaved(tc.after))
