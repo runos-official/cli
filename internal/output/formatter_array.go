@@ -99,6 +99,8 @@ func (f *Formatter) formatArray(data []byte, fields []string) error {
 		}
 	}
 
+	fields = expandCredentialColumn(items, fields)
+
 	widths := make([]int, len(fields))
 	headers := make([]string, len(fields))
 	for i, field := range fields {
