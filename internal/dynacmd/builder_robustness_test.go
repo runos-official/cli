@@ -82,6 +82,9 @@ func TestTheKnownCommandListsBuildWithoutAStandIn(t *testing.T) {
 				}
 				if !c.HasSubCommands() {
 					leaves++
+					if c.Flags().Lookup("json") == nil {
+						t.Errorf("%s: %s has no --json (FCR 2009)", name, c.CommandPath())
+					}
 				}
 				walk(c.Commands())
 			}
