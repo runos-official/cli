@@ -217,7 +217,7 @@ func (l *Loader) BareManifest() (*Manifest, error) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return nil, newStatusError(resp)
 	}
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
 	if err != nil {
@@ -353,7 +353,7 @@ func (l *Loader) fetchVersion() (string, error) {
 		return "", ErrNotAuthenticated
 	}
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return "", newStatusError(resp)
 	}
 
 	var v versionResponse
@@ -380,7 +380,7 @@ func (l *Loader) fetchManifestRaw() ([]byte, string, error) {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		return nil, "", fmt.Errorf("unexpected status: %d", resp.StatusCode)
+		return nil, "", newStatusError(resp)
 	}
 
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))

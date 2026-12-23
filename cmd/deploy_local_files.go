@@ -11,24 +11,38 @@ import (
 )
 
 // deployLocalFiles is where runos deploy reads and writes the local env
-// files and runos.yaml that build the preparation body. A real deploy
-// reads and writes the disk. A dry run keeps every write in memory, as
-// the bytes the disk would hold, and reads its own writes back, so it
-// runs the same code, builds the same body, and leaves the directory as
-// it found it. A dry-run write that the disk would refuse is refused
-// too, so both modes reach the same validation outcome.
+// files and runos.yaml that build the preparation body. Until the server
+// accepts the deploy every write stays in memory, as the bytes the disk
+// would hold, and is read back from there, so a deploy that is refused, or
+// that fails before it is accepted, leaves the directory as it found it
+// (FCR 1164). writeHeld then writes them. A dry run never does. A held
+// write that the disk would refuse is refused too.
 type deployLocalFiles struct {
-	// memory holds the files a dry run wrote, by path; nil for a real
-	// deploy.
+	// memory holds the files not yet written, by path; nil writes to the
+	// disk at once.
 	memory map[string][]byte
 }
 
-// diskFiles reads and writes the disk (a real deploy).
+// diskFiles reads and writes the disk (a sync after an accepted deploy,
+// and runos deploy sync).
 func diskFiles() *deployLocalFiles { return &deployLocalFiles{} }
 
-// memoryFiles reads the disk and keeps every write in memory (a dry run).
+// memoryFiles reads the disk and keeps every write in memory.
 func memoryFiles() *deployLocalFiles {
 	return &deployLocalFiles{memory: map[string][]byte{}}
+}
+
+// writeHeld writes the held files to the disk, once the server accepted
+// the deploy they belong to. A file that exists keeps its mode; a new one
+// is an env file and is private. A failed write is a warning, because the
+// deploy goes on.
+func (f *deployLocalFiles) writeHeld() {
+	for path, data := range f.memory {
+		if err := os.WriteFile(path, data, 0o600); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: failed to save %s: %v\n", filepath.Base(path), err)
+		}
+	}
+	f.memory = nil
 }
 
 // exists is deploy.FileExists over this store.

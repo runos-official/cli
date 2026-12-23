@@ -270,7 +270,8 @@ func runAppsPull(cmd *cobra.Command, args []string) (rerr error) {
 	// --json is set so the failure path matches the success path's
 	// shape. Defer keeps the rest of the function readable.
 	defer func() {
-		if jsonOutput && rerr != nil {
+		var printed *sourceNotPulledError
+		if jsonOutput && rerr != nil && !errors.As(rerr, &printed) {
 			rerr = emitJSONError(cmd, rerr)
 		}
 	}()
@@ -459,6 +460,9 @@ func runAppsPull(cmd *cobra.Command, args []string) (rerr error) {
 		cmd.SilenceUsage = true
 		cmd.SilenceErrors = true
 		return fmt.Errorf("one or more apps had local drift; re-run with --force to overwrite (after a successful deploy this drift is expected and just brings server-applied defaults into the local yaml)")
+	}
+	if codeOnly {
+		return checkSourcePulled(cmd, summary, jsonOutput)
 	}
 	return nil
 }

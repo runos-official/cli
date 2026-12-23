@@ -42,6 +42,10 @@ type forceHarness struct {
 	downloads int
 	// said is what the progress writer held when the first download request arrived.
 	said string
+	// registry answers a request to the digest registry. By default it knows the archive that the
+	// release server serves. asked holds the paths of these requests.
+	registry http.HandlerFunc
+	asked    []string
 }
 
 // newForceHarness stands up both servers and a config pointing at them. latest is what the fake
@@ -64,8 +68,14 @@ func newForceHarness(t *testing.T, running, latest string, tamper bool) *forceHa
 	if tamper {
 		hash = strings.Repeat("0", 64)
 	}
+	h.registry = func(w http.ResponseWriter, _ *http.Request) { fmt.Fprintln(w, hex.EncodeToString(sum[:])) }
 	release := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
+		case strings.HasPrefix(r.URL.Path, "/validated/"):
+			h.mu.Lock()
+			h.asked = append(h.asked, r.URL.Path)
+			h.mu.Unlock()
+			h.registry(w, r)
 		case strings.HasSuffix(r.URL.Path, "/checksums.txt"):
 			fmt.Fprintf(w, "%s  %s\n", hash, binaryName)
 		case strings.HasSuffix(r.URL.Path, "/"+binaryName):

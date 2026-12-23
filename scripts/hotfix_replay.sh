@@ -95,6 +95,9 @@ H1="$(git -C "$F/seed" rev-parse HEAD)"; ( cd "$F/host" && git fetch --quiet ori
 run_release v1.0.1 hotfix/fix --dry-run && ok "the section is found in a CHANGELOG longer than a pipe buffer" || bad "long CHANGELOG refused: $(cat "$F/err")"
 # Foreman passes the version without the leading v (its ${{ version }} is 1.0.1). Both spellings work.
 run_release 1.0.1 hotfix/fix --dry-run && ok "a version without the leading v is accepted by the release script" || bad "1.0.1 refused: $(cat "$F/err")"
+# An empty second argument must not hide the ref in the third one (FCR 2894).
+set +e; ( cd "$F/host" && "$R/scripts/hotfix_check.sh" v1.0.1 '' hotfix/other ) >"$F/out" 2>"$F/err"; rc=$?; set -e
+[[ "$rc" -ne 0 ]] && grep -q "usage: scripts/hotfix_check.sh" "$F/err" && ok "check refuses a third argument" || bad "check with a third argument (exit $rc): $(tail -1 "$F/err")"
 ( cd "$F/host" && "$R/scripts/hotfix_check.sh" 1.0.1 hotfix/fix ) >"$F/out" 2>"$F/err" || true; grep -q "not a final version" "$F/err" && bad "check refused 1.0.1 as not final" || ok "a version without the leading v passes the check script's version test"
 refuses "a version that is not X.Y.Z is still refused" "not a final version" 1.0 hotfix/fix --dry-run
 
@@ -161,6 +164,37 @@ FAKE_TOKEN="gh$(printf 'p')_$(printf 'a%.0s' $(seq 1 30))"
 H2="$(git -C "$F/seed" rev-parse HEAD)"; ( cd "$F/host" && git fetch --quiet origin )
 set +e; ( cd "$F/host" && hotfix_sensitivity_scan "$M1" "$H2" ) >/dev/null 2>"$F/err"; rc=$?; set -e
 [[ "$rc" -ne 0 ]] && ok "a secret-shaped line in main..source is refused" || bad "secret accepted"
+# Both scans, the lib's and the step of release.sh, over the same ranges. release.sh runs its step
+# only after gh and origin checks, so the step is cut out of the script here.
+sed -n '/^step "Sensitivity scan/,/^ok "no secret-shaped/p' "$R/scripts/release.sh" > "$T/release_scan.sh"
+scan_release() ( # scan_release <base> <head>
+  PAYLOAD_BASE="$1" INTEGRATION_BRANCH="$2"
+  step() { :; }; ok() { :; }; warn() { :; }; die() { printf '%s\n' "$*" >&2; exit 1; }
+  # shellcheck disable=SC1091
+  source "$T/release_scan.sh"
+)
+scan_case() { # scan_case <label> <passes|refused> <base> <head> [PATH prefix]
+  local scan want="$2" got
+  for scan in hotfix_sensitivity_scan scan_release; do
+    got=refused; ( cd "$F/host" && PATH="${5:+$5:}$PATH" && "$scan" "$3" "$4" ) >/dev/null 2>"$F/err" && got=passes
+    check "$scan: $1" "$got" "$want"
+  done
+}
+add_line() { # add_line <printf format>: one more commit on hotfix/fix; its sha is in H3
+  ( cd "$F/seed" && printf "$1" >> file.txt && git add -A && git commit --quiet -m line && git push --quiet origin hotfix/fix )
+  H3="$(git -C "$F/seed" rev-parse HEAD)"; ( cd "$F/host" && git fetch --quiet origin )
+}
+mkdir -p "$F/broken"; printf '#!/bin/sh\nexit 1\n' > "$F/broken/python3"; chmod +x "$F/broken/python3"
+scan_case "a clean range" passes "$M1" "$H1"
+scan_case "a token" refused "$M1" "$H2"
+scan_case "a scan that crashes is not a clean range" refused "$M1" "$H1" "$F/broken"
+scan_case "a range that git cannot read is not a clean range" refused 0000000000000000000000000000000000000001 "$H1"
+add_line 'caf\351\n'
+scan_case "a byte that is not UTF-8" passes "$H2" "$H3"
+BEFORE="$H3"; add_line "caf\\351\\n$FAKE_TOKEN\\n"
+scan_case "a token behind a byte that is not UTF-8" refused "$BEFORE" "$H3"
+BEFORE="$H3"; add_line "runos_$(printf vpn)_0123456789ab.$(printf 'A%.0s' $(seq 1 32))\\n"
+scan_case "a VPN session token" refused "$BEFORE" "$H3"
 # The floor must be the same patterns release.sh uses, or the two drift.
 extract() { sed -n "/<<'PYFILTER'/,/^PYFILTER\$/p" "$1" | sed '1d;$d'; }
 check "the scan patterns equal release.sh's" "$(extract "$R/scripts/hotfix_lib.sh" | shasum | cut -d' ' -f1)" "$(extract "$R/scripts/release.sh" | shasum | cut -d' ' -f1)"

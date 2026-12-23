@@ -530,12 +530,19 @@ func valueContainsSecret(v any) bool {
 	return false
 }
 
+// unnamedField is the path of a field whose name is the empty string.
+const unnamedField = "<unnamed>"
+
 // findSecretValue walks v looking for a string matching
 // runosSecretPattern, in both property NAMES and values. path names the
 // current field for the error message; a property name that itself
 // matches is reported as "<redacted-key>" rather than echoing the
-// secret-shaped name back into a message a person reads.
+// secret-shaped name back into a message a person reads. "" means no
+// match, so a field with an empty name goes by unnamedField (FCR 2565).
 func findSecretValue(v any, path string) string {
+	if path == "" {
+		path = unnamedField
+	}
 	switch t := v.(type) {
 	case string:
 		if runosSecretPattern.MatchString(t) {

@@ -1,6 +1,7 @@
 package dynacmd
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -17,7 +18,7 @@ import (
 // {"error":"Invalid token"}` with no actionable hint.
 //
 // Conductor 14.9.0 added a `reason: 'revoked' | 'expired'` field plus
-// the matching `revokedAt` / `expiredAt` timestamp when conductor has
+// the matching `revokedAt` / `expiresAt` timestamp when conductor has
 // the data AND the bearer parses as a known secret credential. The
 // `error: "Invalid token"` string stays for backwards compatibility. We
 // render the reason + timestamp distinctly so CI logs spell out
@@ -71,7 +72,10 @@ func FormatAuthRefusal(body []byte, credential auth.CredentialKind) string {
 		Code      string          `json:"code"`
 		Reason    string          `json:"reason"`
 		RevokedAt string          `json:"revokedAt"`
-		ExpiredAt string          `json:"expiredAt"`
+		ExpiresAt string          `json:"expiresAt"`
+		// ExpiredAt is a second name for the expiry. Conductor sends
+		// expiresAt (FCR 2724).
+		ExpiredAt string `json:"expiredAt"`
 	}
 	_ = json.Unmarshal(body, &parsed)
 
@@ -126,9 +130,9 @@ func FormatAuthRefusal(body []byte, credential auth.CredentialKind) string {
 		sb.WriteString("]")
 	case "expired":
 		sb.WriteString(" [expired")
-		if parsed.ExpiredAt != "" {
+		if at := cmp.Or(parsed.ExpiresAt, parsed.ExpiredAt); at != "" {
 			sb.WriteString(" at ")
-			sb.WriteString(parsed.ExpiredAt)
+			sb.WriteString(at)
 		}
 		sb.WriteString("]")
 	case "":

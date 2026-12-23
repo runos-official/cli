@@ -108,10 +108,13 @@ func checkSecretCredential(cfg *config.Config, kind auth.CredentialKind) (map[st
 	case result.StatusCode == http.StatusUnauthorized:
 		return nil, fmt.Errorf("%s", dynacmd.FormatAuthRefusal(result.Body, kind))
 	case result.StatusCode >= http.StatusInternalServerError:
+		// The reason keeps its published value, which scripts read. The note and
+		// server_status say that the server answered (FCR 2747).
 		return map[string]any{
 			"verified":        false,
 			"verified_reason": verifiedUnreachable,
-			"note":            serverUnreachableNote,
+			"server_status":   result.StatusCode,
+			"note":            fmt.Sprintf("The server answered with a failure (HTTP %d). The credential itself was not judged.", result.StatusCode),
 		}, nil
 	default:
 		return map[string]any{

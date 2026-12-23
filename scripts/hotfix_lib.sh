@@ -132,16 +132,26 @@ hotfix_preflight() {
 # PUBLIC repo: fail closed on secret-shaped content. The filter below is the same one
 # scripts/release.sh uses; scripts/hotfix_replay.sh fails when the two differ.
 hotfix_sensitivity_scan() {
-  local base="$1" head="$2" added hits
+  local base="$1" head="$2" diff added hits
   command -v python3 >/dev/null 2>&1 || hotfix_die "python3 is required for the sensitivity scan"
-  added="$(git diff "$base..$head" -- . | grep '^+' | grep -v '^+++' || true)"
+  # A diff or a scan that fails is a refusal: it says nothing about the content.
+  diff="$(git diff "$base..$head" -- .)" || hotfix_die "the sensitivity scan could not read $base..$head"
+  added="$(printf '%s\n' "$diff" | LC_ALL=C grep -a '^+' | LC_ALL=C grep -a -v '^+++' || true)"
   read -r -d '' PLACEHOLDER_FILTER <<'PYFILTER' || true
 import re, sys
+
+# A byte that is not UTF-8 must not stop the scan.
+sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
 
 CREDENTIAL = re.compile(
     r"(gh[pousr]_[A-Za-z0-9]{20,})"
     r"|(github_pat_[A-Za-z0-9_]{20,})"
-    r"|(runos_pat_[A-Za-z0-9]{6,}\.[A-Za-z0-9]{20,})"
+    r"|(runos_(?:pat|key)_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43})"
+    r"|(runos_pat_[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{10}\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32})"
+    r"|(runos_ntk_[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{10}\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32})"
+    r"|(runos_vpn_[a-z0-9]+\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32})"
+    r"|(rk_[A-Za-z0-9_-]{43})"
     r"|(xox[baprs]-[A-Za-z0-9-]{10,})"
     r"|(AKIA[0-9A-Z]{16})"
     r"|(-----BEGIN [A-Z ]*PRIVATE KEY-----)"
@@ -159,7 +169,8 @@ for number, line in enumerate(sys.stdin, 1):
         sys.stdout.write("%d:%s" % (number, line if line.endswith("\n") else line + "\n"))
         break
 PYFILTER
-  hits="$(printf '%s\n' "$added" | python3 -c "$PLACEHOLDER_FILTER" || true)"
+  hits="$(printf '%s\n' "$added" | python3 -c "$PLACEHOLDER_FILTER")" \
+    || hotfix_die "the sensitivity scan did not finish, so $base..$head is not known to be clean"
   if [[ -n "$hits" ]]; then
     printf '%s\n' "$hits" | head -20 >&2
     hotfix_die "sensitivity scan failed (public repo): secret-shaped content in $base..$head"

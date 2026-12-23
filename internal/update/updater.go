@@ -96,10 +96,10 @@ func getAuthToken(cfg *config.Config) (string, error) {
 
 // FetchLatestVersion queries the API for the latest available CLI version string.
 func (u *Updater) FetchLatestVersion() (string, error) {
-	aid := u.cfg.AccountID
+	aid := u.cfg.GetAccountID()
 
 	if aid == "" {
-		return "", fmt.Errorf("no account ID configured - run 'runos login' first")
+		return "", fmt.Errorf("no account ID configured - run 'runos login' or set RUNOS_ACCOUNT_ID")
 	}
 
 	url := fmt.Sprintf("%s/%s%s?key=CLI_VERSION", u.baseURL, aid, configEndpoint)
@@ -173,6 +173,12 @@ func (u *Updater) DownloadAndInstall(latestVersion string) error {
 		return fmt.Errorf("invalid version format: %s", latestVersion)
 	}
 
+	// The registry comes first: without its digest nothing is downloaded.
+	registered, err := u.registryDigest(latestVersion, osName, arch)
+	if err != nil {
+		return fmt.Errorf("the update was not installed: %w", err)
+	}
+
 	binaryName := fmt.Sprintf("runos-%s-%s.%s", osName, arch, ext)
 	downloadURL := fmt.Sprintf("%s/v%s/%s", cdnBaseURL, latestVersion, binaryName)
 
@@ -209,6 +215,13 @@ func (u *Updater) DownloadAndInstall(latestVersion string) error {
 
 	if err := verifyChecksum(latestVersion, binaryName, archivePath); err != nil {
 		return fmt.Errorf("checksum verification failed: %w", err)
+	}
+	actual, err := sha256OfFile(archivePath)
+	if err != nil {
+		return err
+	}
+	if actual != registered {
+		return fmt.Errorf("the update was not installed: the downloaded archive does not match the digest in the RunOS registry (expected sha256 %s, got %s)", registered, actual)
 	}
 
 	var extractedBinary string
@@ -282,23 +295,30 @@ func verifyChecksum(version, binaryName, archivePath string) error {
 		return fmt.Errorf("no checksum found for %s in release checksums", binaryName)
 	}
 
-	f, err := os.Open(archivePath)
+	actualHash, err := sha256OfFile(archivePath)
 	if err != nil {
-		return fmt.Errorf("failed to open archive for verification: %w", err)
+		return err
 	}
-	defer f.Close()
-
-	h := sha256.New()
-	if _, err := io.Copy(h, f); err != nil {
-		return fmt.Errorf("failed to compute checksum: %w", err)
-	}
-
-	actualHash := hex.EncodeToString(h.Sum(nil))
 	if actualHash != expectedHash {
 		return fmt.Errorf("binary tampered with or corrupted: expected sha256 %s, got %s", expectedHash, actualHash)
 	}
 
 	return nil
+}
+
+// sha256OfFile returns the sha256 of a file in lowercase hex.
+func sha256OfFile(path string) (string, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return "", fmt.Errorf("failed to open archive for verification: %w", err)
+	}
+	defer f.Close()
+
+	h := sha256.New()
+	if _, err := io.Copy(h, f); err != nil {
+		return "", fmt.Errorf("failed to compute checksum: %w", err)
+	}
+	return hex.EncodeToString(h.Sum(nil)), nil
 }
 
 func getPlatformInfo() (osDir, osName, arch, ext string) {

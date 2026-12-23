@@ -186,11 +186,9 @@ func TestAccessJSONErrorEnvelopePreservesStepUpFields(t *testing.T) {
 // Criterion 5(a) / ruling R7-8 (objective plan FPL403, operator
 // addendum 169): a registered security key is NOT a platform
 // requirement for creating a machine key. It is an optional account
-// policy, off by default, so no CLI help may state the requirement;
-// only the server's own refusal (TestFormatRefusalHint in
-// internal/dynacmd) ever mentions a security key. The manifest help of
-// the Account API Key create and preview commands is Conductor's,
-// story 423 criterion 6, and the CLI adds none of its own.
+// policy, off by default, so no CLI help may state the requirement. The
+// manifest help of the Account API Key create and preview commands is
+// Conductor's, story 423 criterion 6, and the CLI adds none of its own.
 func TestAccessHelpNeverStatesASecurityKeyRequirement(t *testing.T) {
 	for _, help := range []struct {
 		name string

@@ -117,5 +117,5 @@ func (e *Executor) completeStepUpIfRequired(
 // helper without an import cycle, and the security contract never
 // depended on the browser auto-opening -- the URL is enough.
 func printStepUpPrompt(w io.Writer, su *roidapi.StepUpRequiredError) {
-	fmt.Fprintf(w, "This change needs a confirmation with your security key.\nOpen %s to confirm it. Waiting...\n", su.URL)
+	fmt.Fprintf(w, "This change needs an extra confirmation.\nOpen %s to confirm it. Waiting...\n", su.URL)
 }

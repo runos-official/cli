@@ -46,8 +46,9 @@ the process list can record it, so the CLI prints a warning.
 requests target, with no fallback to any account already in config. A
 Personal Access Token follows your own role in that account; an Account
 API Key can independently hold grants in several accounts at once, and
-this flag only picks which one the CLI addresses by default (switch with
---account-id on individual commands, or 'runos account switch').
+this flag only picks which one the CLI addresses by default. To address
+another account with the same credential for one command, set
+RUNOS_ACCOUNT_ID.
 
 The stored credential is used for all subsequent commands and cleared by
 'runos logout'. The RUNOS_API_KEY environment variable still takes

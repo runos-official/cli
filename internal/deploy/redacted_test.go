@@ -73,3 +73,14 @@ func TestRedactUploadURL(t *testing.T) {
 		t.Errorf("redactUploadURL dropped the useful cause: %s", got)
 	}
 }
+
+// FCR 2629: a refused upload URL can be signed, so the refusal does not print it.
+func TestValidateUploadURLHidesTheURL(t *testing.T) {
+	const secret = "signed-marker"
+	for _, uploadURL := range []string{"https://upload.example.test/" + secret + "%zz", secret + "/upload", "https:///" + secret} {
+		err := validateUploadURL("https://api.example.test", uploadURL)
+		if err == nil || strings.Contains(err.Error(), secret) {
+			t.Errorf("validateUploadURL(%q) = %v, want a refusal without the URL", uploadURL, err)
+		}
+	}
+}

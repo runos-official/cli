@@ -110,7 +110,7 @@ func (r *Refusal) denied() string {
 func (r *Refusal) needs() string {
 	switch r.Requirement {
 	case "step_up":
-		return "This account asks for a security-key check before it issues a Kubernetes token, and a token request cannot do that. Ask an account admin to change the grant."
+		return "This account asks for an extra confirmation before it issues a Kubernetes token, and a token request cannot do that. Ask an account admin to change the grant."
 	case "approval":
 		return "This account asks for an approval before it issues a Kubernetes token, and a token request cannot do that. Ask an account admin to change the grant."
 	}

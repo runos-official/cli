@@ -280,7 +280,10 @@ func runCLIStatus(cmd *cobra.Command, args []string) error {
 	if authenticated, ok := status["authenticated"].(bool); ok && authenticated {
 		method, _ := status["authMethod"].(string)
 		fmt.Printf("\nSession:\n")
-		if signedInAt, ok := status["signedInAt"].(string); ok {
+		if authMethod(method) == authEnvKey {
+			// The saved sign-in time belongs to another credential (FCR 2567).
+			fmt.Printf("  Signed in:  via RUNOS_API_KEY\n")
+		} else if signedInAt, ok := status["signedInAt"].(string); ok {
 			t, err := time.Parse(time.RFC3339, signedInAt)
 			if err != nil {
 				fmt.Printf("  Signed in:  %s (unparseable)\n", signedInAt)

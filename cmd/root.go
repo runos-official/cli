@@ -24,12 +24,13 @@ import (
 // an extra helper from the package.
 const manifestFileName = "manifest.json"
 
-// dynamicCmdsUnavailable records, at init time, that the manifest failed
-// to load and so the dynacmd-driven subtree (apps show, services list,
-// integrations *, account *, ...) is absent from cobra's tree for this
+// dynamicCmdsFault records, at init time, why the manifest failed to
+// load; nil means that it loaded. When it is set, the dynacmd-driven
+// subtree (apps show, services list, integrations *, account *, ...) is
+// absent from cobra's tree for this
 // invocation. PersistentPreRunE reads it to decide what to surface to the
 // user, keyed on the real auth state rather than the init-time error.
-var dynamicCmdsUnavailable bool
+var dynamicCmdsFault error
 
 // loginNudgeApplies reports whether an unauthenticated invocation of the
 // named command should print the one-line "run runos login" nudge when
@@ -186,7 +187,7 @@ var rootCmd = &cobra.Command{
 		// tell the user based on the real auth state now (post-bootstrap).
 		// The bare-root welcome (RunE) and the sign-in commands handle their
 		// own messaging, so loginNudgeApplies filters those out.
-		if dynamicCmdsUnavailable {
+		if dynamicCmdsFault != nil {
 			cfg, _ := config.Load()
 			switch {
 			case !auth.HasCredentials(cfg):
@@ -356,7 +357,7 @@ func init() {
 		// of recovery jargon; an authenticated-but-broken setup still gets
 		// the loud manifest-recovery diagnostic. The next run retries the
 		// fetch (see V6) and picks up dynamic commands once resolved.
-		dynamicCmdsUnavailable = true
+		dynamicCmdsFault = err
 		// Suppress cobra's downstream "unknown flag: --cid" + 16-line
 		// Usage block when the user invokes a vanished dynacmd subcommand.
 		// The non-zero exit code is preserved so CI gates still trip.

@@ -97,6 +97,14 @@ func TestFormatAuthError(t *testing.T) {
 			}
 		}
 	})
+	// FCR 2724: conductor's auth middleware sends expiresAt.
+	t.Run("401 with reason=expired surfaces the expiry conductor sends", func(t *testing.T) {
+		body := []byte(`{"error":"Invalid token","reason":"expired","expiresAt":"2026-05-12T10:11:12Z"}`)
+		msg, ok := formatAuthError(&APIError{StatusCode: 401, Body: body}, auth.CredentialEnvKey)
+		if !ok || !contains(msg, "expired at 2026-05-12T10:11:12Z") {
+			t.Errorf("ok=%v, message without the expiry:\n%s", ok, msg)
+		}
+	})
 	t.Run("401 with reason=expired surfaces the timestamp distinctly", func(t *testing.T) {
 		body := []byte(`{"error":"Invalid token","reason":"expired","expiredAt":"2026-05-12T10:11:12Z"}`)
 		msg, ok := formatAuthError(&APIError{StatusCode: 401, Body: body}, auth.CredentialEnvKey)

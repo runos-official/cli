@@ -177,6 +177,7 @@ func (b *Builder) BuildCommands() []*cobra.Command {
 		promoteURLPlaceholderFieldsToPositional(&b.manifest.Commands[i])
 	}
 
+	treeCmds := make([]manifest.Command, 0, len(b.manifest.Commands))
 	for _, cmdDef := range b.manifest.Commands {
 		// Remap manifest entries whose CLI namespace is misclassified
 		// onto the correct one before building the tree. Currently:
@@ -192,6 +193,10 @@ func (b *Builder) BuildCommands() []*cobra.Command {
 		if remapped := canonicalCLIPathFor(cmdDef.Command); remapped != cmdDef.Command {
 			treeCmd.Command = remapped
 		}
+		treeCmds = append(treeCmds, treeCmd)
+	}
+	parentsFirst(treeCmds)
+	for _, treeCmd := range treeCmds {
 		b.buildCommandTree(treeCmd, parents)
 	}
 
@@ -209,16 +214,7 @@ func (b *Builder) BuildCommands() []*cobra.Command {
 }
 
 func (b *Builder) buildCommandTree(cmdDef manifest.Command, parents map[string]*cobra.Command) {
-	parts := strings.Split(displayPathFor(cmdDef.Command), "/")
-
-	// Filter out placeholder segments like {id} - they're just metadata, not actual commands
-	// The placeholder value comes from input fields as flags (e.g., --id)
-	var filteredParts []string
-	for _, part := range parts {
-		if !placeholderRegex.MatchString(part) {
-			filteredParts = append(filteredParts, part)
-		}
-	}
+	filteredParts := treePath(cmdDef.Command)
 
 	// Build parent chain
 	var currentPath string
@@ -261,7 +257,7 @@ func (b *Builder) buildCommandTree(cmdDef manifest.Command, parents map[string]*
 		var cmd *cobra.Command
 		if isLeaf {
 			// Leaf command - has the actual execution logic
-			cmd = b.buildLeafCommand(part, cmdDef)
+			cmd = b.buildLeafSafely(part, cmdDef)
 		} else {
 			// Intermediate command - just a container
 			cmd = &cobra.Command{

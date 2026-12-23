@@ -140,14 +140,16 @@ func explainPossiblyStaleManifest(err error) {
 		return
 	}
 
-	cached := ""
-	if m, merr := loader.LoadLocal(); merr == nil && m != nil {
-		cached = m.Version
+	subject := unknownSubject(err)
+	local, merr := loader.LoadLocal()
+	if merr != nil || local == nil {
+		explainMissingCommandList(os.Stderr, loader, dynamicCmdsFault, subject)
+		return
 	}
+	cached := local.Version
 
 	server, serr := loader.ServerVersion()
 
-	subject := unknownSubject(err)
 	switch judgeStaleManifest(cached, server, serr) {
 	case verdictCacheStale:
 		fmt.Fprintf(os.Stderr,
@@ -159,6 +161,11 @@ func explainPossiblyStaleManifest(err error) {
 		}
 		fmt.Fprintf(os.Stderr, "RunOS has refreshed it to %s. Run your command again.\n", server)
 	case verdictCommandUnknown:
+		// The typed line, not the error: `--cid` or `--json` behind a removed
+		// command fails as an unknown FLAG of its parent.
+		if explainRetiredCommand(strings.Join(typedCommandPath(os.Args[1:]), "/")) {
+			return
+		}
 		if subject == "flag" {
 			// An unknown FLAG is also how a module gate surfaces once the
 			// parent group survives it: `runos nodes virt-shape --nid X`
@@ -187,6 +194,13 @@ func explainPossiblyStaleManifest(err error) {
 			"\nYour cached command list is current (%s), so this command really does not exist.\n"+
 				"Run `runos --help` to see what does.\n", cached)
 	case verdictCannotTell:
+		var refused *manifest.StatusError
+		if errors.As(serr, &refused) {
+			fmt.Fprintf(os.Stderr,
+				"\nRunOS could not check whether your cached command list is current: %v.\n"+
+					"If you expected this %s to exist, run `runos manifest update` once the cause is solved.\n", refused, subject)
+			return
+		}
 		fmt.Fprintf(os.Stderr,
 			"\nRunOS could not reach the API to check whether your cached command list is current.\n"+
 				"If you expected this %s to exist, run `runos manifest update` once you are online.\n", subject)

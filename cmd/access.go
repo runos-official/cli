@@ -118,12 +118,13 @@ func (t *accessTarget) do(call roidapi.Call) (*api.Result, error) {
 	return nil, refusal
 }
 
-// stepUpPrompt tells the person to confirm a change with their security
-// key on the identity service's page, and opens it in a browser. It
-// writes to stderr, so --json output stays clean.
+// stepUpPrompt tells the person to confirm a change on the identity
+// service's page, and opens it in a browser. It names no factor: the
+// account's policy decides that, and the refusal does not report it (FCR
+// 2725). It writes to stderr, so --json output stays clean.
 func stepUpPrompt(w io.Writer, open func(string) error) func(*roidapi.StepUpRequiredError) {
 	return func(su *roidapi.StepUpRequiredError) {
-		fmt.Fprintf(w, "This change needs a confirmation with your security key.\nOpen %s to confirm it. Waiting...\n", su.URL)
+		fmt.Fprintf(w, "This change needs an extra confirmation.\nOpen %s to confirm it. Waiting...\n", su.URL)
 		if err := open(su.URL); err != nil {
 			fmt.Fprintln(w, "(Could not open a browser: open the link yourself.)")
 		}
@@ -151,9 +152,9 @@ func accessRefusal(err error) error {
 	var su *roidapi.StepUpRequiredError
 	if errors.As(err, &su) {
 		if su.URL != "" {
-			return fmt.Errorf("%w. Confirm it with your security key at %s, then repeat the same command with --step-up %s", err, su.URL, su.ID)
+			return fmt.Errorf("%w. Confirm it at %s, then repeat the same command with --step-up %s", err, su.URL, su.ID)
 		}
-		return fmt.Errorf("%w. Confirm it with your security key in the RunOS Console, then repeat the same command with --step-up %s", err, su.ID)
+		return fmt.Errorf("%w. Confirm it in the RunOS Console, then repeat the same command with --step-up %s", err, su.ID)
 	}
 	return err
 }

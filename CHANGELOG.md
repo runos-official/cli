@@ -7,6 +7,33 @@
 - MCP tools that return a password, key, token or app secret now hide it by default. The tool reads nothing and says how to ask; pass `reveal=true` to get the value. The right to read secrets is still needed. The same commands in the terminal, and their `--json` output, are unchanged.
 - The MCP tool `services_mysql_create-database` shows a password that it just made, and hides the password of a user that already existed, unless the call passes `reveal=true`. With an API that does not say which password it is, the password is hidden; read it with `services_mysql_user-credentials`.
 
+### Fixed
+
+- `runos clusters kubeconfig`, which v1.27.0 removed, now says that the command was removed and names `runos kube access`. Before, a CLI with the current command list printed only `unknown command`. The exit code is still 1.
+- The warning about an API URL without https, and the refusal of such a URL, no longer print a credential that the URL holds as user information, in its query or in its fragment. They show the scheme and the host.
+- An upload that fails or that the CLI refuses, in `runos services harbor build-image` and `runos deploy`, no longer prints the signed upload URL.
+- `runos deploy` with a `runos.yaml` that has `deployType: vcs` and no `id:` now refuses before any request and says that a VCS deploy needs the app id. Before, it sent a request with an empty app id and printed the server's 404.
+- `runos deploy --dry-run` on an app id that does not exist now says so. Before, it blamed only the version of the server.
+- `runos kube access` now quotes a context name with a space, or another character that a shell reads, in the kubectl command that it suggests.
+- `runos whoami` with a secret credential no longer says that the server was not reached when the server answered with a 5xx. The note names the HTTP status, and `--json` adds `server_status`. `verified_reason` stays `unreachable` and the exit code stays 0.
+- `runos status` with `RUNOS_API_KEY` set now names that variable as the source of the credential and says how to stop using it. Before, it called the credential stored and pointed at `runos logout`, which does not clear the variable.
+- `runos deploy` no longer changes `runos.yaml` or your env files before the server accepts the deploy, so a refused deploy leaves them as they were. A plain env var that the server still holds, under a name that a `requires` entry now injects, no longer comes back into your plain env file, where it made the deploy fail. The help says which local files an accepted deploy writes.
+- `runos update` now takes the account from `RUNOS_ACCOUNT_ID` too, as every other command does. Before, `runos update --check` with `RUNOS_API_KEY` failed with `no account ID configured`.
+- `runos update --check` now prints the latest version when an update is available. `--json` is unchanged.
+- `runos apps pull --code-version` for one app now exits 1 when it delivers no source, for example because the version does not exist or the download fails. Before, it exited 0. The JSON document is unchanged and names the reason in `skipped`.
+- When the CLI could not load its command list, an unknown command or flag now gives that as the cause, with the answer of the server, for example a 403 that names the missing permission. Before, it called the list out of date, or the API unreachable.
+- A command no longer goes missing when the server lists it after a command below it, and a command whose definition does not fit the CLI now fails alone. Before, it stopped every command.
+- The commands that need an extra confirmation no longer say that a security key is needed, because the rules of the account decide that. The confirmation page names what it asks for.
+- The confirmation of a revoke or a delete no longer repeats a RunOS secret that was given in place of the public id. It asks for the id.
+- `runos config env` no longer brings back an earlier sign-in when another command signs in at the same moment.
+- The guard that keeps a credential out of the output of the key commands now also covers a field with an empty name.
+- A refused credential that expired now shows when it expired.
+- `runos access explain` now says when a denial is conditional, because the server decided without the full context of a real request. Before, only `--json` showed it.
+- The source archive of `runos deploy` and of an image build no longer records the user name, the group name and the ids of the machine that made it.
+- The help of `runos login` now names `RUNOS_ACCOUNT_ID` as the way to address another account for one command. Before, it named a flag that the other commands do not have.
+- `runos update` now installs only an archive whose digest is in the RunOS registry, as the installer does. It installs nothing when the registry (`runoscdn.com`) does not answer or does not know the version yet. Before, it compared the archive only with a checksum file of the same GitHub release.
+- The refusal of an API URL no longer prints its path, because a path can hold a credential too.
+
 ## v1.27.0
 
 ### Changed

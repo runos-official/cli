@@ -74,7 +74,10 @@ func requireDecideOnly(p *deployStatePhase, appID string) error {
 	if err != nil {
 		return fmt.Errorf("failed to read the app's deploy state for the dry run: %w", err)
 	}
-	if st == nil || !st.Capabilities.DecideOnly {
+	if st == nil {
+		return fmt.Errorf("there is no app %s in this cluster, or this server does not support a dry run yet: the deploy-state read answered 404. Check id: and the cluster; nothing was sent to the preparation route", appID)
+	}
+	if !st.Capabilities.DecideOnly {
 		return errors.New("this server does not support a dry run yet (its deploy state does not report the decideOnly capability); nothing was sent to the preparation route")
 	}
 	return nil

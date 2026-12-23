@@ -138,6 +138,8 @@ func ValidatePreparedTarget(wantAppID string, resp *PrepareResponse) error {
 // A root-relative path ("/upload/...") is accepted without further
 // checks: UploadTarball resolves it against s.baseURL, so it inherits
 // the conductor's own scheme and host by construction.
+//
+// No error names the URL: a signed upload URL can hold a secret.
 func validateUploadURL(baseURL, uploadURL string) error {
 	if uploadURL == "" {
 		return fmt.Errorf("upload URL is empty")
@@ -147,10 +149,10 @@ func validateUploadURL(baseURL, uploadURL string) error {
 	}
 	target, err := url.Parse(uploadURL)
 	if err != nil {
-		return fmt.Errorf("upload URL is not a valid URL: %w", err)
+		return errors.New("upload URL is not a valid URL")
 	}
 	if target.Host == "" {
-		return fmt.Errorf("upload URL %q is neither an absolute URL nor a root-relative path", uploadURL)
+		return errors.New("upload URL is neither an absolute URL nor a root-relative path")
 	}
 	if target.Scheme != "http" && target.Scheme != "https" {
 		return fmt.Errorf("upload URL scheme %q is not http(s)", target.Scheme)

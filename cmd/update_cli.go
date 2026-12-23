@@ -18,7 +18,7 @@ Without --force it is exactly the old behaviour: a development build skips (and 
 force), and a released build installs a NEWER release only. With --force it installs the latest
 FINAL release over whatever is running, a development build or a build newer than the release
 included, and says what is replaced and by what BEFORE it downloads. The download is the same
-DownloadAndInstall call either way, so the checksum check and every other verification of the
+DownloadAndInstall call either way, so the digest check and every other verification of the
 normal update apply unchanged. --force is explicit only: nothing else reaches the forced path.
 */
 func updateCLIComponent(cmd *cobra.Command, updater *update.Updater, checkOnly, force bool, progress io.Writer, result *combinedUpdateResult) error {
@@ -41,6 +41,7 @@ func updateCLIComponent(cmd *cobra.Command, updater *update.Updater, checkOnly, 
 	} else if checkOnly {
 		result.CLI.UpdateAvailable = true
 		result.CLI.Message = "A CLI update is available."
+		fmt.Fprintf(progress, "Latest CLI version: %s\n", latestVersion)
 	} else {
 		if status := daemonStatus(cmd); status != nil {
 			fmt.Fprint(progress, vpnTunnelUpdateNotice(status.Running))

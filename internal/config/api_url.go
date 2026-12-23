@@ -11,7 +11,7 @@ import (
 func (c *Config) GetAPIURL() string {
 	u := c.GetAPIURLQuiet()
 	if u != "" && ValidateTransportURL(u) != nil {
-		fmt.Fprintf(os.Stderr, "Warning: API URL uses non-HTTPS scheme: %s\n", u)
+		fmt.Fprintf(os.Stderr, "Warning: API URL uses non-HTTPS scheme: %s\n", rejectedAddress(u))
 	}
 	return u
 }
@@ -32,13 +32,13 @@ the API URL on every call, so plain http to any other host carries it in clear.
 func ValidateTransportURL(value string) error {
 	u, err := url.Parse(value)
 	if err != nil || u.Scheme == "" || u.Host == "" {
-		return fmt.Errorf("must be a URL with scheme and host, and use https (got %q)", value)
+		return fmt.Errorf("must be a URL with scheme and host, and use https (got %q)", rejectedAddress(value))
 	}
 	scheme := strings.ToLower(u.Scheme)
 	if scheme == "https" || scheme == "http" && isLoopbackHost(u.Hostname()) {
 		return nil
 	}
-	return fmt.Errorf("must use https (plain http is allowed only on localhost, 127.0.0.1 or ::1); got %q", value)
+	return fmt.Errorf("must use https (plain http is allowed only on localhost, 127.0.0.1 or ::1); got %q", rejectedAddress(value))
 }
 
 /*

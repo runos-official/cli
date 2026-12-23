@@ -38,7 +38,8 @@ credential, and reports one of three states in "verified" /
   - human_sign_in_required: the server answered, but the check this
     command makes needs a human sign-in; the credential itself was not
     judged.
-  - unreachable: the server could not be reached; the credential itself
+  - unreachable: the server could not be reached, or it answered with a
+    failure (server_status names the HTTP status); the credential itself
     was not judged.
 Exit codes: exit 0 for accepted, human_sign_in_required and
 unreachable, because the command answered truthfully even when nothing
