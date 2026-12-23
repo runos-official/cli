@@ -67,6 +67,7 @@
 - A refused API key or token now gets the advice that fits. With an API that gives each refusal a code, the CLI goes by that code: revoked, expired, not known, or a command that needs a person to sign in. The first line of the message, `--json` and the exit code are unchanged.
 - `runos deploy` now keeps what you save in `runos.yaml` while it runs, with its comments. It adds only the ids that the file does not have, says so, and uses the values from before that change. Before, it wrote the file again with the old values.
 - The MCP tool `deploy` with `dry_run` now returns the decision of the server as JSON in a text block of its own. A notice of the CLI, or the warning about an outdated `runos`, comes in another block. Before, all stood in one block that no JSON reader accepts.
+- `runos account list` keeps every known account when the server says that it does not send the account list. Before, an empty answer of that kind would have removed them from the list.
 
 ## v1.27.0
 

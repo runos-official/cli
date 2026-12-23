@@ -58,7 +58,8 @@ func runAccountList(cmd *cobra.Command, _ []string) error {
 		}
 	}
 	memberships, omitted := signedInMemberships(cfg)
-	if memberships != nil && auth.Kind(cfg) == auth.CredentialInteractive {
+	// An omitted list is empty and says nothing about a membership.
+	if memberships != nil && omitted == "" && auth.Kind(cfg) == auth.CredentialInteractive {
 		known = dropAccountsTheLoginLeft(known, memberships, cfg.RefreshToken)
 	}
 	result := accountListResult{SchemaVersion: 1, Accounts: mergeAccountList(known, cfg.AccountID, memberships), AccountsOmitted: omitted}

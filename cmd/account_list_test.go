@@ -218,10 +218,12 @@ func TestAccountListDropsAnAccountTheSignedInLoginLeft(t *testing.T) {
 	cases := []struct {
 		name             string
 		membershipStatus int
+		omitted          string
 		want             []string
 	}{
-		{"a read list drops the left account", 0, []string{"aaaaa", "kkkkk", "ppppp"}},
-		{"an unreadable list drops nothing", http.StatusInternalServerError, []string{"aaaaa", "bbbbb", "kkkkk", "nnnnn", "ppppp"}},
+		{"a read list drops the left account", 0, "", []string{"aaaaa", "kkkkk", "ppppp"}},
+		{"an unreadable list drops nothing", http.StatusInternalServerError, "", []string{"aaaaa", "bbbbb", "kkkkk", "nnnnn", "ppppp"}},
+		{"an omitted list drops nothing (FCR 2753)", 0, "typed_credential", []string{"aaaaa", "bbbbb", "kkkkk", "nnnnn", "ppppp"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -229,6 +231,7 @@ func TestAccountListDropsAnAccountTheSignedInLoginLeft(t *testing.T) {
 			fakeFirebase(t)
 			conductor.memberships = []string{"aaaaa"}
 			conductor.membershipStatus = tc.membershipStatus
+			conductor.membershipsOmitted = tc.omitted
 			cfg := membershipTestConfig(t, conductor.server.URL)
 			firebase := &config.FirebaseConfig{APIKey: "KEY"}
 			cfg.RememberAccount("nnnnn", "2026-01-01T00:00:00Z")
