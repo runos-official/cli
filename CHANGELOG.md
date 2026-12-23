@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- `runos clusters kubeconfig`, which v1.27.0 removed, now says that the command was removed and names `runos kube access`. Before, a CLI with the current command list printed only `unknown command`. The exit code is still 1.
+
 ## v1.27.0
 
 ### Changed

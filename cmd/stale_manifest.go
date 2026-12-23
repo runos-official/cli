@@ -159,6 +159,11 @@ func explainPossiblyStaleManifest(err error) {
 		}
 		fmt.Fprintf(os.Stderr, "RunOS has refreshed it to %s. Run your command again.\n", server)
 	case verdictCommandUnknown:
+		// The typed line, not the error: `--cid` or `--json` behind a removed
+		// command fails as an unknown FLAG of its parent.
+		if explainRetiredCommand(strings.Join(typedCommandPath(os.Args[1:]), "/")) {
+			return
+		}
 		if subject == "flag" {
 			// An unknown FLAG is also how a module gate surfaces once the
 			// parent group survives it: `runos nodes virt-shape --nid X`
