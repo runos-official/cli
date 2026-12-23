@@ -96,10 +96,10 @@ func getAuthToken(cfg *config.Config) (string, error) {
 
 // FetchLatestVersion queries the API for the latest available CLI version string.
 func (u *Updater) FetchLatestVersion() (string, error) {
-	aid := u.cfg.AccountID
+	aid := u.cfg.GetAccountID()
 
 	if aid == "" {
-		return "", fmt.Errorf("no account ID configured - run 'runos login' first")
+		return "", fmt.Errorf("no account ID configured - run 'runos login' or set RUNOS_ACCOUNT_ID")
 	}
 
 	url := fmt.Sprintf("%s/%s%s?key=CLI_VERSION", u.baseURL, aid, configEndpoint)
