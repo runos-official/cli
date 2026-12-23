@@ -1055,6 +1055,9 @@ func collectInput(cmd *cobra.Command, args []string, cmdDef manifest.Command) (m
 		// string but got number". Regression target: foreman #40.
 		fieldTypes := bodyFileFieldTypes(cmdDef)
 		for k, v := range fileData {
+			if v == nil && emptyMeansNoPin(cmdDef, k) {
+				continue
+			}
 			if t, ok := fieldTypes[k]; ok {
 				v = coerceBodyFileValue(t, v)
 			}

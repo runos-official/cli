@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
+	"strings"
 	"sync"
 
+	"github.com/runos-official/cli/internal/manifest"
 	"gopkg.in/yaml.v3"
 )
 
@@ -96,6 +99,19 @@ func loadYAMLFile(path string) (map[string]any, error) {
 	read := readYAMLFile(path)
 	bodyFiles.Store(path, read)
 	return read.data, read.err
+}
+
+// emptyMeansNoPin reports whether key, with no value in the body file, is
+// left out of the request: the optional node affinity of a service that is
+// created. The API refuses a null there, and services sync leaves it out too
+// (FCR 549). An empty list keeps its own meaning.
+func emptyMeansNoPin(cmdDef manifest.Command, key string) bool {
+	if key != "nodeAffinityTags" || !strings.HasPrefix(cmdDef.Command, "services/") || !strings.HasSuffix(cmdDef.Command, "/add") {
+		return false
+	}
+	return slices.ContainsFunc(cmdDef.Input.Fields, func(f manifest.Field) bool {
+		return f.Name == key && f.Type == "array" && !f.Required && !f.Positional
+	})
 }
 
 func readYAMLFile(path string) bodyFileRead {
