@@ -19,6 +19,7 @@ type world struct {
 	notFound         bool   // that address answers 404
 	release          string // the release that the user asks for
 	moveFails        string // Windows only: which move of runos.exe fails, see asOnWindows
+	noDriver         bool   // Windows only: the archive has no wintun.dll, as the first releases
 }
 
 // ghStandIn answers as the world says. It refuses to work when it is not told to ask github.com. Like the

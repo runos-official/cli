@@ -221,7 +221,11 @@ func (w world) installOnWindowsIn(t *testing.T, dir string) (int, string, string
 
 	var archive bytes.Buffer
 	zipped := zip.NewWriter(&archive)
-	for name, body := range map[string]string{"runos.exe": newRunos, "wintun.dll": newDriver, "LICENSE.wintun.txt": "a licence"} {
+	content := map[string]string{"runos.exe": newRunos, "wintun.dll": newDriver, "LICENSE.wintun.txt": "a licence"}
+	if w.noDriver {
+		delete(content, "wintun.dll")
+	}
+	for name, body := range content {
 		header := &zip.FileHeader{Name: name, Method: zip.Deflate}
 		header.SetMode(0o755)
 		file, err := zipped.CreateHeader(header)
@@ -368,6 +372,39 @@ func TestAMoveThatFailsNeverLeavesTheUserWithoutRunosOnWindows(t *testing.T) {
 				t.Errorf("files %q, want the old and the new one, both named in the text\n%s", files, out)
 			}
 		})
+	}
+}
+
+// TestAReleaseWithoutTheDriverSaysSo: the first releases had no VPN on Windows, and a new archive could
+// lose the file.
+func TestAReleaseWithoutTheDriverSaysSoOnWindows(t *testing.T) {
+	const missing = "has no wintun.dll"
+	code, out, dir := world{noGh: true, noDriver: true}.installOnWindows(t)
+	if got, files := windowsRunos(dir); code != 0 || got != newRunos || files != "runos.exe" || !has(out, missing) {
+		t.Errorf("exit %d, runos.exe %q, files %q, want an install that says what is missing\n%s", code, got, files, out)
+	}
+	if _, out, _ = (world{noGh: true}).installOnWindows(t); has(out, missing) {
+		t.Errorf("the driver is there\n%s", out)
+	}
+}
+
+// TestAnInstallRemovesWhatAStoppedOneLeft: a window that closes at the wrong moment leaves files, and a
+// runos that ran could not be removed.
+func TestAnInstallRemovesWhatAStoppedOneLeftOnWindows(t *testing.T) {
+	dir := t.TempDir()
+	folder := filepath.Join(dir, "RunOS", "bin")
+	if err := os.MkdirAll(folder, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	id := strings.Repeat("0a", 16)
+	for _, name := range []string{".runos.exe." + id + ".old", ".runos.exe." + id + ".new", ".wintun.dll." + id + ".new", "notes.old"} {
+		if err := os.WriteFile(filepath.Join(folder, name), []byte("left"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	code, out, _ := world{noGh: true}.installOnWindowsIn(t, dir)
+	if got, files := windowsRunos(dir); code != 0 || got != newRunos || files != "notes.old "+complete {
+		t.Errorf("exit %d, files %q, want the install and only the file of the user besides\n%s", code, files, out)
 	}
 }
 
