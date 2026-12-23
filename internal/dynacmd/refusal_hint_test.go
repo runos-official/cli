@@ -1,9 +1,12 @@
 package dynacmd
 
 import (
+	"encoding/json"
+	"net/http"
 	"testing"
 
 	"github.com/runos-official/cli/internal/auth"
+	"github.com/runos-official/cli/internal/manifest"
 )
 
 // Ruling R7-8 (objective plan FPL403, replacing R7-6 after operator
@@ -162,5 +165,42 @@ func TestApplyRefusalHintPreservesTheJSONEnvelope(t *testing.T) {
 	textErr := applyRefusalHint(apiErr, auth.CredentialRoid, false)
 	if textErr.Error() != consoleSecurityKeyRefusal {
 		t.Errorf("text error = %q, want the R7-8 sentence %q", textErr.Error(), consoleSecurityKeyRefusal)
+	}
+}
+
+// FCR 2720: under --json a 401 lost its code, its reason and the recovery steps, because the text for a
+// person replaced the typed error.
+func TestA401KeepsItsFieldsUnderJSON(t *testing.T) {
+	for _, row := range []struct {
+		body string
+		want map[string]any
+	}{
+		{`{"error":"Invalid token","code":"auth.revoked","reason":"revoked","revokedAt":"2026-01-02T03:04:05Z"}`,
+			map[string]any{"error": "Invalid token", "code": "auth.revoked", "reason": "revoked", "revokedAt": "2026-01-02T03:04:05Z"}},
+		{`{"error":"Invalid token","reason":"expired"}`, map[string]any{"error": "Invalid token", "reason": "expired"}},
+		{`{"error":"Session ended","code":"auth.session_expired"}`, map[string]any{"error": "Session ended", "code": "auth.session_expired"}},
+	} {
+		srv := warnStub(t, http.StatusUnauthorized, row.body)
+		warnEnv(t, localhostURL(srv.URL))
+		def := manifest.Command{Command: "clusters/list", Method: http.MethodGet, Endpoint: "/:aid/clusters"}
+		read := captureSplit(t)
+		err := NewExecutor(localhostURL(srv.URL)).Execute(warnCmd(t, def, true, false), nil, def)
+		stdout, _ := read()
+		if err == nil {
+			t.Fatalf("%s: a 401 must fail", row.body)
+		}
+		var got map[string]any
+		if jErr := json.Unmarshal([]byte(stdout), &got); jErr != nil {
+			t.Fatalf("%v\n%s", jErr, stdout)
+		}
+		row.want["statusCode"] = float64(http.StatusUnauthorized)
+		for field, want := range row.want {
+			if got[field] != want {
+				t.Errorf("%s: %s = %v, want %v", row.body, field, got[field], want)
+			}
+		}
+		if _, has := got["recovery"]; has != (got["code"] == "auth.session_expired") {
+			t.Errorf("%s: recovery present = %v", row.body, has)
+		}
 	}
 }

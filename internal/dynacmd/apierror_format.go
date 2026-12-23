@@ -205,16 +205,21 @@ func FormatAuthRefusal(body []byte, credential auth.CredentialKind) string {
 	return sb.String()
 }
 
-// invalidCredentialCode is conductor's code for a credential that it
-// does not know.
-const invalidCredentialCode = "auth.invalid_credential"
+// Conductor's codes for a credential that it did not accept, and for a
+// request that carried none.
+const (
+	invalidCredentialCode  = "auth.invalid_credential"
+	credentialRequiredCode = "auth.credential_required"
+)
 
 // revocationCheckLine is the final checklist bullet for a secret
 // credential's 401. It asserts revocation, rotation or expiry only when
 // the server's body actually said so (reason "revoked" or "expired").
 // Another reason stands in the first line already. The code
-// auth.invalid_credential means that the server judged the credential
-// and does not know it. With none of these, the line names a
+// auth.invalid_credential does not prove that the credential is bad:
+// conductor also sends it for a healthy one that it could not judge at
+// that moment, so the line names a check before a replacement. With none
+// of these, the line names a
 // human-sign-in route as a live possibility instead of asserting a
 // cause the server never gave.
 func revocationCheckLine(code, reason string) string {
@@ -226,7 +231,10 @@ func revocationCheckLine(code, reason string) string {
 		return "  - the server gave the reason above: another try with this credential gets the same answer"
 	}
 	if code == invalidCredentialCode {
-		return "  - the server does not know this credential as a valid one: it can be incomplete, or from another environment. " + remedy
+		return "  - the server did not accept this credential. First check it with another command, such as `runos clusters list`. If it works there, do not replace it: try this command again later. If it fails there too, it can be incomplete, or from another environment. " + remedy
+	}
+	if code == credentialRequiredCode {
+		return "  - the server received no credential. A proxy between this machine and the server can remove it"
 	}
 	return "  - the server did not say why. If this credential works on other commands, this command may need a human sign-in (`runos login`); the credential itself was not judged. Otherwise check whether it was revoked, rotated or expired: " + remedy
 }

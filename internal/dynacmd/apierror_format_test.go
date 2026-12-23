@@ -160,7 +160,8 @@ func TestFormatAuthError(t *testing.T) {
 		for fields, want := range map[string]string{
 			`"code":"auth.revoked"`:                                      asserts,
 			`"code":"auth.expired"`:                                      asserts,
-			`"code":"auth.invalid_credential"`:                           "does not know this credential as a valid one",
+			`"code":"auth.invalid_credential"`:                           "First check it with another command",
+			`"code":"auth.credential_required"`:                          "received no credential",
 			`"code":"auth.invalid_credential","reason":"account_closed"`: "[account_closed]",
 		} {
 			for _, kind := range []auth.CredentialKind{auth.CredentialEnvKey, auth.CredentialStoredKey} {

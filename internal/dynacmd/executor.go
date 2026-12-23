@@ -368,7 +368,9 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 		// there means the user's PROVIDER token is bad (Hetzner / DigitalOcean
 		// / etc), not their RUNOS PAT. The conductor's APIError body already
 		// carries the provider message; let it through verbatim.
-		if !is401UpstreamProxyCommand(cmdDef) {
+		// Under --json the typed error stays, so that the envelope keeps
+		// `code`, `reason` and `recovery` (FCR 2720).
+		if !jsonOutput && !is401UpstreamProxyCommand(cmdDef) {
 			if msg, ok := formatAuthError(err, auth.Kind(cfg)); ok {
 				err = fmt.Errorf("%s", msg)
 			}
