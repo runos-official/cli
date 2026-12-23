@@ -15,6 +15,10 @@ type world struct {
 	brokenGh         string // what a gh that fails at every call prints
 	diskFull         bool   // the unpacked file does not fit
 	oldRunos         string // the content of a runos that is there before
+	noDownload       string // the end of an address that does not answer
+	notFound         bool   // that address answers 404
+	release          string // the release that the user asks for
+	moveFails        string // Windows only: which move of runos.exe fails, see asOnWindows
 }
 
 // ghStandIn answers as the world says. It refuses to work when it is not told to ask github.com. Like the
@@ -60,6 +64,8 @@ echo binary`,
 		"gh": ghStandIn,
 		"curl": `echo "$*" >> "$WORK/curl.log"; out=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -*) ;; *) url="$1";; esac; shift; done
+case "$url" in *"${NO_DOWNLOAD:-nothing}") if [ -n "$NOT_FOUND" ]; then echo "curl: (56) The requested URL returned error: 404" >&2; exit 56; fi
+  echo "curl: (6) Could not resolve host" >&2; exit 6;; esac
 case "$url" in
   */current.json) echo '{"version":"v1.22.3"}';;
   *.sha256) printf '%064d\n' 0;;
@@ -90,6 +96,15 @@ esac`,
 	}
 	if w.oldGh {
 		cmd.Env = append(cmd.Env, "OLD_GH=1")
+	}
+	if w.noDownload != "" {
+		cmd.Env = append(cmd.Env, "NO_DOWNLOAD="+w.noDownload)
+	}
+	if w.notFound {
+		cmd.Env = append(cmd.Env, "NOT_FOUND=1")
+	}
+	if w.release != "" {
+		cmd.Env = append(cmd.Env, "RUNOS_VERSION="+w.release)
 	}
 	out, err := cmd.CombinedOutput()
 	code := 0
@@ -131,20 +146,23 @@ var refusals = map[string]string{
 
 // notRun are the worlds where the check could not run, so the install goes on with a warning.
 var notRun = map[string]world{
-	"no gh":              {noGh: true},
-	"an old gh":          {oldGh: true},
-	"not signed in":      {ghExit: "4", ghOutput: signIn},
-	"an expired sign-in": {ghExit: "1", ghOutput: "\nError: HTTP 401: Bad credentials (" + apiURL + ")\n"},
-	"a rate limit":       {ghExit: "1", ghOutput: "\nError: HTTP 403: API rate limit exceeded for user ID 1. (" + apiURL + ")\n"},
-	"too many requests":  {ghExit: "1", ghOutput: "\nError: HTTP 429: Too Many Requests (" + apiURL + ")\n"},
-	"GitHub is down":     {ghExit: "1", ghOutput: "\nError: HTTP 503: Service Unavailable (" + apiURL + ")\n"},
-	"storage is down":    {ghExit: "1", ghOutput: "\nError: failed to fetch bundle with URL: attestation bundle with URL https://x returned status code 502\n"},
-	"Sigstore is down":   {ghExit: "1", ghOutput: "\nError: failed to create TUF client: tuf refresh failed: failed to download https://tuf-repo-cdn.sigstore.dev/12.root.json, http status code: 503\n"},
-	"no DNS":             {ghExit: "1", ghOutput: "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n"},
-	"no route":           {ghExit: "1", ghOutput: "\nError: Get \"" + apiURL + "\": dial tcp 192.0.2.1:443: connect: network is unreachable\n"},
-	"a dead proxy":       {ghExit: "1", ghOutput: "\nError: Get \"" + apiURL + "\": proxyconnect tcp: dial tcp 127.0.0.1:1: connect: connection refused\n"},
-	"no trust roots":     {ghExit: "1", ghOutput: "error creating Sigstore verifier: no valid Sigstore verifiers could be initialized\n"},
-	"no public root":     {ghExit: "1", ghOutput: "\nError: failed to choose verifier based on provided bundle issuer: public good verifier is not available (initialization may have failed)\n"},
+	"no gh":                                   {noGh: true},
+	"an old gh":                               {oldGh: true},
+	"not signed in":                           {ghExit: "4", ghOutput: signIn},
+	"an expired sign-in":                      {ghExit: "1", ghOutput: "\nError: HTTP 401: Bad credentials (" + apiURL + ")\n"},
+	"a rate limit":                            {ghExit: "1", ghOutput: "\nError: HTTP 403: API rate limit exceeded for user ID 1. (" + apiURL + ")\n"},
+	"too many requests":                       {ghExit: "1", ghOutput: "\nError: HTTP 429: Too Many Requests (" + apiURL + ")\n"},
+	"GitHub is down":                          {ghExit: "1", ghOutput: "\nError: HTTP 503: Service Unavailable (" + apiURL + ")\n"},
+	"storage is down":                         {ghExit: "1", ghOutput: "\nError: failed to fetch bundle with URL: attestation bundle with URL https://x returned status code 502\n"},
+	"Sigstore is down":                        {ghExit: "1", ghOutput: "\nError: failed to create TUF client: tuf refresh failed: failed to download https://tuf-repo-cdn.sigstore.dev/12.root.json, http status code: 503\n"},
+	"a proxy that wants a password":           {ghExit: "1", ghOutput: "\nError: Get \"" + apiURL + "\": Proxy Authentication Required\n"},
+	"a connection that breaks on Windows":     {ghExit: "1", ghOutput: "\nError: Get \"" + apiURL + "\": read tcp 192.0.2.5:50123->192.0.2.1:443: wsarecv: An existing connection was forcibly closed by the remote host.\n"},
+	"a connection that breaks while gh sends": {ghExit: "1", ghOutput: "\nError: Post \"https://x\": write tcp 192.0.2.5:50123->192.0.2.1:443: wsasend: An existing connection was forcibly closed by the remote host.\n"},
+	"no DNS":                                  {ghExit: "1", ghOutput: "error connecting to api.github.com\ncheck your internet connection or https://githubstatus.com\n"},
+	"no route":                                {ghExit: "1", ghOutput: "\nError: Get \"" + apiURL + "\": dial tcp 192.0.2.1:443: connect: network is unreachable\n"},
+	"a dead proxy":                            {ghExit: "1", ghOutput: "\nError: Get \"" + apiURL + "\": proxyconnect tcp: dial tcp 127.0.0.1:1: connect: connection refused\n"},
+	"no trust roots":                          {ghExit: "1", ghOutput: "error creating Sigstore verifier: no valid Sigstore verifiers could be initialized\n"},
+	"no public root":                          {ghExit: "1", ghOutput: "\nError: failed to choose verifier based on provided bundle issuer: public good verifier is not available (initialization may have failed)\n"},
 }
 
 // verified is the yes of gh, cut to the part that says it: the JSON of a real release has it once a row.
@@ -226,6 +244,32 @@ func TestNoDownloadFollowsARedirectToHTTP(t *testing.T) {
 		if !strings.Contains(call, "--proto-redir =https ") {
 			t.Errorf("curl %s: can follow a redirect to http", call)
 		}
+	}
+}
+
+// noNetwork has each download of an installer that can fail. With a release that the user asks for, a
+// missing digest has a text of its own.
+func noNetwork(archive string) []world {
+	return []world{
+		{noGh: true, noDownload: "current.json"},
+		{noGh: true, noDownload: ".sha256"},
+		{noGh: true, noDownload: ".sha256", release: "v1.22.3"},
+		{noGh: true, noDownload: archive},
+	}
+}
+
+// TestAFailedDownloadSaysWhy: a customer without a network must not read that a release waits for something.
+func TestAFailedDownloadSaysWhy(t *testing.T) {
+	for _, w := range noNetwork(".tar.gz") {
+		code, out, dir := w.install(t)
+		_, err := os.Stat(filepath.Join(dir, "dest", "runos"))
+		if code != 1 || err == nil || !strings.Contains(out, "Could not resolve host") || strings.Contains(out, "is pending") {
+			t.Errorf("%+v: exit %d, want exit 1, nothing installed and the cause\n%s", w, code, out)
+		}
+	}
+	w := world{noGh: true, noDownload: ".sha256", notFound: true, release: "v1.22.3"}
+	if code, out, _ := w.install(t); code != 1 || !strings.Contains(out, "version v1.22.3 is pending verification") {
+		t.Errorf("exit %d, want exit 1 and that the release waits\n%s", code, out)
 	}
 }
 
