@@ -117,6 +117,15 @@ func FormatAuthRefusal(body []byte, credential auth.CredentialKind) string {
 		msg = "unauthorized"
 	}
 
+	// A newer conductor names each refusal with a code (FCR 2720). An
+	// older one sends the reason only.
+	switch parsed.Code {
+	case "auth.revoked":
+		parsed.Reason = cmp.Or(parsed.Reason, "revoked")
+	case "auth.expired":
+		parsed.Reason = cmp.Or(parsed.Reason, "expired")
+	}
+
 	var sb strings.Builder
 	sb.WriteString("authentication refused (401): ")
 	sb.WriteString(msg)
@@ -174,21 +183,21 @@ func FormatAuthRefusal(body []byte, credential auth.CredentialKind) string {
 	 Story 427, panel 61 finding 4: the third bullet below used to ASSERT "was it revoked, rotated
 	 or expired?" for every 401 regardless of what the server said. A credential that works on every
 	 other command and gets refused here only because the ROUTE needs a human sign-in is not
-	 revoked, rotated or expired, and the server never said it was; conductor has no stable code for
-	 "this route is human-only" to branch on instead (FCR 2720), so the bullet below now only
-	 ASSERTS revocation when `reason` said so, and otherwise names the human-sign-in possibility
-	 without claiming it.
+	 revoked, rotated or expired, and the server never said it was. The bullet below ASSERTS
+	 revocation only when the server said so. It names the human-sign-in possibility only for an
+	 older conductor, which sends no code: a newer one answers such a route with a 403 and a code of
+	 its own (FCR 2720).
 	*/
 	sb.WriteString("Check:\n")
 	switch credential {
 	case auth.CredentialEnvKey:
 		sb.WriteString("  - RUNOS_API_KEY overrides every other credential: a replacement must be set there, or the next command retries this exact bearer\n")
 		sb.WriteString("  - is RUNOS_API_URL pointing at the same environment this credential was issued on?\n")
-		sb.WriteString(revocationCheckLine(parsed.Reason))
+		sb.WriteString(revocationCheckLine(parsed.Code, parsed.Reason))
 	case auth.CredentialStoredKey:
 		sb.WriteString("  - is the credential stored by `runos login --api-key` still current? `runos logout` clears it, or `runos login --api-key --account-id <id>` replaces it with the credential in RUNOS_API_KEY\n")
 		sb.WriteString("  - is RUNOS_API_URL pointing at the same environment this credential was issued on?\n")
-		sb.WriteString(revocationCheckLine(parsed.Reason))
+		sb.WriteString(revocationCheckLine(parsed.Code, parsed.Reason))
 	default:
 		sb.WriteString("  - sign in again: `runos login`\n")
 		sb.WriteString("  - are you signed in to the environment you are talking to? `runos status` shows both")
@@ -196,16 +205,28 @@ func FormatAuthRefusal(body []byte, credential auth.CredentialKind) string {
 	return sb.String()
 }
 
+// invalidCredentialCode is conductor's code for a credential that it
+// does not know.
+const invalidCredentialCode = "auth.invalid_credential"
+
 // revocationCheckLine is the final checklist bullet for a secret
 // credential's 401. It asserts revocation, rotation or expiry only when
-// the server's body actually said so (reason "revoked" or "expired");
-// any other reason, including none at all, gets a line that names a
+// the server's body actually said so (reason "revoked" or "expired").
+// Another reason stands in the first line already. The code
+// auth.invalid_credential means that the server judged the credential
+// and does not know it. With none of these, the line names a
 // human-sign-in route as a live possibility instead of asserting a
 // cause the server never gave.
-func revocationCheckLine(reason string) string {
+func revocationCheckLine(code, reason string) string {
 	const remedy = "If it is a legacy key, `runos account api-keys list` shows its state; otherwise obtain a replacement the way this one was issued"
 	if reason == "revoked" || reason == "expired" {
 		return "  - was it revoked, rotated or expired? " + remedy
+	}
+	if reason != "" {
+		return "  - the server gave the reason above: another try with this credential gets the same answer"
+	}
+	if code == invalidCredentialCode {
+		return "  - the server does not know this credential as a valid one: it can be incomplete, or from another environment. " + remedy
 	}
 	return "  - the server did not say why. If this credential works on other commands, this command may need a human sign-in (`runos login`); the credential itself was not judged. Otherwise check whether it was revoked, rotated or expired: " + remedy
 }

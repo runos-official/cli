@@ -154,6 +154,24 @@ func TestFormatAuthError(t *testing.T) {
 			t.Errorf("expected the asserting hint when reason=revoked, got:\n%s", msg)
 		}
 	})
+	// A newer conductor gives each refusal a code of its own (FCR 2720).
+	t.Run("the code says why", func(t *testing.T) {
+		const asserts, guesses = "was it revoked, rotated or expired?", "may need a human sign-in"
+		for fields, want := range map[string]string{
+			`"code":"auth.revoked"`:                                      asserts,
+			`"code":"auth.expired"`:                                      asserts,
+			`"code":"auth.invalid_credential"`:                           "does not know this credential as a valid one",
+			`"code":"auth.invalid_credential","reason":"account_closed"`: "[account_closed]",
+		} {
+			for _, kind := range []auth.CredentialKind{auth.CredentialEnvKey, auth.CredentialStoredKey} {
+				body := []byte(`{"error":"Invalid token",` + fields + `}`)
+				msg, _ := formatAuthError(&APIError{StatusCode: 401, Body: body}, kind)
+				if !contains(msg, want) || contains(msg, guesses) || contains(msg, "did not say why") {
+					t.Errorf("%s, %s: want %q and no guess, got:\n%s", fields, kind, want, msg)
+				}
+			}
+		}
+	})
 	// A body with no string "error" (a nested {code,reason} shape, or
 	// an empty body) is neither of conductor's two known 401 shapes
 	// (panel 61 finding 4 was not reproduced with manifest 49.107.1;

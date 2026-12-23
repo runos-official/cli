@@ -1,6 +1,7 @@
 package dynacmd
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -11,13 +12,15 @@ import (
 // humanOnlyAPIKeyMessage is conductor's exact sentence for a route every
 // API key (and every PAT; same code path) is refused on, whether or not
 // the credential itself is valid (src/api/middleware/auth.ts,
-// denyApiKey). No stable code distinguishes this from an
-// invalid-credential 401 (FCR 2720), so the match is on this exact
-// string, kept in this one place: a wording change in conductor fails
-// TestFormatRefusalHint instead of silently restoring the "revoked,
-// rotated or expired" guidance for a route that was never going to
-// accept the credential at all.
+// denyApiKey). An older conductor sends this sentence with no code, so
+// for that one the match is on this exact string. Delete it, and the
+// fallback in humanOnlyAPIKeyRefusal, when no such conductor is live.
 const humanOnlyAPIKeyMessage = "Forbidden: API keys cannot perform this action"
+
+// humanSignInRequiredCode is what a newer conductor sends with that
+// refusal (FCR 2720). The code decides, and the sentence is free to
+// change.
+const humanSignInRequiredCode = "auth.human_sign_in_required"
 
 // securityKeyRequiredReason is the value Roid's typed-credential create
 // routes send when an account's own policy requires a registered
@@ -54,8 +57,8 @@ func formatRefusalHint(err error, credential auth.CredentialKind) (string, bool)
 	if securityKeyRequired(apiErr.Body) {
 		return consoleSecurityKeyRefusal, true
 	}
-	if credential.IsSecretCredential() && humanOnlyAPIKeyRefusal(apiErr.Body) {
-		return humanOnlyAPIKeyMessage + "\nThis command needs a human sign-in (`runos login`). The credential itself was not judged.", true
+	if sentence, ok := humanOnlyAPIKeyRefusal(apiErr.Body); ok && credential.IsSecretCredential() {
+		return sentence + "\nThis command needs a human sign-in (`runos login`). The credential itself was not judged.", true
 	}
 	return "", false
 }
@@ -94,10 +97,16 @@ func securityKeyRequired(body []byte) bool {
 	return nested.Error.Reason == securityKeyRequiredReason || nested.Error.Requirement == securityKeyRequiredReason
 }
 
-func humanOnlyAPIKeyRefusal(body []byte) bool {
+// humanOnlyAPIKeyRefusal returns the server's own sentence when body
+// refuses the route to every API key.
+func humanOnlyAPIKeyRefusal(body []byte) (string, bool) {
 	var flat struct {
 		Error string `json:"error"`
+		Code  string `json:"code"`
 	}
 	_ = json.Unmarshal(body, &flat)
-	return flat.Error == humanOnlyAPIKeyMessage
+	if flat.Code == humanSignInRequiredCode {
+		return cmp.Or(flat.Error, humanOnlyAPIKeyMessage), true
+	}
+	return humanOnlyAPIKeyMessage, flat.Code == "" && flat.Error == humanOnlyAPIKeyMessage
 }

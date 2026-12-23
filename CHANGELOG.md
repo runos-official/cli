@@ -64,6 +64,7 @@
 - A delete that also deletes backup files now stops when another person signs in to the same account while it runs, and names the files that stay. Before, the rest of the deletes went out in the name of that person. It stops for another key or another kind of sign-in too. A destructive command that asks a question sends nothing when the sign-in changes before the answer.
 - `runos account account-api-keys list` and `runos account personal-access-tokens list` now show the public id, the type and the custodial account of each credential in columns of their own. Before, they stood in one cell that was cut. `--json` is unchanged.
 - `runos agents list` shows a node without a name by its node id, as the maintenance view does.
+- A refused API key or token now gets the advice that fits. With an API that gives each refusal a code, the CLI goes by that code: revoked, expired, not known, or a command that needs a person to sign in. The first line of the message, `--json` and the exit code are unchanged.
 
 ## v1.27.0
 

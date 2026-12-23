@@ -103,6 +103,24 @@ func TestFormatRefusalHint(t *testing.T) {
 			}
 		}
 	})
+	// The code decides, so conductor can change its sentence (FCR 2720).
+	t.Run("the code makes it a human-only refusal, whatever the sentence", func(t *testing.T) {
+		const sentence = "Forbidden: this needs a person"
+		body := []byte(`{"error":"` + sentence + `","code":"auth.human_sign_in_required"}`)
+		msg, ok := formatRefusalHint(&APIError{StatusCode: 403, Body: body}, auth.CredentialEnvKey)
+		if !ok || !contains(msg, sentence) || !contains(msg, "human sign-in") || contains(msg, "API keys") {
+			t.Errorf("ok=%v, want the server's sentence and the sign-in line, got:\n%s", ok, msg)
+		}
+		if msg, ok := formatRefusalHint(&APIError{StatusCode: 403, Body: body}, auth.CredentialInteractive); ok {
+			t.Errorf("an older sign-in keeps the server's own sentence, got:\n%s", msg)
+		}
+	})
+	t.Run("another code wins over the sentence", func(t *testing.T) {
+		body := []byte(`{"error":"Forbidden: API keys cannot perform this action","code":"authz.denied"}`)
+		if msg, ok := formatRefusalHint(&APIError{StatusCode: 403, Body: body}, auth.CredentialEnvKey); ok {
+			t.Errorf("want false, got:\n%s", msg)
+		}
+	})
 	t.Run("human-only refusal for a non-secret credential is left alone", func(t *testing.T) {
 		body := []byte(`{"error":"Forbidden: API keys cannot perform this action"}`)
 		_, ok := formatRefusalHint(&APIError{StatusCode: 403, Body: body}, auth.CredentialRoid)
