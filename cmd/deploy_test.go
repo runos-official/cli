@@ -358,7 +358,7 @@ func TestSyncConfigFromPrepareResponse_StripsClassOnceServiceIdAssigned(t *testi
 			{Alias: "bedtime-db", ID: "latnu", Type: "postgresql", IsNew: true},
 		},
 	}
-	if err := syncConfigFromPrepareResponse(cfg, configPath, prep, "mycluster3", "myacct"); err != nil {
+	if err := syncConfigFromPrepareResponse(diskFiles(), cfg, configPath, prep, "mycluster3", "myacct"); err != nil {
 		t.Fatalf("syncConfigFromPrepareResponse: %v", err)
 	}
 
@@ -422,7 +422,7 @@ func TestSyncConfigFromPrepareResponse_StripsLeftoverClassOnReDeploy(t *testing.
 	// provision) yet the writeback still walks Requires and cleans up
 	// the leftover class.
 	prep := &deploy.PrepareResponse{AppID: "u3yhf", Services: nil}
-	if err := syncConfigFromPrepareResponse(cfg, configPath, prep, "mycluster3", "myacct"); err != nil {
+	if err := syncConfigFromPrepareResponse(diskFiles(), cfg, configPath, prep, "mycluster3", "myacct"); err != nil {
 		t.Fatalf("syncConfigFromPrepareResponse: %v", err)
 	}
 

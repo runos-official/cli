@@ -24,6 +24,8 @@ type deployLocalFiles struct {
 	// before holds what the disk had when an env file was first held, so
 	// that writeHeld never writes over a later edit of the user.
 	before map[string]diskContent
+	// config is the runos.yaml of a deploy, or nil (deploy_config_edit.go).
+	config *watchedConfig
 }
 
 // diskContent is what a path of the disk holds. An unreadable file is
@@ -54,12 +56,18 @@ func memoryFiles() *deployLocalFiles {
 // stays as it is: the deploy can wait at its question for a long time.
 func (f *deployLocalFiles) writeHeld() {
 	for path, data := range f.memory {
+		if f.config != nil && f.config.path == path && f.configEdited() {
+			continue // the ids go in with the next write
+		}
 		if before, ok := f.before[path]; ok && readDiskContent(path) != before {
 			fmt.Fprintf(os.Stderr, "Warning: %s changed while this deploy ran, so your version of the file stays. This deploy used the values from before that change. Run runos deploy again to send the new ones.\n", filepath.Base(path))
 			continue
 		}
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: failed to save %s: %v\n", filepath.Base(path), err)
+		}
+		if f.config != nil && f.config.path == path {
+			f.config.known = readDiskContent(path)
 		}
 	}
 	f.memory = nil
@@ -114,7 +122,7 @@ func (f *deployLocalFiles) saveEnv(path string, vars map[string]string) error {
 // saveConfig writes runos.yaml.
 func (f *deployLocalFiles) saveConfig(path string, c *deploy.DeployConfig) error {
 	if f.memory == nil {
-		return deploy.SaveConfig(path, c)
+		return f.writeConfig(path, c)
 	}
 	data, err := deploy.MarshalConfig(c)
 	if err != nil {

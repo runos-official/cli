@@ -13,6 +13,8 @@ import (
 // server has populated values (the resolveRRC synthesis path), then
 // rewrites the local yaml so the manifest is self-describing.
 //
+// A yaml that the user changed while the deploy ran gets no class.
+//
 // Never overwrites user-set values: the local yaml stays the source of
 // truth for anything the user explicitly typed. Best-effort: any I/O
 // failure just leaves the local yaml absent of these fields, which is
@@ -23,8 +25,8 @@ import (
 // syncAppState path deliberately does NOT call this so a user who
 // omits RRC on purpose has the prepare endpoint reapply that omission
 // rather than silently round-tripping a synthesized value.
-func stampSynthesizedResources(src *deployStatePhase, c *deploy.DeployConfig, configPath string, humanOut io.Writer) {
-	if c == nil || c.ID == "" || hasResourceFields(c) {
+func stampSynthesizedResources(files *deployLocalFiles, src *deployStatePhase, c *deploy.DeployConfig, configPath string, humanOut io.Writer) {
+	if c == nil || c.ID == "" || hasResourceFields(c) || files.configEdited() {
 		return
 	}
 	app, err := src.appShow(c.ID)
@@ -41,7 +43,7 @@ func stampSynthesizedResources(src *deployStatePhase, c *deploy.DeployConfig, co
 	if !applySynthesizedResources(c, app) {
 		return
 	}
-	if err := deploy.SaveConfig(configPath, c); err != nil {
+	if err := files.saveConfig(configPath, c); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: failed to record synthesized resource class to local yaml: %v\n", err)
 		return
 	}

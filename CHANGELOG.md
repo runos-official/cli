@@ -65,6 +65,7 @@
 - `runos account account-api-keys list` and `runos account personal-access-tokens list` now show the public id, the type and the custodial account of each credential in columns of their own. Before, they stood in one cell that was cut. `--json` is unchanged.
 - `runos agents list` shows a node without a name by its node id, as the maintenance view does.
 - A refused API key or token now gets the advice that fits. With an API that gives each refusal a code, the CLI goes by that code: revoked, expired, not known, or a command that needs a person to sign in. The first line of the message, `--json` and the exit code are unchanged.
+- `runos deploy` now keeps what you save in `runos.yaml` while it runs, with its comments. It adds only the ids that the file does not have, says so, and uses the values from before that change. Before, it wrote the file again with the old values.
 
 ## v1.27.0
 

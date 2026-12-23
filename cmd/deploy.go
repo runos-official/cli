@@ -268,6 +268,9 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		}
 	}
 
+	files := memoryFiles()
+	files.watchConfig(configPath)
+
 	// Yaml provides the third cid source: a checked-in runos.yaml that
 	// already carries `cid:` shouldn't need an extra flag/config to deploy.
 	// ReconcileCID also cross-checks when BOTH sources are set, refusing on
@@ -417,7 +420,6 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// Every local write of the body stays in memory until the server
 	// accepts the deploy. A dry run builds the same body, then asks for
 	// the decision instead of preparing.
-	files := memoryFiles()
 	body, err := buildDeployBody(files, preDeploy, deployConfig, configPath, cid, buildArgsCli)
 	if err != nil {
 		return err
@@ -457,7 +459,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// Persist the IDs the prepare response just minted before the
 	// upload starts; if the upload fails afterwards a re-run of deploy
 	// links to the same app instead of creating a duplicate.
-	if err := syncConfigFromPrepareResponse(deployConfig, configPath, prepResp, cid, cfg.AccountID); err != nil {
+	if err := syncConfigFromPrepareResponse(files, deployConfig, configPath, prepResp, cid, cfg.AccountID); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: failed to update config file: %v\n", err)
 	}
 
@@ -626,7 +628,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		// I2-1d: AppDocument is settled now, so it's safe to fetch the
 		// synthesized RRC and stamp it on the local yaml without racing
 		// the deploy job's writes. Both reads come from deploy-state.
-		stampSynthesizedResources(postDeploy, deployConfig, configPath, humanOut)
+		stampSynthesizedResources(files, postDeploy, deployConfig, configPath, humanOut)
 
 		appID := prepResp.AppID
 		if appID == "" {
@@ -657,7 +659,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// here would race the server-side write. Users who want the
 	// server-applied defaults (clusterDomainId, requires.config,
 	// requires.env) on disk should run apps_pull.
-	if _, err := syncAppState(diskFiles(), postDeploy, deployConfig, configPath, cid, keepYAMLIDs); err != nil {
+	if _, err := syncAppState(files, postDeploy, deployConfig, configPath, cid, keepYAMLIDs); err != nil {
 		fmt.Fprintf(os.Stderr, "Warning: post-deploy sync failed: %v\n", err)
 	}
 
@@ -674,7 +676,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// later in the success branch instead. This pre-block path keeps
 	// the env / requires sync ordering identical to before.
 	if !flagFollow {
-		stampSynthesizedResources(postDeploy, deployConfig, configPath, humanOut)
+		stampSynthesizedResources(files, postDeploy, deployConfig, configPath, humanOut)
 	}
 
 	// Last thing printed: any local-env vs server-env warnings, ordered
@@ -753,7 +755,7 @@ func prepareDeployment(svc *deploy.Service, deployConfig *deploy.DeployConfig) (
 // the single round-trip that keeps the local yaml in lockstep with
 // whatever the server actually accepted, so adding a new server-side
 // default doesn't require another patch here.
-func syncConfigFromPrepareResponse(deployConfig *deploy.DeployConfig, configPath string, prepResp *deploy.PrepareResponse, cid, aid string) error {
+func syncConfigFromPrepareResponse(files *deployLocalFiles, deployConfig *deploy.DeployConfig, configPath string, prepResp *deploy.PrepareResponse, cid, aid string) error {
 	deployConfig.ID = prepResp.AppID
 	if deployConfig.ID == "" {
 		deployConfig.ID = prepResp.OSID // Fallback to OSID if appId not set
@@ -793,7 +795,7 @@ func syncConfigFromPrepareResponse(deployConfig *deploy.DeployConfig, configPath
 		}
 	}
 
-	return deploy.SaveConfig(configPath, deployConfig)
+	return files.saveConfig(configPath, deployConfig)
 }
 
 // chooseDeployAppID returns the app id to use for post-deploy artifact
