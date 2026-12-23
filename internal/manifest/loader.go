@@ -2,6 +2,8 @@
 package manifest
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -27,7 +29,10 @@ const (
 	// expire and this fact must not.
 	accountFileName = "manifest.account"
 	// apiFileName holds the API address that served the cached manifest.
-	apiFileName          = "manifest.api"
+	apiFileName = "manifest.api"
+	// digestFileName holds the digest of the manifest that this CLI wrote.
+	// An older CLI writes manifest.json alone (FCR 240).
+	digestFileName       = "manifest.sha256"
 	versionEndpoint      = "/cli/manifest-version"
 	manifestEndpoint     = "/cli/manifest"
 	versionCheckCacheKey = "manifest_version_check"
@@ -99,8 +104,9 @@ func (l *Loader) Load() (*Manifest, error) {
 	// says, so both shortcuts below are skipped while the two disagree.
 	// A MISSING sidecar counts as a mismatch, so the first run after this
 	// upgrade refetches once and writes it.
-	// Two environments serve two lists too, also to one account id.
-	mismatch := localErr == nil && (!l.accountMatchesConfig() || l.servedByAnotherAPI())
+	// Two environments serve two lists too, also to one account id. An older
+	// CLI can have put the list of all modules in the place of this one.
+	mismatch := localErr == nil && (!l.accountMatchesConfig() || l.servedByAnotherAPI() || l.writtenByAnotherCLI())
 
 	// Check if we should skip version check (cache still valid)
 	if localErr == nil && !mismatch && !cacheManager.IsExpired(versionCheckCacheKey) {
@@ -298,6 +304,24 @@ func (l *Loader) servedByAnotherAPI() bool {
 	return err == nil && string(data) != l.apiAddress()
 }
 
+// writtenByAnotherCLI reports whether another program replaced the cached
+// manifest after this CLI recorded its digest. A CLI without account scoped
+// lists leaves the sidecars as they are, so only the content shows it. No
+// recorded digest says nothing.
+func (l *Loader) writtenByAnotherCLI() bool {
+	recorded, err := os.ReadFile(filepath.Join(l.configDir, digestFileName))
+	if err != nil {
+		return false
+	}
+	data, err := os.ReadFile(filepath.Join(l.configDir, manifestFileName))
+	return err == nil && string(recorded) != digestOf(data)
+}
+
+func digestOf(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
 func (l *Loader) apiAddress() string { return strings.TrimRight(l.baseURL, "/") }
 
 // saveAPI records the address that served the cached manifest. A failed
@@ -316,6 +340,7 @@ func (l *Loader) saveLocalRaw(data []byte, accountID string) error {
 		return err
 	}
 	l.saveAPI()
+	_ = os.WriteFile(filepath.Join(l.configDir, digestFileName), []byte(digestOf(data)), 0600)
 	// Written second and unconditionally: an empty account id is a real
 	// answer (the bare route served this manifest) and must overwrite a
 	// previous account's, not be left behind as a stale claim.
