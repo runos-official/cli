@@ -16,7 +16,7 @@ import (
 // where the public id goes. The refusal of a run with no terminal lands in
 // a CI log, so it must not repeat it.
 func TestConfirmDestructive_NeverShowsASecretPastedAsTheID(t *testing.T) {
-	for name, secret := range map[string]string{"typed": fakeTypedPAT, "account key": fakeTypedKey, "legacy": fakeLegacyPAT, "roid legacy": fakeRoidRK} {
+	for name, secret := range map[string]string{"typed": fakeTypedPAT, "account key": fakeTypedKey, "legacy": fakeLegacyPAT, "roid legacy": fakeRoidRK, "VPN session": fakeVPNSession} {
 		t.Run(name, func(t *testing.T) {
 			c := &cobra.Command{Use: "revoke"}
 			c.Flags().Bool("yes", false, "")
@@ -48,6 +48,7 @@ func TestASecretPastedAsTheIDIsNeverPrintedOrSent(t *testing.T) {
 		"the flag differs from the argument": {credentialRevoke, []string{id, "--credential", fakeTypedPAT, "--yes"}},
 		"confirmed with --yes":               {credentialRevoke, []string{fakeLegacyPAT, "--yes"}},
 		"a read":                             {read, []string{fakeTypedKey}},
+		"a VPN session (FCR 3926)":           {read, []string{fakeVPNSession}},
 	} {
 		t.Run(name, func(t *testing.T) {
 			var sent atomic.Int32

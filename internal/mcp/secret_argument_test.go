@@ -8,6 +8,7 @@ import (
 // FCR 3173, the MCP path: a RunOS secret in place of an id went into the address of the request.
 func TestAToolCallNeverSendsASecretAsAnID(t *testing.T) {
 	secret := "runos" + "_key_12345678-90ab-cdef-1234-567890abcdef." + strings.Repeat("A", 43)
+	vpnSession := "runos" + "_vpn_567890abcdef." + strings.Repeat("A", 32)
 	for name, tc := range map[string]struct {
 		category, tool string
 		args           map[string]any
@@ -25,6 +26,8 @@ func TestAToolCallNeverSendsASecretAsAnID(t *testing.T) {
 		"the app to pull":             {"read", "apps_pull", map[string]any{"app_id": secret}, false},
 		"the service to pull":         {"read", "services_pull", map[string]any{"type": "x1", "service_id": secret}, false},
 		"the job to follow":           {"read", "jobs_follow", map[string]any{"job_id": secret}, false},
+		"a VPN session (FCR 3926)":    {"read", "apps_show", map[string]any{"id": vpnSession}, false},
+		"a VPN session as the job":    {"read", "jobs_follow", map[string]any{"job_id": vpnSession}, false},
 		"a real job":                  {"read", "jobs_follow", map[string]any{"job_id": "x1"}, true},
 		"a real id":                   {"read", "apps_show", map[string]any{"id": "x1"}, true},
 	} {
