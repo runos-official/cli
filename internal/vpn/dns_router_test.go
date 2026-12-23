@@ -112,16 +112,11 @@ type fakeDNSResolver struct {
 
 func startFakeDNSResolver(t *testing.T, answer netip.Addr) *fakeDNSResolver {
 	t.Helper()
-	udp, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(netip.MustParseAddrPort("127.0.0.1:0")))
+	udp, tcp, err := listenDNS(netip.MustParseAddrPort("127.0.0.1:0"))
 	if err != nil {
-		t.Fatalf("listen on fake UDP resolver: %v", err)
+		t.Fatalf("listen on fake resolver: %v", err)
 	}
 	endpoint := udp.LocalAddr().(*net.UDPAddr).AddrPort()
-	tcp, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(endpoint))
-	if err != nil {
-		udp.Close()
-		t.Fatalf("listen on fake TCP resolver: %v", err)
-	}
 	r := &fakeDNSResolver{endpoint: endpoint, answer: answer, udp: udp, tcp: tcp}
 	t.Cleanup(r.Close)
 	go r.serveUDP()
