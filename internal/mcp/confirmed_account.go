@@ -19,7 +19,7 @@ var watchReport = func(report io.Writer) io.Writer { return report }
 // environment to the API of another (FCR 3285).
 func (e *CommandExecutor) refuseOtherAPI(cfg *config.Config) error {
 	now := cfg.GetAPIURLQuiet()
-	if now == e.baseURL {
+	if now == config.WithoutUserInfo(e.baseURL) {
 		return nil
 	}
 	return fmt.Errorf("the saved sign-in changed to the API address %s, and this MCP server was started for %s. Nothing was sent. Restart this MCP server to use the new sign-in, or switch back with `runos config env`",

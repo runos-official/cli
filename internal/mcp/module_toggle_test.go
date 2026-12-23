@@ -294,6 +294,8 @@ func TestModuleToggleEndToEndAgainstAFakeConductor(t *testing.T) {
 	})
 	srv := httptest.NewServer(mux)
 	defer srv.Close()
+	// The server refuses a saved sign-in of another API than its own (FCR 3285).
+	t.Setenv("RUNOS_API_URL", srv.URL)
 
 	loader := manifest.NewLoader(srv.URL, configDir)
 	m, err := loader.Load()
