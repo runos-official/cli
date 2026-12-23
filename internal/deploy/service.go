@@ -202,7 +202,7 @@ func (s *Service) UploadTarball(uploadURL string, uploadToken string, data io.Re
 		// emitJSONError's deploy.APIError branch) preserves the
 		// conductor's machine-readable `code` instead of dropping it
 		// into a human sentence.
-		return &APIError{StatusCode: resp.StatusCode, Body: body}
+		return &APIError{StatusCode: resp.StatusCode, Body: safeUploadRefusal(body, fullURL, uploadToken)}
 	}
 
 	return nil

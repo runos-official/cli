@@ -68,6 +68,7 @@
 - `runos deploy` now keeps what you save in `runos.yaml` while it runs, with its comments. It adds only the ids that the file does not have, says so, and uses the values from before that change. Before, it wrote the file again with the old values.
 - The MCP tool `deploy` with `dry_run` now returns the decision of the server as JSON in a text block of its own. A notice of the CLI, or the warning about an outdated `runos`, comes in another block. Before, all stood in one block that no JSON reader accepts.
 - `runos account list` keeps every known account when the server says that it does not send the account list. Before, an empty answer of that kind would have removed them from the list.
+- When the server refuses the archive of `runos deploy` and repeats the upload address or token in its answer, the CLI now prints `<redacted>` there. The code and the other fields stay.
 
 ## v1.27.0
 
