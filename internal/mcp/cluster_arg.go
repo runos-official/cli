@@ -75,6 +75,22 @@ func (s *Server) refuseStaticClusterArg(name string, args map[string]any) error 
 	return err
 }
 
+// refuseStaticSecretID refuses a RunOS secret as an id of a tool that is no manifest command. The
+// tool would pass it to a runos program, where every user of the machine can read it (FCR 3173).
+func refuseStaticSecretID(name string, args map[string]any) error {
+	if name != "deploy" && staticToolGroup(name) == nil {
+		return nil
+	}
+	for _, id := range []string{"app", "app_id", "service_id", "job_id"} {
+		if value, ok := args[id]; ok {
+			if err := dynacmd.RefuseSecretAsID(id, value); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
 // resolveClusterArg returns the cluster id that args name, or "" when they name none. It
 // writes the id back into args, so that a body field, a query filter and a subprocess flag
 // never see the display label (I16-C). It sends nothing.

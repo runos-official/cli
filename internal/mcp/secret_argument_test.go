@@ -20,6 +20,12 @@ func TestAToolCallNeverSendsASecretAsAnID(t *testing.T) {
 		"the cluster":                 {"read", "apps_show", map[string]any{"id": "x1", "cid": secret}, false},
 		"the cluster of a static one": {"read", "apps_pull", map[string]any{"cid": secret}, false},
 		"the cluster to delete":       {"write", "clusters_delete", map[string]any{"cid": secret, "confirm": true}, false},
+		"the app to deploy":           {"sensitive_write", "deploy", map[string]any{"app": secret, "sha": "x1", "cid": namedCluster}, false},
+		"the app to run in":           {"sensitive_write", "run", map[string]any{"app": secret, "sha": "x1", "command": []any{"x1"}, "cid": namedCluster}, false},
+		"the app to pull":             {"read", "apps_pull", map[string]any{"app_id": secret}, false},
+		"the service to pull":         {"read", "services_pull", map[string]any{"type": "x1", "service_id": secret}, false},
+		"the job to follow":           {"read", "jobs_follow", map[string]any{"job_id": secret}, false},
+		"a real job":                  {"read", "jobs_follow", map[string]any{"job_id": "x1"}, true},
 		"a real id":                   {"read", "apps_show", map[string]any{"id": "x1"}, true},
 	} {
 		t.Run(name, func(t *testing.T) {

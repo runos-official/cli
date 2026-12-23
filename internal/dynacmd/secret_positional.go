@@ -55,6 +55,14 @@ func RefuseSecretInToolCall(cmdDef manifest.Command, args map[string]any) error 
 	return nil
 }
 
+// RefuseSecretAsID refuses a RunOS secret in the argument name, which takes an id.
+func RefuseSecretAsID(name string, value any) error {
+	if runosSecretPattern.MatchString(QueryParamValue(value)) {
+		return secretAsID(name)
+	}
+	return nil
+}
+
 func secretAsID(name string) error {
 	return fmt.Errorf("the value of %q has the shape of a RunOS secret, so it is not shown here and nothing was sent. Pass the public id, not the secret", name)
 }
