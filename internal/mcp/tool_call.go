@@ -199,6 +199,8 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 	// handling for deploy (calls runos deploy subprocess) follows.
 	if refusal := s.refuseStaticClusterArg(params.Name, params.Arguments); refusal != nil {
 		err = refusal
+	} else if refusal := s.refuseChangedAPI(); refusal != nil {
+		err = refusal
 	} else if params.Name == "deploy" {
 		result, err = s.handleDeploy(params.Arguments)
 	} else if isManifestUpdateTool(params.Name) {
