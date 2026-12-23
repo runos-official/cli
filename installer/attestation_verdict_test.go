@@ -12,6 +12,7 @@ import (
 type world struct {
 	ghExit, ghOutput string // what `gh attestation verify` answers
 	noGh, oldGh      bool   // gh is absent, or has no `attestation verify`
+	brokenGh         string // what a gh that fails at every call prints
 	diskFull         bool   // the unpacked file does not fit
 	oldRunos         string // the content of a runos that is there before
 }
@@ -56,9 +57,11 @@ func (w world) install(t *testing.T) (int, string, string) {
 if [ -z "$to" ]; then while [ "$1" != -C ]; do shift; done; exec > "$2/runos"; fi
 [ -z "$DISK_FULL" ] || { echo half; echo "No space left on device" >&2; exit 2; }
 echo binary`,
-		"gh": `[ -z "$OLD_GH" ] || exit 1
+		"gh": `[ -z "$OLD_GH" ] || { echo 'unknown command "attestation" for "gh"' >&2; exit 1; }
+[ -z "$BROKEN_GH" ] || { echo "$BROKEN_GH" >&2; exit 1; }
+case " $* " in *" --help "*) exit 0;; esac
 [ "$GH_HOST" = github.com ] || { echo "An unsupported host was detected." >&2; exit 1; }
-case " $* " in *" --help "*) exit 0;; esac; cat "$WORK/gh.out" >&2; exit "$GH_EXIT"`,
+cat "$WORK/gh.out" >&2; exit "$GH_EXIT"`,
 		"curl": `echo "$*" >> "$WORK/curl.log"; out=""; url=""
 while [ $# -gt 0 ]; do case "$1" in -o) out="$2"; shift;; -*) ;; *) url="$1";; esac; shift; done
 case "$url" in
@@ -85,7 +88,7 @@ esac`,
 		}
 	}
 	cmd := exec.Command(bash, "cli-install.sh", "--install-dir", dest)
-	cmd.Env = []string{"PATH=" + stubs, "WORK=" + dir, "HOME=" + dir, "TMPDIR=" + dir, "GH_EXIT=" + w.ghExit, "GH_HOST=ghe.example.com"}
+	cmd.Env = []string{"PATH=" + stubs, "WORK=" + dir, "HOME=" + dir, "TMPDIR=" + dir, "GH_EXIT=" + w.ghExit, "GH_HOST=ghe.example.com", "BROKEN_GH=" + w.brokenGh}
 	if w.diskFull {
 		cmd.Env = append(cmd.Env, "DISK_FULL=1")
 	}
@@ -134,6 +137,12 @@ func TestOnlyACheckThatCouldNotRunLetsTheInstallGoOn(t *testing.T) {
 			}
 		})
 	}
+	t.Run("stops: a gh that fails at every call", func(t *testing.T) {
+		code, out, dir := world{brokenGh: "failed to read configuration"}.install(t)
+		if _, err := os.Stat(filepath.Join(dir, "dest", "runos")); code != 1 || err == nil {
+			t.Errorf("exit %d, want exit 1 and nothing installed\n%s", code, out)
+		}
+	})
 	const signIn = "To get started with GitHub CLI, please run:  gh auth login\n"
 	for name, w := range map[string]world{
 		"no gh":              {noGh: true},
