@@ -75,6 +75,10 @@
 - `runos services <type> add --file` accepts a `nodeAffinityTags:` line without a value: the service gets no pin, as with `runos services sync`. Before, the API refused it with a 400.
 - `runos update` now checks the signature of the release as the installers do. When the GitHub CLI (`gh`) is present it must confirm that the release workflow of RunOS built the archive. If it does not, nothing is installed and the exit code is 1. When `gh` is absent, too old, not signed in or has no network, the CLI warns and goes on: the digest is checked in every case.
 
+### Security
+
+- The CLI builds with Go 1.26.12 instead of Go 1.26.11, and golang.org/x/net moves from v0.60.0 to v0.64.0 (GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052).
+
 ## v1.27.0
 
 ### Changed
