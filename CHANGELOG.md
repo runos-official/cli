@@ -10,6 +10,7 @@
 - `runos deploy` with a `runos.yaml` that has `deployType: vcs` and no `id:` now refuses before any request and says that a VCS deploy needs the app id. Before, it sent a request with an empty app id and printed the server's 404.
 - `runos deploy --dry-run` on an app id that does not exist now says so. Before, it blamed only the version of the server.
 - `runos kube access` now quotes a context name with a space, or another character that a shell reads, in the kubectl command that it suggests.
+- `runos whoami` with a secret credential no longer says that the server was not reached when the server answered with a 5xx. The note names the HTTP status, and `--json` adds `server_status`. `verified_reason` stays `unreachable` and the exit code stays 0.
 
 ## v1.27.0
 

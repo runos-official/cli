@@ -341,6 +341,14 @@ func TestCheckSecretCredential5xxIsUnreachable(t *testing.T) {
 	if extra["verified_reason"] != verifiedUnreachable {
 		t.Fatalf("extra = %v, want verified_reason=unreachable", extra)
 	}
+	// FCR 2747: the server answered, so the note must not send the reader to the network.
+	note, _ := extra["note"].(string)
+	if strings.Contains(note, "not reached") || !strings.Contains(note, "HTTP 503") {
+		t.Errorf("note = %q, want the answered status", note)
+	}
+	if extra["server_status"] != http.StatusServiceUnavailable {
+		t.Errorf("server_status = %v, want 503", extra["server_status"])
+	}
 }
 
 // Criterion 4: the merged report (whoamiReport plus the credential
