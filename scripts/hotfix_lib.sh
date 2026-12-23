@@ -51,12 +51,31 @@ hotfix_next_patch() {
   printf 'v%s.%s.%s' "$major" "$minor" "$((patch + 1))"
 }
 
+# hotfix_next_free <vX.Y.Z of main> <version>: the first number after main that no tag on origin has taken.
+# A failed try keeps its tag, because no tag is used twice, so the next patch can be further on. It looks
+# no further than <version>, and prints the plain next patch when <version> is not a later patch of main
+# or skips more than 20 numbers.
+hotfix_next_free() {
+  local next last taken tags
+  next="$(hotfix_next_patch "$1")"
+  local patch="${next##*.}"
+  last="${2##*.}"
+  if [[ "${2%.*}" != "${next%.*}" || ! "$last" =~ ^(0|[1-9][0-9]{0,8})$ ]] || (( last < patch || last > patch + 20 )); then
+    printf '%s' "$next"; return
+  fi
+  tags="$(git ls-remote --tags origin "refs/tags/${next%.*}.*" 2>/dev/null)" \
+    || hotfix_die "could not read the tags of origin. Refusing to guess."
+  taken=" $(awk '{ sub("refs/tags/", "", $2); print $2 }' <<<"$tags" | tr '\n' ' ')"
+  while (( patch < last )) && [[ "$taken" == *" ${next%.*}.$patch "* ]]; do patch=$((patch + 1)); done
+  printf '%s.%s' "${next%.*}" "$patch"
+}
+
 # hotfix_preflight <version> [reviewed-ref] <mode>   (mode: check, dry-run or release)
 #
 # Refuses, with a plain message and a non-zero exit, when: the version is not a final; the tree is
 # dirty; a checked-out branch is not the reviewed ref; the tag already exists; main is not an
-# ancestor of HEAD, or HEAD is main itself; the version is not the next patch of the version main
-# runs; HEAD's CHANGELOG has no section for the version; the reviewed ref on origin is not HEAD.
+# ancestor of HEAD, or HEAD is main itself; the version is not the next free patch of the version
+# main runs; HEAD's CHANGELOG has no section for the version; the reviewed ref on origin is not HEAD.
 #
 # The version may arrive as 1.2.3 (Foreman's `${{ version }}`) or as v1.2.3. hotfix_tag turns either
 # into the tag spelling vX.Y.Z; anything else is refused by the pattern in hotfix_preflight.
@@ -102,7 +121,7 @@ hotfix_preflight() {
   local running next
   running="$(hotfix_main_version)"
   [[ -n "$running" ]] || hotfix_die "no final version tag is reachable from origin/$HOTFIX_PROD_BRANCH, so the version prod runs is unknown"
-  next="$(hotfix_next_patch "$running")"
+  next="$(hotfix_next_free "$running" "$version")"
   [[ "$version" == "$next" ]] \
     || hotfix_die "$version is not the next patch of the version $HOTFIX_PROD_BRANCH runs ($running); the next patch is $next"
 
