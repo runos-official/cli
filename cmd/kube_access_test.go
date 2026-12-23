@@ -272,3 +272,16 @@ func TestKubeHelpStatesTheScopeAndTheEndOfTheAdminKubeconfig(t *testing.T) {
 		})
 	}
 }
+
+// FCR 3578: the suggested command passes the exact context name as one shell word.
+func TestKubeAccessQuotesAContextNameWithASpace(t *testing.T) {
+	o := baseAccess(t)
+	o.Name = "my context"
+	var out bytes.Buffer
+	if err := runKubeAccess(&out, o); err != nil {
+		t.Fatal(err)
+	}
+	if want := "kubectl --context 'my context' get pods"; !strings.Contains(out.String(), want) {
+		t.Errorf("output lacks %q:\n%s", want, out.String())
+	}
+}

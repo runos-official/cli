@@ -9,6 +9,7 @@
 - An upload that fails or that the CLI refuses, in `runos services harbor build-image` and `runos deploy`, no longer prints the signed upload URL.
 - `runos deploy` with a `runos.yaml` that has `deployType: vcs` and no `id:` now refuses before any request and says that a VCS deploy needs the app id. Before, it sent a request with an empty app id and printed the server's 404.
 - `runos deploy --dry-run` on an app id that does not exist now says so. Before, it blamed only the version of the server.
+- `runos kube access` now quotes a context name with a space, or another character that a shell reads, in the kubectl command that it suggests.
 
 ## v1.27.0
 

@@ -6,10 +6,12 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/kubeaccess"
+	"github.com/runos-official/cli/internal/output"
 
 	"github.com/spf13/cobra"
 )
@@ -161,8 +163,19 @@ func runKubeAccess(w io.Writer, o kubeAccessOptions) error {
 	}
 	fmt.Fprintf(w, "Added context %q to %s.\n", o.Name, path)
 	fmt.Fprintln(w, kubeAccessScope)
-	fmt.Fprintf(w, "Sign in with 'runos login' if you have not, then try:\n  kubectl --context %s get pods --namespace <namespace>\n", o.Name)
+	fmt.Fprintf(w, "Sign in with 'runos login' if you have not, then try:\n  kubectl --context %s get pods --namespace <namespace>\n", contextArgument(o.Name))
 	return nil
+}
+
+// contextArgument is a context name as one word of the printed kubectl command. A plain name
+// stays bare, so it reads as the person knows it.
+func contextArgument(name string) string {
+	if strings.IndexFunc(name, func(r rune) bool {
+		return !strings.ContainsRune("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_.:/@", r)
+	}) < 0 {
+		return name
+	}
+	return output.ShellArgument(name)
 }
 
 // fillFromRunOS asks RunOS for what the flags left out. A flag always wins. The
