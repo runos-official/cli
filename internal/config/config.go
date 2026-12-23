@@ -279,11 +279,8 @@ func Load() (*Config, error) {
 		// needs to set RUNOS_API_KEY (and RUNOS_ACCOUNT_ID).
 		//
 		// We inline the CDN fetch rather than calling InitFromRemote
-		// because that helper writes to disk via applyRemoteEnv,
-		// which itself calls Load() to preserve existing auth state.
-		// That would recurse straight back into this branch.
-		// Returning an in-memory Config keeps the CI runner's
-		// filesystem clean and avoids the recursion.
+		// because that helper writes to disk. Returning an in-memory
+		// Config keeps the CI runner's filesystem clean.
 		//
 		// CDN failure is non-fatal: return an empty Config and let
 		// RUNOS_API_URL env var override (or surface the
@@ -456,15 +453,21 @@ var authNoticeWriter io.Writer = os.Stderr
 
 // applyRemoteEnv creates or updates the local config from a remote environment entry.
 func applyRemoteEnv(rc *RemoteConfig, envName string) (*Config, error) {
-	// Load existing config to preserve auth state when switching environments.
-	cfg, _ := Load()
+	path, unlock, err := lockConfig()
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
+	// The existing config keeps the sign-in. It is read under the lock of
+	// the write, so a sign-in that another process publishes first stays.
+	cfg, _ := loadLocal(path)
 	if cfg == nil {
 		cfg = &Config{}
 	}
 	if err := configureRemoteEnv(cfg, rc, envName); err != nil {
 		return nil, err
 	}
-	if err := cfg.Save(); err != nil {
+	if err := cfg.saveLocked(path); err != nil {
 		return nil, fmt.Errorf("failed to save config: %w", err)
 	}
 	return cfg, nil

@@ -20,6 +20,7 @@
 - A command no longer goes missing when the server lists it after a command below it, and a command whose definition does not fit the CLI now fails alone. Before, it stopped every command.
 - The commands that need an extra confirmation no longer say that a security key is needed, because the rules of the account decide that. The confirmation page names what it asks for.
 - The confirmation of a revoke or a delete no longer repeats a RunOS secret that was given in place of the public id. It asks for the id.
+- `runos config env` no longer brings back an earlier sign-in when another command signs in at the same moment.
 
 ## v1.27.0
 
