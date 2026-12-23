@@ -30,10 +30,11 @@ type Destination struct {
 }
 
 func destinationOf(cmdDef manifest.Command, cfg *config.Config, clusterID string) Destination {
-	var d Destination
+	// The signer counts for every command: `DELETE /user/account` names no account, and acts on the
+	// person who is signed in.
+	d := Destination{signer: signedInAs(cfg)}
 	if strings.Contains(cmdDef.Endpoint, ":aid") {
 		d.accountID = cfg.GetAccountID()
-		d.signer = signedInAs(cfg)
 	}
 	if addressesCluster(cmdDef) {
 		d.clusterID = clusterID
@@ -61,9 +62,6 @@ func signedInAs(cfg *config.Config) string {
 // questionDestination is the destination of the call that the question is about to describe.
 // It uses the config that the target line was built from, when the line needed one.
 func questionDestination(cmdDef manifest.Command, call destructiveCall) (Destination, error) {
-	if !strings.Contains(cmdDef.Endpoint, ":aid") && !addressesCluster(cmdDef) {
-		return Destination{}, nil
-	}
 	cfg := call.cfg
 	if cfg == nil {
 		loaded, err := config.Load()

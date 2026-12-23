@@ -1,6 +1,7 @@
 package dynacmd
 
 import (
+	"net/http"
 	"os"
 	"strings"
 	"testing"
@@ -56,6 +57,9 @@ func answerYesAtTerminal(t *testing.T, leaf *cobra.Command, meanwhile func()) (s
 	return seen.String(), runErr
 }
 
+// loginDelete names no account and no cluster in its path (FCR 3312).
+var loginDelete = manifest.Command{Command: "user/account/delete", Endpoint: "/user/account", Method: http.MethodDelete}
+
 // Review finding 2354: the confirmation and the executor read the saved config separately,
 // and the question has no time limit. `runos config set cid` in a second shell moved a
 // confirmed delete to another cluster.
@@ -83,6 +87,8 @@ func TestConfirmedDestinationCannotMove(t *testing.T) {
 		{name: "the account is switched under a named cluster", cmd: clustersDelete, argv: []string{"abc"}, after: &config.Config{AccountID: "acct2", DefaultClusterID: warnTestClusterID}, wantErr: []string{moved, warnTestAccountID, "acct2"}},
 		{name: "the account is switched under a backup delete", cmd: backupFilesDelete, argv: []string{"intg1", "--key", "k"}, after: &config.Config{AccountID: "acct2", DefaultClusterID: warnTestClusterID}, wantErr: []string{moved, "acct2"}},
 		{name: "another person signs in to the same account", cmd: clustersDelete, argv: []string{"--delete-backups"}, after: &config.Config{AccountID: warnTestAccountID, DefaultClusterID: warnTestClusterID, APIKey: "other-key"}, wantErr: []string{moved, "another person", "Nothing was sent"}},
+		{name: "another person signs in before a login is deleted", cmd: loginDelete, after: &config.Config{AccountID: warnTestAccountID, DefaultClusterID: warnTestClusterID, APIKey: "other-key"}, wantErr: []string{moved, "another person", "Nothing was sent"}},
+		{name: "a login is deleted by the person who confirmed", cmd: loginDelete, after: &config.Config{AccountID: "acct2"}, wantCall: "DELETE /user/account "},
 		{name: "nothing changes", cmd: clustersDelete, argv: []string{"--delete-backups"}, wantCall: "DELETE " + account + "/clusters/" + warnTestClusterID + "?deleteBackups=true "},
 		{name: "a named cluster does not follow the default", cmd: clustersDelete, argv: []string{"abc"}, after: &config.Config{AccountID: warnTestAccountID, DefaultClusterID: "swapped"}, wantCall: "DELETE " + account + "/clusters/abc?deleteBackups=false "},
 		{name: "the environment default does not follow the saved default", cmd: clustersDelete, env: "fromenv", after: &config.Config{AccountID: warnTestAccountID, DefaultClusterID: "swapped"}, wantCall: "DELETE " + account + "/clusters/fromenv?deleteBackups=false "},
