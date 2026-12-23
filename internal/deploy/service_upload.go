@@ -131,9 +131,11 @@ func ValidatePreparedTarget(wantAppID string, resp *PrepareResponse) error {
 // transport below the conductor's own scheme, or that isn't a
 // well-formed http(s) URL. Mirrors apps.Service.validateDownloadURL
 // (same finding family, the upload direction: finding 225). The
-// upload request carries the single-use upload bearer, so a
-// compromised or buggy conductor must not be able to steer it to an
-// arbitrary host or a plaintext endpoint.
+// upload request carries the single-use upload bearer, so it never
+// goes to a plaintext endpoint when the conductor is on https.
+//
+// The host is NOT checked: the contract lets the server name an upload
+// host of its own, so any https host passes (FCR 2607).
 //
 // A root-relative path ("/upload/...") is accepted without further
 // checks: UploadTarball resolves it against s.baseURL, so it inherits
