@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/manifest"
 	"github.com/spf13/cobra"
@@ -21,17 +22,28 @@ type Destination struct {
 	accountID string
 	clusterID string
 	apiURL    string
+	// personID is the person of a sign-in through the RunOS identity service. The config names no
+	// person for another credential, so it is empty then.
+	personID string
 }
 
 func destinationOf(cmdDef manifest.Command, cfg *config.Config, clusterID string) Destination {
 	var d Destination
 	if strings.Contains(cmdDef.Endpoint, ":aid") {
 		d.accountID = cfg.GetAccountID()
+		d.personID = savedPerson(cfg)
 	}
 	if addressesCluster(cmdDef) {
 		d.clusterID = clusterID
 	}
 	return d
+}
+
+func savedPerson(cfg *config.Config) string {
+	if auth.Kind(cfg) != auth.CredentialRoid {
+		return ""
+	}
+	return cfg.Roid.PersonID
 }
 
 // questionDestination is the destination of the call that the question is about to describe.
