@@ -74,6 +74,7 @@
 - After an older `runos` with the same home directory wrote its own command list, the next command and a new MCP server fetch the list of the account again. Before, they could show commands of a module that the account has not switched on, until the next change of the list.
 - `runos services <type> add --file` accepts a `nodeAffinityTags:` line without a value: the service gets no pin, as with `runos services sync`. Before, the API refused it with a 400.
 - `runos update` now checks the signature of the release as the installers do. When the GitHub CLI (`gh`) is present it must confirm that the release workflow of RunOS built the archive. If it does not, nothing is installed and the exit code is 1. When `gh` is absent, too old, not signed in or has no network, the CLI warns and goes on: the digest is checked in every case.
+- `runos deploy` now treats a `runos.yaml` that says nothing about domains the same way for an upload and for a deploy from a repository: the custom domains of the app stay, and the CLI no longer warns about them. An empty list, `domains: []` at a port, removes the domains of that port only. With an older server an upload still removes every domain that `runos.yaml` does not name, and the CLI still names them first. A domain name in `runos.yaml` with capital letters or a dot at the end no longer gives a false removal warning.
 
 ### Security
 

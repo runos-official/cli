@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"github.com/runos-official/cli/internal/apps"
 	"github.com/runos-official/cli/internal/deploy"
@@ -99,6 +100,12 @@ func preDeployCodeDriftCheck(src apps.CliArchiveLister, cid, configPath string, 
 	return fmt.Errorf("upstream code drift detected; pass --force to deploy anyway")
 }
 
+// comparableFqdn is a domain name as the server compares it. Only for a
+// comparison: runos.yaml and the request keep the name as it was written.
+func comparableFqdn(fqdn string) string {
+	return strings.ToLower(strings.TrimSuffix(strings.TrimSpace(fqdn), "."))
+}
+
 // preDeployDomainRemovalGate reads this app's custom-domain names from
 // deploy-state's domains, diffs them against the local yaml's declared
 // fqdns, and surfaces a destructive-removal warning when any server-side
@@ -121,12 +128,11 @@ func preDeployCodeDriftCheck(src apps.CliArchiveLister, cid, configPath string, 
 // destructive-action signal is in the build log no matter how the
 // deploy was invoked.
 //
-// A CLI deploy sends the ports with their complete domain lists, so it
-// removes every domain that the yaml does not name. A deploy from a
-// repository (vcs) is different (FCR 3963): a current server keeps the
-// domains that the yaml says nothing about, and an older one removes them.
-// The gate leaves them out only when the server says that it keeps them.
-// Otherwise it warns that the deploy may remove them (FCR 3968).
+// A current server keeps the domains that the yaml says nothing about, for
+// a deploy from a repository (vcs, FCR 3963) and for an upload (FCR 3972).
+// The gate leaves them out only when the server says that it keeps them for
+// this kind of deploy. An older server removes them on an upload. For a
+// repository it may remove them, so the gate says that (FCR 3968).
 //
 // Skip semantics for the prompt:
 //   - --force: warning prints, proceeds without prompt
@@ -160,17 +166,20 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, v
 	}
 	local := make(map[string]struct{})
 	for _, fqdn := range deploy.LocalDomainFqdns(c) {
-		local[fqdn] = struct{}{}
+		local[comparableFqdn(fqdn)] = struct{}{}
 	}
 	var removals, possible []string
 	for _, d := range serverDomains {
-		if _, kept := local[d.Fqdn]; kept {
+		if _, kept := local[comparableFqdn(d.Fqdn)]; kept {
 			continue
 		}
-		if !vcs || !c.SaysNothingAboutDomain(d.Port) {
-			removals = append(removals, d.Fqdn)
-		} else if !src.keepsUnstatedDomains(c.ID) {
+		unsaid := c.SaysNothingAboutDomain(d.Port)
+		switch {
+		case unsaid && src.keepsUnstatedDomains(c.ID, vcs):
+		case unsaid && vcs:
 			possible = append(possible, d.Fqdn)
+		default:
+			removals = append(removals, d.Fqdn)
 		}
 	}
 	if len(removals)+len(possible) == 0 {

@@ -740,8 +740,8 @@ func LocalDomainFqdns(c *DeployConfig) []string {
 // SaysNothingAboutDomain reports whether the yaml leaves the domains of
 // port unsaid: it has no list for that port, and no top-level `domain:`,
 // which is the list of the whole app. A port that the yaml does not have is
-// unsaid only when the yaml has no domain list at all. This is how a deploy
-// from a repository reads a committed runos.yaml (FCR 3963).
+// unsaid only when the yaml has no domain list at all. This is how the
+// server reads runos.yaml (FCR 3963, for an upload since FCR 3972).
 func (c *DeployConfig) SaysNothingAboutDomain(port int) bool {
 	if c.Domain != nil {
 		return false

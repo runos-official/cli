@@ -198,10 +198,16 @@ func (p *deployStatePhase) appDomains(appID string) ([]deploy.StateDomain, error
 	}, (*deploy.DeployState).CustomDomains)
 }
 
-// keepsUnstatedDomains reports whether the server says that a deploy from
-// a repository keeps the domains that runos.yaml says nothing about. An
-// older server does not say it, and removes them.
-func (p *deployStatePhase) keepsUnstatedDomains(appID string) bool {
+// keepsUnstatedDomains reports whether the server says that this kind of
+// deploy (vcs: from a repository, else an upload) keeps the domains that
+// runos.yaml says nothing about. An older server does not say it.
+func (p *deployStatePhase) keepsUnstatedDomains(appID string, vcs bool) bool {
 	st, err := p.load(appID)
-	return err == nil && st != nil && st.Capabilities.DomainsPreserved
+	if err != nil || st == nil {
+		return false
+	}
+	if vcs {
+		return st.Capabilities.DomainsPreserved
+	}
+	return st.Capabilities.DomainsPreservedOnUpload
 }

@@ -6,6 +6,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/runos-official/cli/internal/deploy"
 )
 
 // FCR 3968: `runos deploy` of a VCS app names the custom domains that the
@@ -33,6 +35,7 @@ func TestVCSDeployNamesTheDomainsItRemoves(t *testing.T) {
 		{"top-level domain is the list of the whole app", "port: 3000\ndomain: " + web + "\n", keeps, []string{admin}, nil},
 		{"empty top-level domain removes all", ports + "domain: []\n", keeps, []string{web, admin}, nil},
 		{"every domain named", "port: 3000\ndomain:\n  - " + web + "\n  - " + admin + "\n", older, nil, nil},
+		{"the same names in another spelling", "port: 3000\ndomain:\n  - Web.Example.com\n  - admin.example.com.\n", older, nil, nil},
 		{"no word about domains, older server", ports, older, nil, []string{web, admin}},
 		{"empty list at one port, older server", emptyAt3000, older, []string{web}, []string{admin}},
 		{"no word about domains, server without capabilities", ports, nil, nil, []string{web, admin}},
@@ -111,4 +114,48 @@ func namedUnder(stderr, heading string) string {
 		names = append(names, name)
 	}
 	return strings.Join(names, " ")
+}
+
+// FCR 3972: on a server that reports capabilities.domainsPreservedOnUpload,
+// a runos.yaml means the same for an upload as for a commit. An older server
+// removes on an upload each domain that runos.yaml does not name, also when
+// it reports domainsPreserved, which speaks of a commit only.
+func TestUploadDeployNamesTheDomainsItRemoves(t *testing.T) {
+	const web, admin = "web.example.com", "admin.example.com"
+	ports := []deploy.ServicePortMapping{{Port: 3000}, {Port: 4000}}
+	emptyAt3000 := []deploy.ServicePortMapping{{Port: 3000, Domains: deploy.DomainList{}}, {Port: 4000}}
+	onUpload := map[string]any{"domainsPreserved": true, "domainsPreservedOnUpload": true}
+	commitOnly := map[string]any{"domainsPreserved": true}
+
+	for _, tc := range []struct {
+		name         string
+		ports        []deploy.ServicePortMapping
+		capabilities map[string]any
+		removes      []string
+	}{
+		{"no word about domains, server keeps them", ports, onUpload, nil},
+		{"empty list at one port, server keeps the other port", emptyAt3000, onUpload, []string{web}},
+		{"no word about domains, server keeps them for a commit only", ports, commitOnly, []string{web, admin}},
+		{"empty list at one port, server keeps them for a commit only", emptyAt3000, commitOnly, []string{web, admin}},
+		{"no word about domains, server without capabilities", ports, nil, []string{web, admin}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := newStateWorld(t)
+			w.capabilities = tc.capabilities
+			w.appDomains = []map[string]any{{"fqdn": web, "port": 3000}, {"fqdn": admin, "port": 4000}}
+			srv := w.serve()
+			c := &deploy.DeployConfig{ID: worldAppID, ServicePortMappings: tc.ports}
+			stderr := captureStderr(t, func() {
+				if err := preDeployDomainRemovalGate(testStatePhase(deploy.NewService(srv.URL, "tok", "k1", "acc1"), srv.URL), c, false, false, true); err != nil {
+					t.Fatalf("got: %v", err)
+				}
+			})
+			if got := namedUnder(stderr, "WARNING: this deploy will REMOVE"); got != strings.Join(tc.removes, " ") {
+				t.Errorf("removed domains = %q, want %q\n%s", got, tc.removes, stderr)
+			}
+			if strings.Contains(stderr, "gate skipped") || strings.Contains(stderr, "may REMOVE") {
+				t.Errorf("unexpected warning:\n%s", stderr)
+			}
+		})
+	}
 }

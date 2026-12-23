@@ -323,3 +323,22 @@ func TestPreDeployDomainRemovalGate_NoRemovalNoOutput(t *testing.T) {
 		t.Errorf("no removal but WARNING surfaced:\n%s", stderr)
 	}
 }
+
+// FCR 3972: the server compares names without case and without the last
+// dot, so another spelling in runos.yaml removes nothing.
+func TestPreDeployDomainRemovalGate_OtherSpellingIsNoRemoval(t *testing.T) {
+	w := newStateWorld(t)
+	srv := w.serve()
+	c := &deploy.DeployConfig{ID: worldAppID, Domain: deploy.StringOrSlice{" Old.Example.com. "}}
+	stderr := captureStderr(t, func() {
+		if err := preDeployDomainRemovalGate(testStatePhase(deploy.NewService(srv.URL, "tok", "k1", "acc1"), srv.URL), c, false, false, true); err != nil {
+			t.Fatalf("got: %v", err)
+		}
+	})
+	if strings.Contains(stderr, "REMOVE") || strings.Contains(stderr, "gate skipped") {
+		t.Errorf("another spelling of the same name is no removal, got:\n%s", stderr)
+	}
+	if c.Domain[0] != " Old.Example.com. " {
+		t.Errorf("the comparison changed the config: %q", c.Domain[0])
+	}
+}

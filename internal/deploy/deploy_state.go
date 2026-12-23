@@ -51,6 +51,9 @@ type DeployCapabilities struct {
 	// DomainsPreserved is true when a deploy from a repository keeps the
 	// custom domains that the committed runos.yaml says nothing about.
 	DomainsPreserved bool `json:"domainsPreserved"`
+	// DomainsPreservedOnUpload is the same for an upload (FCR 3972). A
+	// server that reports only DomainsPreserved removes them on an upload.
+	DomainsPreservedOnUpload bool `json:"domainsPreservedOnUpload"`
 }
 
 // StateDomain is one entry of deploy-state's domains member: a custom
