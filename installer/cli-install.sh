@@ -129,6 +129,8 @@ sha256_of() {
     fi
 }
 
+# Every download below refuses a redirect from https to http (--proto-redir).
+
 # Resolve the version (tag) to install: the --release pin, else the validated
 # current.json pointer. A pin that has no validated digest yet fails closed
 # with "version pending verification".
@@ -137,7 +139,7 @@ if [ -n "$RELEASE" ]; then
     TAG="$RELEASE"
     PINNED="1"
 else
-    CURRENT_JSON=$(curl -fsSL "${REGISTRY_BASE}/current.json" 2>/dev/null || true)
+    CURRENT_JSON=$(curl -fsSL --proto-redir =https "${REGISTRY_BASE}/current.json" 2>/dev/null || true)
     if [ -z "$CURRENT_JSON" ]; then
         abort "could not resolve the current validated version"
     fi
@@ -150,7 +152,7 @@ fi
 
 # Fetch the validated digest for this exact tag + platform.
 DIGEST_URL="${REGISTRY_BASE}/${TAG}/runos-${PLATFORM}-${ARCH}.sha256"
-EXPECTED=$(curl -fsSL "$DIGEST_URL" 2>/dev/null | tr -d '[:space:]' || true)
+EXPECTED=$(curl -fsSL --proto-redir =https "$DIGEST_URL" 2>/dev/null | tr -d '[:space:]' || true)
 EXPECTED=$(printf '%s' "$EXPECTED" | tr '[:upper:]' '[:lower:]')
 if [ -z "$EXPECTED" ]; then
     if [ -n "$PINNED" ]; then
@@ -183,7 +185,7 @@ echo -e "${YELLOW}Downloading RunOS CLI ${TAG} from GitHub...${NC}"
 echo -e "  Source: ${ARCHIVE_URL}"
 echo -e "  View source code: https://github.com/runos-official/cli"
 echo ""
-if ! curl -fsSL -o "$ARCHIVE_PATH" "$ARCHIVE_URL"; then
+if ! curl -fsSL --proto-redir =https -o "$ARCHIVE_PATH" "$ARCHIVE_URL"; then
     abort "could not download the release archive for ${TAG}"
 fi
 
@@ -200,12 +202,12 @@ fi
 echo -e "${GREEN}Verified build provenance (sha256 matches the validated registry).${NC}"
 
 # --- Layer 2: signature-level attestation check (optional, defense-in-depth) ---
-# When the GitHub CLI is present and able, verify the downloaded ARCHIVE against
-# its build-provenance attestation, pinned to the same release-workflow identity
-# and OIDC issuer the release validator enforces. ABORT only on a genuine FAIL
-# verdict. Every "could not reach a verdict" case (gh absent, not authenticated,
-# too old, offline, API error, rate limit) degrades to a warning, because the
-# digest floor above already pinned this exact artifact.
+# When the GitHub CLI is present, verify the downloaded ARCHIVE against its build-provenance
+# attestation, pinned to the same release-workflow identity and OIDC issuer the release validator
+# enforces. Every release in the registry has one, so gh must say yes. The install goes on without a
+# yes only when the check could not run: gh absent, too old or not signed in, no network, a rate limit,
+# or GitHub down. The digest floor above already pinned this exact artifact for that case.
+# Any other answer stops the install, also a text that this script does not know.
 warn_attestation() {
     echo ""
     echo -e "${YELLOW}Signature verification skipped: $1${NC}" >&2
@@ -215,34 +217,63 @@ warn_attestation() {
     echo -e "${YELLOW}  (gh >= 2.49, then 'gh auth login'), then re-run this installer.${NC}" >&2
 }
 
+# attestation_not_run <gh exit code> <gh output>: true when gh could not do the check. The shell matches
+# the text itself: a pipe into `grep -q` gives the wrong answer with pipefail when the text is long.
+attestation_not_run() {
+    # gh ends with 4 when there is no sign-in.
+    [ "$1" -eq 4 ] && return 0
+    local reason='HTTP 401|HTTP 429|HTTP 5[0-9][0-9]|returned status code 5[0-9][0-9]|rate limit'
+    reason="$reason|error connecting to|dial tcp|proxyconnect tcp|no such host|connection refused|connection reset by peer"
+    reason="$reason|network is unreachable|no route to host|i/o timeout|TLS handshake timeout|Client[.]Timeout exceeded"
+    # gh could not load the trust roots of Sigstore, which it gets from the network.
+    reason="$reason|no valid Sigstore verifiers could be initialized|public good verifier is not available"
+    [[ "$2" =~ $reason ]]
+}
+
+# gh before 2.49 answers "unknown command". A gh that fails in another way is not "too old": it goes on to
+# the check, and that stops.
+gh_too_old() {
+    local help
+    help=$(gh attestation verify --help 2>&1) && return 1
+    [[ "$help" == *"unknown command"* ]]
+}
+
 if ! command -v gh >/dev/null 2>&1; then
     warn_attestation "the GitHub CLI ('gh') is not installed"
-elif ! gh attestation verify --help >/dev/null 2>&1; then
+elif gh_too_old; then
     warn_attestation "this 'gh' is too old for 'attestation verify' (need gh >= 2.49)"
 else
-    ATTEST_OUT=$(gh attestation verify "$ARCHIVE_PATH" \
+    # GH_HOST: someone who works with a GitHub Enterprise server must ask github.com here.
+    ATTEST_OUT=$(GH_HOST=github.com gh attestation verify "$ARCHIVE_PATH" \
         --repo "$ATTEST_REPO" \
         --cert-identity-regex "$ATTEST_SAN_REGEX" \
         --cert-oidc-issuer "$ATTEST_OIDC_ISSUER" 2>&1) && ATTEST_RC=0 || ATTEST_RC=$?
 
     if [ "$ATTEST_RC" -eq 0 ]; then
         echo -e "${GREEN}Verified build-provenance attestation signature (gh attestation verify).${NC}"
-    elif printf '%s' "$ATTEST_OUT" | grep -qiE 'verifying with issuer|expected issuer|verification failed|failed to verify|does not match|signature.*(invalid|fail)'; then
-        echo "$ATTEST_OUT" >&2
-        abort "signature verification failed: the archive does not match a valid build-provenance attestation for the expected release workflow"
-    else
+    elif attestation_not_run "$ATTEST_RC" "$ATTEST_OUT"; then
         warn_attestation "gh could not complete attestation verification ($(printf '%s' "$ATTEST_OUT" | grep -v '^$' | head -n1))"
+    else
+        printf '%s\n' "$ATTEST_OUT" >&2
+        abort "the GitHub CLI did not confirm that RunOS signed ${TAG}; update the GitHub CLI (gh) and run this installer again, and if it stops again, do not use this release and tell RunOS support"
     fi
 fi
 
-# Verified: extract + install.
-tar -xzf "$ARCHIVE_PATH" -C "$INSTALL_DIR" runos
-chmod +x "$INSTALL_DIR/runos"
+# Verified: write the new binary beside the old one, and give it the name when it is complete. A full
+# disk then leaves the old one, or none, and never a broken one.
+[ ! -d "$INSTALL_DIR/runos" ] || abort "$INSTALL_DIR/runos is a folder"
+NEW_BINARY=$(mktemp "$INSTALL_DIR/.runos-new.XXXXXX") || abort "cannot write to $INSTALL_DIR"
+trap 'rm -rf "$TMP_DIR" "$NEW_BINARY"' EXIT
+if ! tar -xzOf "$ARCHIVE_PATH" runos > "$NEW_BINARY" || ! [ -s "$NEW_BINARY" ]; then
+    abort "could not write runos to $INSTALL_DIR (is the disk full?)"
+fi
+chmod 755 "$NEW_BINARY"
 
 # Clear quarantine on macOS
 if [ "$PLATFORM" = "darwin" ]; then
-    xattr -c "$INSTALL_DIR/runos" 2>/dev/null || true
+    xattr -c "$NEW_BINARY" 2>/dev/null || true
 fi
+mv -f "$NEW_BINARY" "$INSTALL_DIR/runos" || abort "could not put runos in $INSTALL_DIR"
 
 echo -e "${GREEN}Installed to $INSTALL_DIR/runos${NC}"
 

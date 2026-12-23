@@ -87,6 +87,9 @@ func nodeNameSuffix(c *cobra.Command, cmdDef manifest.Command, args []string, li
 	if isEvictionHostname(cmdDef, fieldName) {
 		return evictionHostnameSuffix(c, cmdDef, args, lineCluster, value)
 	}
+	if isEvictionNodeID(cmdDef, fieldName) {
+		return evictionNodeIDSuffix(c, cmdDef, args, lineCluster, value)
+	}
 	if !isNodeIDField(fieldName) {
 		return ""
 	}

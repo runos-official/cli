@@ -21,6 +21,21 @@ type deployLocalFiles struct {
 	// memory holds the files not yet written, by path; nil writes to the
 	// disk at once.
 	memory map[string][]byte
+	// before holds what the disk had when an env file was first held, so
+	// that writeHeld never writes over a later edit of the user.
+	before map[string]diskContent
+}
+
+// diskContent is what a path of the disk holds. An unreadable file is
+// present with no data.
+type diskContent struct {
+	present bool
+	data    string
+}
+
+func readDiskContent(path string) diskContent {
+	data, err := os.ReadFile(path)
+	return diskContent{present: !os.IsNotExist(err), data: string(data)}
 }
 
 // diskFiles reads and writes the disk (a sync after an accepted deploy,
@@ -29,15 +44,20 @@ func diskFiles() *deployLocalFiles { return &deployLocalFiles{} }
 
 // memoryFiles reads the disk and keeps every write in memory.
 func memoryFiles() *deployLocalFiles {
-	return &deployLocalFiles{memory: map[string][]byte{}}
+	return &deployLocalFiles{memory: map[string][]byte{}, before: map[string]diskContent{}}
 }
 
 // writeHeld writes the held files to the disk, once the server accepted
 // the deploy they belong to. A file that exists keeps its mode; a new one
 // is an env file and is private. A failed write is a warning, because the
-// deploy goes on.
+// deploy goes on. An env file that the user changed since it was read
+// stays as it is: the deploy can wait at its question for a long time.
 func (f *deployLocalFiles) writeHeld() {
 	for path, data := range f.memory {
+		if before, ok := f.before[path]; ok && readDiskContent(path) != before {
+			fmt.Fprintf(os.Stderr, "Warning: %s changed while this deploy ran, so your version of the file stays. This deploy used the values from before that change. Run runos deploy again to send the new ones.\n", filepath.Base(path))
+			continue
+		}
 		if err := os.WriteFile(path, data, 0o600); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: failed to save %s: %v\n", filepath.Base(path), err)
 		}
@@ -83,6 +103,9 @@ func (f *deployLocalFiles) saveEnv(path string, vars map[string]string) error {
 	}
 	if err := checkWritable(path); err != nil {
 		return fmt.Errorf("failed to write %s: %w", filepath.Base(path), err)
+	}
+	if _, ok := f.before[path]; !ok {
+		f.before[path] = readDiskContent(path)
 	}
 	f.memory[path] = envfile.Format(vars)
 	return nil

@@ -56,12 +56,16 @@ func describeDestructiveCall(c *cobra.Command, cmdDef manifest.Command, args []s
 	input := map[string]any{}
 	var cluster clusterTarget
 	var cfg *config.Config
+	var err error
 	if c != nil {
-		collected, err := collectInput(c, args, cmdDef)
-		if err != nil {
+		if input, err = collectInput(c, args, cmdDef); err != nil {
 			return destructiveCall{}, fmt.Errorf("failed to collect input: %w", err)
 		}
-		input = collected
+	}
+	if err := refuseSecretPositional(args, cmdDef, input); err != nil {
+		return destructiveCall{}, err
+	}
+	if c != nil {
 		if err := validatePositionalFlagAgreement(args, cmdDef, input); err != nil {
 			return destructiveCall{}, err
 		}
@@ -73,9 +77,6 @@ func describeDestructiveCall(c *cobra.Command, cmdDef manifest.Command, args []s
 	}
 	line := targetLine{c: c, cmdDef: cmdDef, args: args, input: input, clusterID: cluster.id}
 	line.addPositionals(cluster)
-	if line.secretField != "" {
-		return destructiveCall{}, fmt.Errorf("the value of %q has the shape of a RunOS secret, so it is not shown here and nothing was sent. Pass the public id, not the secret", line.secretField)
-	}
 	line.addCluster(cluster)
 	positionals := len(line.entries)
 	line.addInputs()
@@ -119,8 +120,6 @@ type targetLine struct {
 	// counts the ATTEMPT, not the success, so a lookup that fails or times out is not
 	// retried on a later entry and the operator waits the one deadline at most.
 	lookedUp bool
-	// secretField is the positional field that holds a RunOS secret, or "".
-	secretField string
 }
 
 // addPositionals adds each positional field that has a value, as `<field name>=<value>`.
@@ -128,8 +127,7 @@ type targetLine struct {
 //
 // A positional is the identifier in the request path, and the one thing the prompt exists to
 // show, so the name based redaction does not apply to it: the positional of a credential
-// revoke is the public id `credential`. A person can paste the leaked secret there instead
-// (FCR 3173): secretField then names the field, and no entry carries the value.
+// revoke is the public id `credential`. refuseSecretPositional ran before.
 func (l *targetLine) addPositionals(cluster clusterTarget) {
 	if l.cmdDef.Input == nil {
 		return
@@ -155,10 +153,6 @@ func (l *targetLine) addPositionals(cluster clusterTarget) {
 		}
 		if value == "" {
 			continue
-		}
-		if runosSecretPattern.MatchString(value) {
-			l.secretField = field.Name
-			return
 		}
 		l.entries = append(l.entries, field.Name+"="+printableValue(value)+l.nodeName(field.Name, value))
 	}

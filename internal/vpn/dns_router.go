@@ -29,6 +29,28 @@ type dnsRouter struct {
 	once     sync.Once
 }
 
+// listenTCP is net.ListenTCP. A test replaces it.
+var listenTCP = net.ListenTCP
+
+// listenDNS opens UDP and TCP on one port. When the system chooses the port, it chooses one that is
+// free for UDP only, so another program can hold the same TCP port: then it chooses again (FCR 3343).
+func listenDNS(listen netip.AddrPort) (*net.UDPConn, *net.TCPListener, error) {
+	for attempt := 1; ; attempt++ {
+		udp, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(listen))
+		if err != nil {
+			return nil, nil, fmt.Errorf("listen for UDP DNS: %w", err)
+		}
+		tcp, err := listenTCP("tcp", net.TCPAddrFromAddrPort(udp.LocalAddr().(*net.UDPAddr).AddrPort()))
+		if err == nil {
+			return udp, tcp, nil
+		}
+		udp.Close()
+		if listen.Port() != 0 || attempt == 10 {
+			return nil, nil, fmt.Errorf("listen for TCP DNS: %w", err)
+		}
+	}
+}
+
 func startDNSRouter(listen netip.AddrPort, routes map[string]netip.AddrPort, deadline time.Duration) (*dnsRouter, error) {
 	if !listen.IsValid() {
 		return nil, fmt.Errorf("invalid DNS listen address")
@@ -36,16 +58,11 @@ func startDNSRouter(listen netip.AddrPort, routes map[string]netip.AddrPort, dea
 	if deadline <= 0 {
 		deadline = defaultDNSUpstreamDeadline
 	}
-	udp, err := net.ListenUDP("udp", net.UDPAddrFromAddrPort(listen))
+	udp, tcp, err := listenDNS(listen)
 	if err != nil {
-		return nil, fmt.Errorf("listen for UDP DNS: %w", err)
+		return nil, err
 	}
 	addr := udp.LocalAddr().(*net.UDPAddr).AddrPort()
-	tcp, err := net.ListenTCP("tcp", net.TCPAddrFromAddrPort(addr))
-	if err != nil {
-		udp.Close()
-		return nil, fmt.Errorf("listen for TCP DNS: %w", err)
-	}
 	router := &dnsRouter{
 		routes: cloneDNSRoutes(routes), bindAddr: addr.Addr(), deadline: deadline,
 		udp: udp, tcp: tcp, addr: addr,

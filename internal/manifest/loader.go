@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/runos-official/cli/internal/api"
@@ -24,11 +25,16 @@ const (
 	// file is read raw elsewhere (cmd/root.go stats it, cmd/apps_pull.go
 	// reads it), and a cache.json entry is wrong because cache entries
 	// expire and this fact must not.
-	accountFileName      = "manifest.account"
+	accountFileName = "manifest.account"
+	// apiFileName holds the API address that served the cached manifest.
+	apiFileName          = "manifest.api"
 	versionEndpoint      = "/cli/manifest-version"
 	manifestEndpoint     = "/cli/manifest"
 	versionCheckCacheKey = "manifest_version_check"
 	versionCheckTTL      = 1 * time.Hour
+	// refusedCheckTTL is the pause after a version check that the server
+	// refused. It is short, because a new sign-in can end the refusal.
+	refusedCheckTTL = 10 * time.Minute
 )
 
 // Loader handles loading and caching of the manifest
@@ -93,7 +99,8 @@ func (l *Loader) Load() (*Manifest, error) {
 	// says, so both shortcuts below are skipped while the two disagree.
 	// A MISSING sidecar counts as a mismatch, so the first run after this
 	// upgrade refetches once and writes it.
-	mismatch := localErr == nil && !l.accountMatchesConfig()
+	// Two environments serve two lists too, also to one account id.
+	mismatch := localErr == nil && (!l.accountMatchesConfig() || l.servedByAnotherAPI())
 
 	// Check if we should skip version check (cache still valid)
 	if localErr == nil && !mismatch && !cacheManager.IsExpired(versionCheckCacheKey) {
@@ -110,6 +117,11 @@ func (l *Loader) Load() (*Manifest, error) {
 		// commands at all because a fetch failed would be worse than a
 		// stale list the API will refuse route by route.
 		if localErr == nil {
+			// A refused sign-in stays refused until the person signs in
+			// again, so the next commands do not ask again (FCR 1390).
+			if !mismatch && refusedSession(err) {
+				_ = cacheManager.Set(versionCheckCacheKey, localManifest.Version, refusedCheckTTL)
+			}
 			return localManifest, nil
 		}
 		// I25-D: fresh install (no local manifest) AND version-check
@@ -140,6 +152,7 @@ func (l *Loader) Load() (*Manifest, error) {
 	// toggle changes this string and refetches, with nothing here having
 	// to parse it.
 	if localErr == nil && !mismatch && localManifest.Version == remoteVersion {
+		l.saveAPI()
 		return localManifest, nil
 	}
 
@@ -159,6 +172,12 @@ func (l *Loader) Load() (*Manifest, error) {
 
 	// Parse and return
 	return parseManifest(rawJSON)
+}
+
+// refusedSession reports whether the server answered err and refuses this credential.
+func refusedSession(err error) bool {
+	var status *StatusError
+	return errors.Is(err, ErrNotAuthenticated) || errors.As(err, &status) && status.Status == http.StatusForbidden
 }
 
 // LoadLocal loads only the local manifest without checking for updates
@@ -264,6 +283,22 @@ func (l *Loader) accountMatchesConfig() bool {
 	return cached == accountID
 }
 
+// servedByAnotherAPI reports whether the cached manifest came from another
+// API address (FCR 707). No recorded address says nothing: a cache of an
+// older CLI has none, and its hourly check still ends a stale list.
+func (l *Loader) servedByAnotherAPI() bool {
+	data, err := os.ReadFile(filepath.Join(l.configDir, apiFileName))
+	return err == nil && string(data) != l.apiAddress()
+}
+
+func (l *Loader) apiAddress() string { return strings.TrimRight(l.baseURL, "/") }
+
+// saveAPI records the address that served the cached manifest. A failed
+// write costs only a later check, so it is not an error.
+func (l *Loader) saveAPI() {
+	_ = os.WriteFile(filepath.Join(l.configDir, apiFileName), []byte(l.apiAddress()), 0600)
+}
+
 func (l *Loader) saveLocalRaw(data []byte, accountID string) error {
 	if err := os.MkdirAll(l.configDir, 0700); err != nil {
 		return err
@@ -273,6 +308,7 @@ func (l *Loader) saveLocalRaw(data []byte, accountID string) error {
 	if err := os.WriteFile(path, data, 0600); err != nil {
 		return err
 	}
+	l.saveAPI()
 	// Written second and unconditionally: an empty account id is a real
 	// answer (the bare route served this manifest) and must overwrite a
 	// previous account's, not be left behind as a stale claim.

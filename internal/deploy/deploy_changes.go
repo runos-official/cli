@@ -128,12 +128,18 @@ var requestSetTargets = map[string]bool{
 }
 
 // requestSetHeading introduces the fields the request sets.
-const requestSetHeading = "Set by this request (listed whenever runos.yaml carries them, changed or not):"
+const requestSetHeading = "Set by this request (listed whenever the request carries them, changed or not):"
 
 // isRequestSet reports whether c is a request-set field, not a detected
 // change.
 func isRequestSet(c Change) bool {
-	return c.Kind == "config" && c.Change == "update" && requestSetTargets[c.Target]
+	return c.Kind == "config" && (c.Change == "update" && requestSetTargets[c.Target] || clearsSecretFiles(c))
+}
+
+// clearsSecretFiles reports whether c is the clear that an empty secretFiles list asks for. The
+// server answers it without a look at the stored files, so it is no detected change (FCR 2924).
+func clearsSecretFiles(c Change) bool {
+	return c.Target == "secretFiles" && c.Change == "remove"
 }
 
 // WriteDecision writes a dry run's answer as text: one line per detected
@@ -159,7 +165,11 @@ func WriteDecision(w io.Writer, d *DeployDecision) {
 	if len(requestSet) > 0 {
 		fmt.Fprintln(w, requestSetHeading)
 		for _, c := range requestSet {
-			fmt.Fprintf(w, "  %-20s %-30s %-7s %s\n", c.Kind, c.Target, "set", c.Decision)
+			verb := "set"
+			if clearsSecretFiles(c) {
+				verb = "clear"
+			}
+			fmt.Fprintf(w, "  %-20s %-30s %-7s %s\n", c.Kind, c.Target, verb, c.Decision)
 		}
 	}
 	WriteRefusedChanges(w, d.Changes)

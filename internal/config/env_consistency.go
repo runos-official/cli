@@ -81,8 +81,9 @@ func (e *EnvironmentMismatch) Error() string {
 func newMismatch(c MismatchCase, summary, fix string, pairs ...string) *EnvironmentMismatch {
 	m := &EnvironmentMismatch{Case: c, Summary: summary, Fix: fix}
 	for i := 0; i+1 < len(pairs); i += 2 {
-		m.Details = append(m.Details, pairs[i]+": "+pairs[i+1])
-		m.URLs = append(m.URLs, pairs[i+1])
+		address := PrintedAddress(pairs[i+1])
+		m.Details = append(m.Details, pairs[i]+": "+address)
+		m.URLs = append(m.URLs, address)
 	}
 	return m
 }

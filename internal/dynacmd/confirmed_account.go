@@ -14,7 +14,7 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// One confirmation covers one account and one API address (finding 504). A delete with backup
+// One confirmation covers one person, one account and one API address (finding 504, FCR 3312). A delete with backup
 // files runs for a long time, and another shell can change the saved sign-in during the run.
 // Every later request of the confirmation is checked against the saved sign-in that it is
 // about to use. A moved sign-in stops the run: nothing is redirected, and nothing is signed in
@@ -28,6 +28,8 @@ type AccountMovedError struct {
 	// nowAccount and nowAPI are those of the saved sign-in. Both addresses are the full saved
 	// values, which can hold a credential: print them through shownAddress only.
 	nowAccount, nowAPI string
+	// otherPerson says that the saved sign-in is not the one of the person who confirmed.
+	otherPerson bool
 }
 
 // Error gives the sentence of the change in the form of a Go error.
@@ -37,6 +39,9 @@ func (e *AccountMovedError) Error() string {
 }
 
 func (e *AccountMovedError) sentence() string {
+	if e.otherPerson && e.nowAccount == e.account && e.nowAPI == e.api {
+		return fmt.Sprintf("The saved sign-in is no longer the one of the person who confirmed this command. The confirmation was for account %s.", output.Printable(e.account))
+	}
 	now := output.Printable(e.nowAccount)
 	if now == "" {
 		now = "not set"
@@ -60,6 +65,9 @@ func (e *AccountMovedError) sentence() string {
 // wayBack is what a person does before a command can reach the confirmed account again.
 func (e *AccountMovedError) wayBack() string {
 	account := "switch to account " + output.Printable(e.account)
+	if e.otherPerson {
+		account = "sign in again as the person who confirmed, with account " + output.Printable(e.account)
+	}
 	if e.nowAPI == e.api {
 		return account
 	}
@@ -80,17 +88,18 @@ func SentTo(cmdDef manifest.Command, cfg *config.Config, apiURL string) Destinat
 }
 
 // StillSaved returns an AccountMovedError when cfg, the saved sign-in that a request is about
-// to use, no longer holds the account and the API address of d. The zero Destination, of a
+// to use, no longer holds the person, the account and the API address of d. The zero Destination, of a
 // call that no confirmation covers, binds nothing.
 func (d Destination) StillSaved(cfg *config.Config) error {
 	if d.accountID == "" {
 		return nil
 	}
 	account, apiURL := cfg.GetAccountID(), cfg.GetAPIURLQuiet()
-	if account == d.accountID && apiURL == d.apiURL {
+	otherPerson := d.personID != "" && savedPerson(cfg) != d.personID
+	if account == d.accountID && apiURL == d.apiURL && !otherPerson {
 		return nil
 	}
-	return &AccountMovedError{account: d.accountID, api: d.apiURL, nowAccount: account, nowAPI: apiURL}
+	return &AccountMovedError{account: d.accountID, api: d.apiURL, nowAccount: account, nowAPI: apiURL, otherPerson: otherPerson}
 }
 
 // confirmSend refuses a call that moved while its question was open, then records where a

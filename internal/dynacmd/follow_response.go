@@ -1,6 +1,7 @@
 package dynacmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -93,6 +94,9 @@ func (e *Executor) finishOwnerAnswer(cmd *cobra.Command, cmdDef manifest.Command
 func (e *Executor) printAfterRender(cmd *cobra.Command, args []string, cmdDef manifest.Command, inputs map[string]any, respBody []byte, jsonOutput bool) {
 	// A read starts no job and deletes nothing, whatever its answer holds.
 	if !strings.EqualFold(cmdDef.Method, http.MethodGet) {
+		if !jsonOutput && len(bytes.TrimSpace(respBody)) == 0 {
+			fmt.Fprintln(cmd.ErrOrStderr(), successLine(cmd, args, cmdDef))
+		}
 		e.BackupReporter(e.manifest, followProgressWriter(cmd, jsonOutput)).printPending(inputs, respBody)
 	}
 	if !jsonOutput {

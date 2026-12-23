@@ -194,7 +194,7 @@ func printVerdictCluster(cluster map[string]any) {
 	fmt.Println()
 	printMaintenanceNodeTable(nodes, maintenanceVerdictColumns)
 	for _, node := range nodes {
-		fmt.Printf("\n  Node %s (%s)\n", maintenanceValue(node["name"]), maintenanceValue(node["nid"]))
+		fmt.Printf("\n  %s\n", maintenanceNodeHeading(node))
 		printIndentedObject(markedMap(omitKeys(node, verdictDetailOmitKeys(node)...)), "    ")
 	}
 }

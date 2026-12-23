@@ -1,9 +1,13 @@
 package dynacmd
 
 import (
+	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
+	"github.com/runos-official/cli/internal/backupfixture"
 	"github.com/runos-official/cli/internal/manifest"
 	"github.com/spf13/cobra"
 )
@@ -53,5 +57,41 @@ func TestACollidingManifestFieldBreaksOnlyItsCommand(t *testing.T) {
 				t.Errorf("error = %v, want it to name the collision", err)
 			}
 		})
+	}
+}
+
+// A command that cannot be built no longer stops the CLI, so nothing would show a fault that this
+// CLI itself brings. The command lists of the repository must build with no stand-in.
+func TestTheKnownCommandListsBuildWithoutAStandIn(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(vllmArtefactDir, "manifest-post-45.6.0.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var snapshot manifest.Manifest
+	if err := json.Unmarshal(raw, &snapshot); err != nil {
+		t.Fatal(err)
+	}
+	for name, m := range map[string]*manifest.Manifest{"the 45.6.0 snapshot": &snapshot, "the backup commands": backupfixture.Manifest()} {
+		leaves := 0
+		var walk func(cmds []*cobra.Command)
+		walk = func(cmds []*cobra.Command) {
+			for _, c := range cmds {
+				// Only a stand-in reads no flags.
+				if c.DisableFlagParsing {
+					t.Errorf("%s: %s could not be built: %v", name, c.CommandPath(), c.RunE(c, nil))
+				}
+				if !c.HasSubCommands() {
+					leaves++
+					if c.Flags().Lookup("json") == nil {
+						t.Errorf("%s: %s has no --json (FCR 2009)", name, c.CommandPath())
+					}
+				}
+				walk(c.Commands())
+			}
+		}
+		walk(NewBuilder(m, NewExecutor("http://127.0.0.1:1")).BuildCommands())
+		if leaves == 0 {
+			t.Errorf("%s holds no command", name)
+		}
 	}
 }

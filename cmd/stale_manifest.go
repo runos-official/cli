@@ -173,7 +173,7 @@ func explainPossiblyStaleManifest(err error) {
 			// argument, and `--nid` is merely the first token left that
 			// `nodes` does not define. Blaming the flag there is true of
 			// the flag and wrong about the cause, so check the gate first.
-			if explainModuleGate(unresolvedTypedPath(rootCmd, os.Args[1:])) {
+			if explainModuleGate(gatedPathReadings(rootCmd, os.Args[1:])...) {
 				return
 			}
 			fmt.Fprintf(os.Stderr,

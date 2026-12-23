@@ -68,10 +68,10 @@ func runCLIStatus(cmd *cobra.Command, args []string) error {
 		status["environment"] = env
 	}
 	if apiURL := cfg.GetAPIURL(); apiURL != "" {
-		status["apiUrl"] = apiURL
+		status["apiUrl"] = config.PrintedAddress(apiURL)
 	}
 	if consoleURL := cfg.GetConsoleURL(); consoleURL != "" {
-		status["consoleUrl"] = consoleURL
+		status["consoleUrl"] = config.PrintedAddress(consoleURL)
 	}
 
 	// Default cluster
