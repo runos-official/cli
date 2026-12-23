@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
 
 	"github.com/runos-official/cli/internal/api"
@@ -162,6 +163,21 @@ func shareActiveSessionWith(cfg *config.Config, accountID string) bool {
 	}
 	cfg.ShareSessionWithAccounts([]string{accountID}, cfg.Firebase, cfg.RefreshToken, cfg.SignedInAt)
 	return true
+}
+
+// roidSignInOpens reports whether the active sign-in is one of the RunOS identity service and its
+// person is a member of accountID. Such a sign-in is not bound to one account, so the switch needs
+// no browser (FCR 1462). A credential that is stored for the account wins, as for every sign-in.
+func roidSignInOpens(cfg *config.Config, accountID string) bool {
+	if cfg.HasStoredCredential(accountID) || auth.Kind(cfg) != auth.CredentialRoid {
+		return false
+	}
+	session, err := auth.RoidSession(cfg)
+	if err != nil {
+		return false
+	}
+	identity, err := session.Identity()
+	return err == nil && slices.Contains(identity.Accounts, accountID)
 }
 
 /*
