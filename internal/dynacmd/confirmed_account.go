@@ -148,24 +148,33 @@ func (r BackupReporter) follow(ctx context.Context, jobID string) (*jobs.JobStat
 // fails. incomplete counts the earlier deletes that did not complete. offered says that the
 // owner list above holds delete commands.
 func (r BackupReporter) stopOwners(moved *AccountMovedError, unsent []output.BackupOwner, total, incomplete int, offered bool, owner string) error {
-	fmt.Fprintf(r.Out, "\n%s No further delete of backup files was sent.\nThe files of these owners stay:\n", moved.sentence())
-	for _, entry := range unsent {
-		fmt.Fprintf(r.Out, "  %s %s in integration %s\n",
-			output.Printable(entry.OwnerKind), output.Printable(entry.OwnerID), output.Printable(entry.IntegrationID))
-	}
+	fmt.Fprintf(r.Out, "\n%s No further delete of backup files was sent.\n", moved.sentence())
+	r.printUnsent(unsent)
 	fmt.Fprintf(r.Out, "To delete them, %s and delete them by owner.\n", moved.wayBack())
 	if offered {
 		fmt.Fprintln(r.Out, "Do not run a delete command that is printed above before that: it runs with the sign-in that is saved then.")
 	}
-	earlier := ""
-	switch {
-	case incomplete == 1:
-		earlier = ", and 1 sent delete did not complete"
-	case incomplete > 1:
-		earlier = fmt.Sprintf(", and %d sent deletes did not complete", incomplete)
-	}
 	return fmt.Errorf("the %s is deleted, but %d of %d backup deletes were not sent%s; the files of those owners stay: %w",
-		owner, len(unsent), total, earlier, moved)
+		owner, len(unsent), total, sentIncomplete(incomplete), moved)
+}
+
+func (r BackupReporter) printUnsent(unsent []output.BackupOwner) {
+	fmt.Fprintln(r.Out, "The files of these owners stay:")
+	for _, entry := range unsent {
+		fmt.Fprintf(r.Out, "  %s %s in integration %s\n",
+			output.Printable(entry.OwnerKind), output.Printable(entry.OwnerID), output.Printable(entry.IntegrationID))
+	}
+}
+
+// sentIncomplete is the part of an error that counts the sent deletes that did not complete.
+func sentIncomplete(count int) string {
+	switch {
+	case count == 1:
+		return ", and 1 sent delete did not complete"
+	case count > 1:
+		return fmt.Sprintf(", and %d sent deletes did not complete", count)
+	}
+	return ""
 }
 
 // printUnfollowed prints an accepted delete whose job the moved sign-in kept this command from

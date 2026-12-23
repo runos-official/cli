@@ -37,6 +37,7 @@
 - A running MCP server now refuses every call after the saved sign-in changed to another API address, and asks for a restart. Before, it sent the new credential to the old API.
 - The refusal of a wrong `cid` by an MCP tool that reads a YAML file now says that the file names the cluster. Before, it promised the default cluster.
 - The MCP delete tools now say that only a backup delete that the tool sent must not be sent again.
+- An MCP delete with `deleteBackups` starts no further delete after its wait of 10 minutes, and names the owners whose files stay.
 
 ## v1.27.0
 
