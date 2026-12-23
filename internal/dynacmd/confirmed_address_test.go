@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/runos-official/cli/internal/backupfixture"
+	"github.com/runos-official/cli/internal/config"
 )
 
 // A follow that breaks on the network after a move answers with a request error, which names
@@ -35,6 +36,28 @@ func TestBrokenFollowAfterAMoveNamesNoCredential(t *testing.T) {
 		}
 		if text := err.Error() + report.String(); strings.Contains(text, "zz-") {
 			t.Errorf("the text holds a part of the credential: %s", text)
+		}
+	}
+}
+
+// The user name and password of an address are never sent (FCR 3288), so a change of them alone is
+// no move. Every other part of the address still counts.
+func TestOnlyTheUserInfoOfAnAddressIsNoMove(t *testing.T) {
+	const confirmed = "https://zz-user:zz-secret@api.example.test"
+	d := Destination{accountID: "acct1", apiURL: confirmed}
+	for saved, moved := range map[string]bool{
+		confirmed:                              false,
+		"https://other@api.example.test":       false,
+		"https://api.example.test":             false,
+		"https://other.example.test":           true,
+		"https://api.example.test?token=other": true,
+		"https://zz-user@api.example.test/v2":  true,
+	} {
+		t.Setenv("RUNOS_API_URL", "")
+		t.Setenv("RUNOS_ACCOUNT_ID", "")
+		err := d.StillSaved(&config.Config{AccountID: "acct1", ConductorURL: saved})
+		if (movedSignIn(err) != nil) != moved {
+			t.Errorf("%s: err = %v, want moved %v", saved, err, moved)
 		}
 	}
 }

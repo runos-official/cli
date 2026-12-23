@@ -94,12 +94,13 @@ func (d Destination) StillSaved(cfg *config.Config) error {
 	if d.accountID == "" {
 		return nil
 	}
-	account, apiURL := cfg.GetAccountID(), cfg.GetAPIURLQuiet()
+	// The user name and password of an address are never sent, so they make no other target.
+	account, apiURL, confirmedURL := cfg.GetAccountID(), cfg.GetAPIURLQuiet(), config.WithoutUserInfo(d.apiURL)
 	otherPerson := d.personID != "" && savedPerson(cfg) != d.personID
-	if account == d.accountID && apiURL == d.apiURL && !otherPerson {
+	if account == d.accountID && apiURL == confirmedURL && !otherPerson {
 		return nil
 	}
-	return &AccountMovedError{account: d.accountID, api: d.apiURL, nowAccount: account, nowAPI: apiURL, otherPerson: otherPerson}
+	return &AccountMovedError{account: d.accountID, api: confirmedURL, nowAccount: account, nowAPI: apiURL, otherPerson: otherPerson}
 }
 
 // confirmSend refuses a call that moved while its question was open, then records where a
