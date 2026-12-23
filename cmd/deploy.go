@@ -240,6 +240,8 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		configPath = filepath.Join(cwd, configPath)
 	}
 
+	files := memoryFiles()
+	files.watchConfig(configPath)
 	deployConfig, err := deploy.LoadConfig(configPath)
 	if err != nil {
 		// When the user didn't override -c and the default `runos.yaml`
@@ -256,6 +258,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 			}
 			if detected != "" {
 				configPath = detected
+				files.watchConfig(configPath)
 				deployConfig, err = deploy.LoadConfig(configPath)
 				if err != nil {
 					return err
@@ -267,9 +270,6 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 			return err
 		}
 	}
-
-	files := memoryFiles()
-	files.watchConfig(configPath)
 
 	// Yaml provides the third cid source: a checked-in runos.yaml that
 	// already carries `cid:` shouldn't need an extra flag/config to deploy.

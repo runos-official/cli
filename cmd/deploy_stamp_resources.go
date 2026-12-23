@@ -13,7 +13,8 @@ import (
 // server has populated values (the resolveRRC synthesis path), then
 // rewrites the local yaml so the manifest is self-describing.
 //
-// A yaml that the user changed while the deploy ran gets no class.
+// A yaml that the user changed while the deploy ran gets no class, only
+// the advice about its id.
 //
 // Never overwrites user-set values: the local yaml stays the source of
 // truth for anything the user explicitly typed. Best-effort: any I/O
@@ -26,7 +27,11 @@ import (
 // omits RRC on purpose has the prepare endpoint reapply that omission
 // rather than silently round-tripping a synthesized value.
 func stampSynthesizedResources(files *deployLocalFiles, src *deployStatePhase, c *deploy.DeployConfig, configPath string, humanOut io.Writer) {
-	if c == nil || c.ID == "" || hasResourceFields(c) || files.configEdited() {
+	if c == nil || c.ID == "" || hasResourceFields(c) {
+		return
+	}
+	if files.configEdited() {
+		files.config.adviseID(c)
 		return
 	}
 	app, err := src.appShow(c.ID)

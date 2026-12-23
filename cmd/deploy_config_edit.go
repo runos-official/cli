@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"cmp"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -16,12 +17,15 @@ type watchedConfig struct {
 	path string
 	// known is what the deploy last read from the file or wrote to it.
 	known diskContent
-	// edited is true once the file held something else. Every later write
-	// then only adds ids.
+	// edited is true once the file held something else. The deploy then
+	// never writes the file again.
 	edited bool
+	// advice is what the user was last told about the app id.
+	advice string
 }
 
-// watchConfig makes saveConfig keep an edit of the file at path from now on.
+// watchConfig makes saveConfig keep an edit of the file at path from now
+// on. Call it before the deploy reads the file, so that no edit is missed.
 func (f *deployLocalFiles) watchConfig(path string) {
 	f.config = &watchedConfig{path: path, known: readDiskContent(path)}
 }
@@ -37,91 +41,55 @@ func (f *deployLocalFiles) configEdited() bool {
 		return false
 	}
 	w.edited = true
-	fmt.Fprintf(os.Stderr, "Warning: %s changed while this deploy ran, so your version of the file stays. This deploy used the values from before that change, and adds only the ids that the file does not have. Run runos deploy again to send the new values.\n", filepath.Base(w.path))
+	fmt.Fprintf(os.Stderr, "Warning: %s changed while this deploy ran, so your version of the file stays as it is. This deploy used the values from before that change.\n", filepath.Base(w.path))
 	return true
 }
 
-// writeConfig writes c to the disk, or only its ids when the user changed
-// the watched file.
+// writeConfig writes c to the disk. A watched file that the user changed
+// stays as it is, and the user is told where the app id belongs.
 func (f *deployLocalFiles) writeConfig(path string, c *deploy.DeployConfig) error {
 	if f.config == nil || f.config.path != path {
 		return deploy.SaveConfig(path, c)
 	}
 	if f.configEdited() {
-		return addMissingIDs(path, c)
+		f.config.adviseID(c)
+		return nil
 	}
 	err := deploy.SaveConfig(path, c)
 	f.config.known = readDiskContent(path)
 	return err
 }
 
-// addMissingIDs puts the ids of c into the runos.yaml at path where it has
-// none, and changes nothing else. Without the app id the next deploy makes
-// a second app. A file that names another app stays as it is.
-func addMissingIDs(path string, c *deploy.DeployConfig) error {
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return err
+// adviseID tells the user, once per answer, where the id of the deployed
+// app c belongs. The CLI never puts it into the changed file itself: that
+// file can be for another app now, and the next deploy would then send the
+// content of that app as an update of this one.
+func (w *watchedConfig) adviseID(c *deploy.DeployConfig) {
+	advice := idAdvice(filepath.Base(w.path), []byte(readDiskContent(w.path).data), c)
+	if advice != w.advice {
+		w.advice = advice
+		fmt.Fprintln(os.Stderr, advice)
 	}
-	var doc yaml.Node
-	if err := yaml.Unmarshal(raw, &doc); err != nil || len(doc.Content) == 0 || doc.Content[0].Kind != yaml.MappingNode {
-		return fmt.Errorf("%s is not valid YAML now. Put `id: %s` into it before the next deploy, or that deploy makes a second app", filepath.Base(path), c.ID)
-	}
-	root := doc.Content[0]
-	if id := yamlField(root, "id"); id != nil && id.Value != "" && id.Value != c.ID {
-		return nil
-	}
-	changed := false
-	for _, f := range [][2]string{{"deployType", c.DeployType}, {"id", c.ID}, {"cid", c.CID}, {"aid", c.AID}} {
-		changed = fillYAMLField(root, f[0], f[1]) || changed
-	}
-	if requires := yamlField(root, "requires"); requires != nil {
-		for alias, req := range c.Requires {
-			entry := yamlField(requires, alias)
-			if entry == nil || entry.Kind != yaml.MappingNode {
-				continue
-			}
-			if kind := yamlField(entry, "type"); kind != nil && kind.Value == req.Type {
-				changed = fillYAMLField(entry, "id", req.ID) || changed
-			}
-		}
-	}
-	if !changed {
-		return nil
-	}
-	out, err := yaml.Marshal(&doc)
-	if err != nil {
-		return err
-	}
-	return os.WriteFile(path, out, 0o644)
 }
 
-// yamlField returns the value of key in the mapping m, or nil.
-func yamlField(m *yaml.Node, key string) *yaml.Node {
-	if m.Kind != yaml.MappingNode {
-		return nil
+// idAdvice compares raw, the content of the changed file name, with the
+// deployed app c.
+func idAdvice(name string, raw []byte, c *deploy.DeployConfig) string {
+	deployed := fmt.Sprintf("This deploy was for the app %q in the cluster %s, and its id is %s.", c.App, c.CID, c.ID)
+	var now struct{ App, ID, CID, AID string }
+	if err := yaml.Unmarshal(raw, &now); err != nil {
+		return fmt.Sprintf("%s The file %s is not valid now. Put `id: %s` into the file of that app before you deploy it again.", deployed, name, c.ID)
 	}
-	for i := 0; i+1 < len(m.Content); i += 2 {
-		if m.Content[i].Value == key {
-			return m.Content[i+1]
-		}
+	differs := func(inFile, inDeploy string) bool { return inFile != "" && inFile != inDeploy }
+	// The id decides when the file has one: an app can get a new name.
+	other := differs(now.ID, c.ID) || now.ID == "" && differs(now.App, c.App)
+	switch {
+	case other || differs(now.CID, c.CID) || differs(now.AID, c.AID):
+		return fmt.Sprintf("%s The file %s is for another app, cluster or account now (app %q, cluster %q), so do not put this id into it. The line `id: %s` belongs in the file of the app %q.",
+			deployed, name, now.App, cmp.Or(now.CID, "not set"), c.ID, c.App)
+	case now.ID == "":
+		return fmt.Sprintf("%s The file %s has no id. Put `id: %s` into it, then run runos deploy again to send the new values. Without the id, the next deploy does not know this app.", deployed, name, c.ID)
+	default:
+		return "Run runos deploy again to send the new values."
 	}
-	return nil
-}
-
-// fillYAMLField sets key in the mapping m when m has no value for it, and
-// reports whether it did.
-func fillYAMLField(m *yaml.Node, key, value string) bool {
-	old := yamlField(m, key)
-	if value == "" || (old != nil && (old.Kind != yaml.ScalarNode || old.Value != "")) {
-		return false
-	}
-	text := yaml.Node{}
-	text.SetString(value)
-	if old != nil {
-		old.Tag, old.Value, old.Style = text.Tag, text.Value, text.Style
-		return true
-	}
-	m.Content = append(m.Content, &yaml.Node{Kind: yaml.ScalarNode, Tag: "!!str", Value: key}, &text)
-	return true
 }

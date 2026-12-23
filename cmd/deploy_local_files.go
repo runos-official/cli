@@ -57,7 +57,7 @@ func memoryFiles() *deployLocalFiles {
 func (f *deployLocalFiles) writeHeld() {
 	for path, data := range f.memory {
 		if f.config != nil && f.config.path == path && f.configEdited() {
-			continue // the ids go in with the next write
+			continue // the next write says where the id belongs
 		}
 		if before, ok := f.before[path]; ok && readDiskContent(path) != before {
 			fmt.Fprintf(os.Stderr, "Warning: %s changed while this deploy ran, so your version of the file stays. This deploy used the values from before that change. Run runos deploy again to send the new ones.\n", filepath.Base(path))
