@@ -2,7 +2,7 @@
 """leakcheck: keep internal identifiers and credentials out of a PUBLIC repo.
 
 This file is IDENTICAL in every public RunOS repo (nodeagent, clusteragent,
-desktop, cli). Do not fork it. Change it here, then copy it across and bump
+desktop, cli, runostty, sessiongate, rolekeeper, agent-plugin). Do not fork it. Change it here, then copy it across and bump
 LEAKCHECK_VERSION so drift is visible in a diff.
 
 WHERE IT RUNS
@@ -60,7 +60,7 @@ import re
 import subprocess
 import sys
 
-LEAKCHECK_VERSION = "1.5.0"
+LEAKCHECK_VERSION = "1.6.0"
 
 # ---------------------------------------------------------------------------
 # Credential shapes. Kept in step with CREDENTIAL in scripts/release.sh.
@@ -103,21 +103,22 @@ LEAKCHECK_VERSION = "1.5.0"
 # commands mint and display (account/notify-keys/add), so it belongs in
 # the same floor.
 #
-# These shapes are ported verbatim from Roid's own authoritative
-# definition (roid/internal/secretshape/secretshape.go, commit
-# da5fdcbd97c4) rather than re-derived, so this checker and the producer's
-# own redaction never drift apart. Roid's secretshape.go also recognises a
-# family of other short-prefixed internal bearer shapes (at_, rt_, mcp_,
-# oat_, xat_, prq_, prd_, prr_, rrt_: Roid's own session/exchange/approval
-# tokens, never a credential a CLI user holds). Deliberately NOT added
-# here: measured against this repo's own tracked tree, those 2-4 character
-# prefixes false-positive inside ordinary long Go identifiers in test
-# files (a test named ...Report_Local... contains "rt_", each immediately
-# followed by 43+ further identifier characters that satisfy the
-# base64url class). rk_ is kept on its own because it is the one shape
-# finding 1106 confirmed still reaches a RunOS credential a person could
-# hold. See the mirrored comment on runosSecretPattern in
-# internal/dynacmd/credential_output.go.
+# 1.6.0 (FCR 3920): every token prefix that RunOS issues, in one version for
+# every public repo. leakcheck_test.py lists the prefixes and the code that
+# makes each one. Add a new prefix there first. What changed:
+#   - `runos_vpn_<session>.<secret>`, the token of a VPN device, was missing.
+#   - `runos_<word>_<id>.<secret>` in general: the next prefix in this form is
+#     caught before anyone adds it here.
+#   - The bare bearers of Roid (`<prefix>_` and exactly 43 base64url
+#     characters) came with false positives: `rt_` stands inside long names in
+#     tests. Both ends must now be no part of a longer word, the rule of
+#     Roid's own roid/internal/secretshape/secretshape.go. rk_ keeps its older
+#     and wider pattern too.
+#   - The cs_ shape of clusteragent 1.4.0 and the Debian version rule of
+#     nodeagent 1.3.1, which lived in one repo each.
+# Not covered, because it is no standing secret: `runos_pass_v1.`, the signed
+# pass of one session. It ends within minutes, and the public test vectors of
+# the verifiers are full of them.
 # ---------------------------------------------------------------------------
 CREDENTIAL_RE = re.compile(
     r"(gh[pousr]_[A-Za-z0-9]{20,})"
@@ -125,7 +126,9 @@ CREDENTIAL_RE = re.compile(
     r"|(runos_(?:pat|key)_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43})"
     r"|(runos_pat_[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{10}\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32})"
     r"|(runos_ntk_[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{10}\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32})"
+    r"|(runos_(?!pass_v)[a-z]{2,12}_[A-Za-z0-9-]+\.[A-Za-z0-9]{20,})"
     r"|(rk_[A-Za-z0-9_-]{43})"
+    r"|((?<![A-Za-z0-9_-])(?:rk|at|rt|mcp|oat|xat|prq|prd|prr|rrt|rjt|cs)_[A-Za-z0-9_-]{43}(?![A-Za-z0-9_-]))"
     r"|(xox[baprs]-[A-Za-z0-9-]{10,})"
     r"|(AKIA[0-9A-Z]{16})"
     r"|(-----BEGIN [A-Z ]*PRIVATE KEY-----)"
@@ -328,6 +331,37 @@ def classify_ip(token: str):
     return addr
 
 
+def is_apt_package_version_context(path: str, token: str, text: str) -> bool:
+    """True when apt output identifies token as a Debian package version.
+
+    1.3.1. A four-part Debian version can have the same shape as an IPv4
+    address. The exception uses apt's line grammar instead of an address range.
+    Arbitrary addresses in 0.0.0.0/8 therefore stay reportable.
+    """
+    quoted = re.escape(token)
+    patterns = [
+        rf"^\s*(?:Installed|Candidate):\s+{quoted}\s*$",
+        rf"^\s*(?:Inst|Conf)\s+.*(?:\[{quoted}\]|\({quoted}(?:\s|\)))",
+    ]
+    if os.path.basename(path) == "apt_cache_policy_packages.txt":
+        patterns.append(rf"^\s*(?:\*\*\*\s+)?{quoted}\s+\d+\s*$")
+    return any(re.search(pattern, text) for pattern in patterns)
+
+
+def classify_ip(token: str):
+    """Return the address if it must be reported, or None if it is allowed."""
+    try:
+        addr = ipaddress.ip_address(token)
+    except ValueError:
+        return None
+    for net in ALLOWED_NETS:
+        if addr.version == net.version and addr in net:
+            return None
+    if is_ipv4_netmask(addr):
+        return None
+    return addr
+
+
 def scan_line(path: str, lineno: int, text: str, patterns: list) -> list:
     findings = []
     snippet = text.strip()
@@ -345,6 +379,8 @@ def scan_line(path: str, lineno: int, text: str, patterns: list) -> list:
 
     for match in IPV4_CANDIDATE_RE.finditer(text):
         token = match.group(1)
+        if is_apt_package_version_context(path, token, text):
+            continue
         if classify_ip(token) is not None:
             findings.append(Finding(path, lineno, "ipv4", token, snippet))
 
