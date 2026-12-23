@@ -69,8 +69,8 @@ func TestClusterDeleteWithoutTheOptionIsUnchanged(t *testing.T) {
 	c := newBackupFixture(t)
 	c.On(http.MethodDelete, clusterPath, http.StatusNoContent, "")
 	run := runBackupCLI(t, c, "clusters", "delete", "abc123", "--yes")
-	// The output of the base commit for a 204 answer: one empty line, and nothing on stderr.
-	if run.err != nil || run.stdout != "\n" || run.stderr != "" {
+	// stdout keeps its one empty line for scripts; stderr says what was deleted (FCR 3304).
+	if run.err != nil || run.stdout != "\n" || run.stderr != "clusters delete succeeded: cid=abc123\n" {
 		t.Errorf("err = %v, stdout = %q, stderr = %q", run.err, run.stdout, run.stderr)
 	}
 }
