@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	"github.com/runos-official/cli/internal/api"
+	"github.com/runos-official/cli/internal/config"
 )
 
 // Kind is what to open. These are RunOS's words; conductor maps them onto KubeVirt's.
@@ -109,6 +110,9 @@ func MintTicket(client *api.Client, token, aid, cid, vmid string, kind Kind) (*T
 	// control plane does not put it there; this catches a future one that starts to.
 	if strings.Contains(ticket.WebsocketURL, ticket.Pass) {
 		return nil, fmt.Errorf("the session address contains the pass, which must never travel in a URL")
+	}
+	if err := config.ValidateSessionURL(ticket.WebsocketURL); err != nil {
+		return nil, err
 	}
 	return &ticket, nil
 }

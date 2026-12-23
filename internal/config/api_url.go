@@ -1,6 +1,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -40,6 +41,25 @@ func ValidateTransportURL(value string) error {
 		return nil
 	}
 	return fmt.Errorf("must use https (plain http is allowed only on localhost, 127.0.0.1 or ::1); got %q", rejectedAddress(value))
+}
+
+// ValidateSessionURL accepts the address of a session that the CLI may send a session pass to: wss,
+// or ws on a loopback host. The pass is a credential, so it never travels in clear (FCR 1144). The
+// error does not repeat the address, because an address can hold a secret.
+func ValidateSessionURL(value string) error {
+	u, err := url.Parse(value)
+	if err != nil || u.Host == "" {
+		return errors.New("the server sent a session address that is not valid")
+	}
+	switch strings.ToLower(u.Scheme) {
+	case "wss", "https":
+		return nil
+	case "ws", "http":
+		if isLoopbackHost(u.Hostname()) {
+			return nil
+		}
+	}
+	return errors.New("the server sent a session address that is not encrypted, so the session pass was not sent")
 }
 
 /*

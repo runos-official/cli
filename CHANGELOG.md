@@ -44,6 +44,7 @@
 - When the server refuses the sign-in, the CLI and its MCP server now ask for a newer command list once in ten minutes. Before, every command and every MCP tool call asked again.
 - After a switch of the environment or the API address, the next command now uses the command list of that server. Before, the list of the other server stayed for up to an hour.
 - `runos deploy` now says what stays on the server when the archive cannot be made or uploaded: the deploy job, with the command that cancels it, and a new app, with the command that deletes it. The exit code is still 1.
+- `runos shell` and `runos vms ssh` now refuse a session address without encryption, unless it is on this machine, before they send the session pass.
 
 ## v1.27.0
 
