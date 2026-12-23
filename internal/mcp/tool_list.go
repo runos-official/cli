@@ -233,6 +233,7 @@ DRY RUN (CLI-deploy only): pass dry_run=true to ask the server what this deploy 
 			}
 		}
 		describeDeleteBackups(&tool, cmd)
+		describeReveal(&tool, cmd)
 
 		// After the fields: a manifest cid field replaces the property above.
 		requireExplicitCluster(&tool, cmd)

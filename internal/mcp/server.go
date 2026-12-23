@@ -239,6 +239,8 @@ Do not guess or invent values. The documentation tells you the correct ones.`,
 
 Access sensitive data like credentials, connection strings, and secrets. Data returned will be visible to the LLM.
 
+Secret values are hidden by default. A tool that returns one refuses the call until you pass reveal=true. Pass it only when the user needs the value itself.
+
 IMPORTANT: Ensure you have called mcp_bootstrap on the runos (read-only) server before using these tools.`,
 
 	"write": `RunOS MCP Server (Write)

@@ -250,11 +250,13 @@ Four permission levels control what operations are available:
 | Level | Risk | Description |
 |---|---|---|
 | `read` | Low | Operations that change nothing (list clusters, apps, services) |
-| `sensitive-read` | **High** | Read operations that return credentials and connection strings -- these will be visible to the AI model |
+| `sensitive-read` | **High** | Read operations that return credentials and connection strings -- these will be visible to the AI model. Each value is hidden until the call passes `reveal=true` |
 | `write` | **High** | Create, update, and delete operations that modify live infrastructure |
 | `sensitive-write` | **Critical** | Credential rotation and secret management on live infrastructure |
 
 > **Security note:** Choose the minimum permission level you need. The `sensitive-read` and above levels expose secrets to the AI assistant's context. Only use these in trusted environments.
+
+> **Hidden by default.** A `sensitive-read` tool that returns a password, key, token or secret refuses the call and reads nothing until the assistant passes `reveal=true`. The server still checks that your credential may read the secret. `ask`, `services_valkey_data` and `services_minio_get-object` return content and need no `reveal`. The same commands in the terminal (`runos services postgresql admin-credentials`) are unchanged.
 
 > **What `read` does and does not promise.** The `read` server performs no mutation, and that is the whole of the promise. It is not free of secrets. On a CLI older than manifest 45.0.0, the `grafana`, `litellm`, `langfuse`, `vector` and `clickhouse` credentials commands sit on the `read` tier and return real passwords. Manifest 45.0.0 moves those five to `sensitive-read`. Run `runos manifest update` and check `runos cli version-check` before you treat the read server as secret-free. The `prometheus`, `traefik` and `netbird-server` credentials commands stay on `read` in every version, because they return only host, port and URL fields.
 

@@ -86,6 +86,12 @@ func (e *CommandExecutor) call(cmdDef *manifest.Command, args map[string]any, co
 		}
 	}
 
+	// A secret value is hidden until the caller asks for it (FCR 1574).
+	// `reveal` never reaches the wire, for the same reason as `confirm`.
+	if err := refuseUnrevealedSecret(*cmdDef, args); err != nil {
+		return "", err
+	}
+
 	cfg, token, err := e.signIn(*cmdDef, confirmed, sent)
 	if err != nil {
 		return "", err
