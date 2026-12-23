@@ -152,7 +152,7 @@ func TestDeployToolDryRunEndToEnd(t *testing.T) {
 
 	t.Run("decideOnly true returns the decision and the list", func(t *testing.T) {
 		d := &dryRunRecorder{t: t, capabilities: `{"decideOnly":true,"envPreserved":false}`}
-		out, err := runDeployTool(binPath, setup(t, d))
+		out, _, err := runDeployTool(binPath, setup(t, d))
 		if err != nil {
 			t.Fatalf("the dry run returned an error: %v", err)
 		}
@@ -186,7 +186,7 @@ func TestDeployToolDryRunEndToEnd(t *testing.T) {
 	} {
 		t.Run(row.name+" refuses before the preparation", func(t *testing.T) {
 			d := &dryRunRecorder{t: t, capabilities: row.capabilities, stateStatus: row.stateStatus}
-			_, err := runDeployTool(binPath, setup(t, d))
+			_, _, err := runDeployTool(binPath, setup(t, d))
 			if err == nil || !strings.Contains(err.Error(), "does not support a dry run") {
 				t.Errorf("err = %v, want the unsupported-server refusal", err)
 			}

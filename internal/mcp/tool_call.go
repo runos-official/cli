@@ -192,7 +192,7 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 		}
 	}
 
-	var result string
+	var result, notes string
 	var err error
 
 	// A static tool judges cid here, before it starts a subprocess. Special
@@ -204,7 +204,7 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 	} else if refusal := s.refuseChangedAPI(); refusal != nil {
 		err = refusal
 	} else if params.Name == "deploy" {
-		result, err = s.handleDeploy(params.Arguments)
+		result, notes, err = s.handleDeploy(params.Arguments)
 	} else if isManifestUpdateTool(params.Name) {
 		var changed bool
 		result, changed, err = s.handleManifestUpdate()
@@ -283,11 +283,14 @@ func (s *Server) handleToolsCall(req *Request) *Response {
 		}
 	}
 
+	content := []ContentBlock{{Type: "text", Text: stalePrefix + result}}
+	if params.Name == "deploy" && boolArg(params.Arguments, "dry_run") {
+		// The decision is JSON, so it gets a block of its own (FCR 2925).
+		content = textBlocks(stalePrefix, result, notes)
+	}
 	return &Response{
 		JSONRPC: "2.0",
 		ID:      req.ID,
-		Result: CallToolResult{
-			Content: []ContentBlock{{Type: "text", Text: stalePrefix + result}},
-		},
+		Result:  CallToolResult{Content: content},
 	}
 }

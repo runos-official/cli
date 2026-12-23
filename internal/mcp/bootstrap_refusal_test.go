@@ -207,10 +207,10 @@ func deployAndFollowAfterForbiddenBootstrap(t *testing.T, body string) {
 	if deploy.IsError {
 		t.Fatalf("deploy dry_run returned an error: %s", deploy.Content[0].Text)
 	}
-	assertForbiddenWarning(t, assertOneWarningInFront(t, deploy.Content[0].Text))
+	assertForbiddenWarning(t, assertOneWarningInFront(t, allText(deploy)))
 	for _, want := range []string{`"decision": "refuse"`, "apps.services.link"} {
-		if !strings.Contains(deploy.Content[0].Text, want) {
-			t.Errorf("the deploy result lacks the decision %q:\n%s", want, deploy.Content[0].Text)
+		if !strings.Contains(allText(deploy), want) {
+			t.Errorf("the deploy result lacks the decision %q:\n%s", want, allText(deploy))
 		}
 	}
 

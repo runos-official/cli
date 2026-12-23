@@ -231,6 +231,11 @@ func TestDryRunMatchesTheRealDeployForSharedFiles(t *testing.T) {
 			yaml:    base + "env: defaults/vars.env\n",
 			wantErr: "env:",
 		},
+		{
+			name:    "one absent path is the env file and the Dockerfile (FCR 2925)",
+			yaml:    base + "env: both\ndockerfile: both\n",
+			wantErr: "invalid dockerfile",
+		},
 	}
 	for _, row := range rows {
 		t.Run(row.name, func(t *testing.T) {

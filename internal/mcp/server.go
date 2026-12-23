@@ -565,11 +565,11 @@ func (s *Server) recordTopicsRead(toolName string, args map[string]any, result s
 	}
 }
 
-func (s *Server) handleDeploy(args map[string]any) (string, error) {
+func (s *Server) handleDeploy(args map[string]any) (result, notes string, err error) {
 	// Get the runos executable path (same binary that's running this MCP server)
 	execPath, err := runosExecutable()
 	if err != nil {
-		return "", fmt.Errorf("failed to find runos executable: %w", err)
+		return "", "", fmt.Errorf("failed to find runos executable: %w", err)
 	}
 	return runDeployTool(execPath, args)
 }
