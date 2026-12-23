@@ -127,6 +127,21 @@ refuses "a major bump is refused" "next patch" v2.0.0 hotfix/fix --dry-run
 refuses "the version main already has is refused" "already exists" v1.0.0 hotfix/fix --dry-run
 refuses "a candidate version is refused" "final" v1.0.1-rc.1 hotfix/fix --dry-run
 
+# A failed try keeps its tag, because no tag is used twice. The next number is right only then.
+release_version() { # release_version <version>: the hotfix branch and the host move to a CHANGELOG with this version
+  ( cd "$F/seed" && git checkout --quiet hotfix/fix && changelog . "$1" v1.0.0 && git add -A && git commit --quiet -m "$1" && git push --quiet origin hotfix/fix )
+  H1="$(git -C "$F/seed" rev-parse HEAD)"; ( cd "$F/host" && git fetch --quiet origin && git checkout --quiet --detach "$H1" )
+}
+take() { ( cd "$F/seed" && git tag "$1" "$H1" && git push --quiet origin "$1" ); }
+fixture c2k; take v1.0.1; release_version v1.0.3
+refuses "a number between that is free is refused, and named" "the next patch is v1.0.2" v1.0.3 hotfix/fix --dry-run
+( cd "$F/host" && git tag v1.0.2 "$H1" )
+refuses "a tag that only this clone has takes no number" "the next patch is v1.0.2" v1.0.3 hotfix/fix --dry-run
+take v1.0.2
+run_release v1.0.3 hotfix/fix --dry-run && ok "the patch after failed tries is accepted when every number between is taken" || bad "v1.0.3 refused: $(cat "$F/err")"
+refuses "a leading zero is refused" "next patch" v1.0.03 hotfix/fix --dry-run
+refuses "a number far away is refused" "next patch" v1.0.99999999999999999999 hotfix/fix --dry-run
+
 fixture c2d
 ( cd "$F/host" && git tag v1.0.1 "$H1" )
 refuses "a tag that exists locally is refused" "already exists" v1.0.1 hotfix/fix --dry-run
