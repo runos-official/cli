@@ -464,6 +464,10 @@ func TestDryRunNeedsTheDecideOnlyCapability(t *testing.T) {
 			if run.err == nil || !strings.Contains(run.err.Error(), "does not support a dry run") {
 				t.Errorf("err = %v, want the unsupported-server refusal", run.err)
 			}
+			// FCR 2953: a 404 is also the answer for an app that is not there.
+			if row.name == "deploy-state 404" && (run.err == nil || !strings.Contains(run.err.Error(), "no app "+worldAppID)) {
+				t.Errorf("err = %v, want it to name the missing app", run.err)
+			}
 			if n := w.count(routePrepare); n != 0 {
 				t.Errorf("the preparation route received %d requests", n)
 			}

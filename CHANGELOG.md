@@ -8,6 +8,7 @@
 - The warning about an API URL without https, and the refusal of such a URL, no longer print a credential that the URL holds as user information, in its query or in its fragment. They show the scheme and the host.
 - An upload that fails or that the CLI refuses, in `runos services harbor build-image` and `runos deploy`, no longer prints the signed upload URL.
 - `runos deploy` with a `runos.yaml` that has `deployType: vcs` and no `id:` now refuses before any request and says that a VCS deploy needs the app id. Before, it sent a request with an empty app id and printed the server's 404.
+- `runos deploy --dry-run` on an app id that does not exist now says so. Before, it blamed only the version of the server.
 
 ## v1.27.0
 
