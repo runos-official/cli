@@ -78,6 +78,7 @@
 ### Security
 
 - The CLI builds with Go 1.26.12 instead of Go 1.26.11, and golang.org/x/net moves from v0.60.0 to v0.64.0 (GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052).
+- The YAML part of go-openapi/swag moves from v0.26.0 to v0.27.1 (GO-2026-7138).
 
 ## v1.27.0
 
