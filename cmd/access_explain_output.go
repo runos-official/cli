@@ -142,6 +142,9 @@ func renderExplainCredential(w io.Writer, r explainCredentialResponse) {
 	fmt.Fprintf(w, "Scope: %s\n", r.Scope)
 	fmt.Fprintf(w, "Action: %s\n", r.Action)
 	fmt.Fprintf(w, "Decision: %s\n", explainCredentialVerdict(r))
+	if r.Outcome == "deny" && r.Authoritativeness == "conditional" {
+		fmt.Fprintln(w, "Certainty: conditional (decided without the full context of a real request)")
+	}
 	if r.Reason != "" {
 		fmt.Fprintf(w, "Reason: %s\n", r.Reason)
 	}

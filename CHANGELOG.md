@@ -23,6 +23,7 @@
 - `runos config env` no longer brings back an earlier sign-in when another command signs in at the same moment.
 - The guard that keeps a credential out of the output of the key commands now also covers a field with an empty name.
 - A refused credential that expired now shows when it expired.
+- `runos access explain` now says when a denial is conditional, because the server decided without the full context of a real request. Before, only `--json` showed it.
 
 ## v1.27.0
 
