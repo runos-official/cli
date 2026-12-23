@@ -29,6 +29,9 @@ const (
 	manifestEndpoint     = "/cli/manifest"
 	versionCheckCacheKey = "manifest_version_check"
 	versionCheckTTL      = 1 * time.Hour
+	// refusedCheckTTL is the pause after a version check that the server
+	// refused. It is short, because a new sign-in can end the refusal.
+	refusedCheckTTL = 10 * time.Minute
 )
 
 // Loader handles loading and caching of the manifest
@@ -110,6 +113,11 @@ func (l *Loader) Load() (*Manifest, error) {
 		// commands at all because a fetch failed would be worse than a
 		// stale list the API will refuse route by route.
 		if localErr == nil {
+			// A refused sign-in stays refused until the person signs in
+			// again, so the next commands do not ask again (FCR 1390).
+			if !mismatch && refusedSession(err) {
+				_ = cacheManager.Set(versionCheckCacheKey, localManifest.Version, refusedCheckTTL)
+			}
 			return localManifest, nil
 		}
 		// I25-D: fresh install (no local manifest) AND version-check
@@ -159,6 +167,12 @@ func (l *Loader) Load() (*Manifest, error) {
 
 	// Parse and return
 	return parseManifest(rawJSON)
+}
+
+// refusedSession reports whether the server answered err and refuses this credential.
+func refusedSession(err error) bool {
+	var status *StatusError
+	return errors.Is(err, ErrNotAuthenticated) || errors.As(err, &status) && status.Status == http.StatusForbidden
 }
 
 // LoadLocal loads only the local manifest without checking for updates
