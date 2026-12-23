@@ -16,6 +16,7 @@
 - `runos update` now takes the account from `RUNOS_ACCOUNT_ID` too, as every other command does. Before, `runos update --check` with `RUNOS_API_KEY` failed with `no account ID configured`.
 - `runos update --check` now prints the latest version when an update is available. `--json` is unchanged.
 - `runos apps pull --code-version` for one app now exits 1 when it delivers no source, for example because the version does not exist or the download fails. Before, it exited 0. The JSON document is unchanged and names the reason in `skipped`.
+- When the CLI could not load its command list, an unknown command or flag now gives that as the cause, with the answer of the server, for example a 403 that names the missing permission. Before, it called the list out of date, or the API unreachable.
 
 ## v1.27.0
 
