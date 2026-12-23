@@ -21,7 +21,14 @@ func decodeArrayOfObjects(data []byte) ([]map[string]any, error) {
 	return items, err
 }
 
+// hasNextPage reports whether a list answer names a next page.
+func hasNextPage(data []byte) bool {
+	envelope, ok := decodeJSONObject(data)
+	return ok && stringValue(envelope["nextCursor"]) != ""
+}
+
 func (f *Formatter) formatArray(data []byte, fields []string) error {
+	morePages := hasNextPage(data)
 	// I26-U follow-up: conductor 16.0.0 wrapped list-style endpoints in
 	// envelope objects while the manifest still declared an array.
 	data = unwrapArrayEnvelope(data)
@@ -35,6 +42,11 @@ func (f *Formatter) formatArray(data []byte, fields []string) error {
 		}
 	}
 
+	if len(items) == 0 && morePages {
+		// An empty page is not an empty list (FCR 3160).
+		fmt.Println("This page holds no items. More pages exist.")
+		return nil
+	}
 	if len(items) == 0 {
 		fmt.Println("No items found")
 		return nil
