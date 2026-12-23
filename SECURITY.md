@@ -49,8 +49,10 @@ repository's release pipeline produced. The chain has three parts:
    fetches the validated digest over plain HTTPS, recomputes the sha256 locally, and
    compares. A match installs; a mismatch, missing digest, or pinned-but-unvalidated
    version aborts with nothing installed. The client needs no Sigstore or `gh`
-   tooling, only a sha256 compare. The self-updater (`runos update`) independently
-   verifies the archive against the release's `checksums.txt`.
+   tooling, only a sha256 compare. The self-updater (`runos update`) reads the same
+   registry, by the exact version, before it downloads anything. It installs nothing
+   when the registry does not answer, does not know the version, or holds another
+   digest. It also compares the archive with the release's `checksums.txt`.
 
 Together these defend against **post-build tampering of the distributed artifact**
 (replace-asset and swap-checksum attacks): a swapped release asset no longer matches

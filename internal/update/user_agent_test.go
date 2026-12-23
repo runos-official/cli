@@ -10,10 +10,25 @@ import (
 	"github.com/runos-official/cli/internal/api/apitest"
 )
 
-// The version check goes to RunOS and announces the CLI; the binary download goes to a release host
-// and must not.
+// registryKnows answers the digest registry's host with a digest, so that an update goes on to the
+// release host. It hands every request to seen first.
+type registryKnows struct{ seen http.RoundTripper }
+
+func (k registryKnows) RoundTrip(r *http.Request) (*http.Response, error) {
+	resp, err := k.seen.RoundTrip(r)
+	if err == nil && r.URL.Host == "runoscdn.com" {
+		resp.StatusCode = http.StatusOK
+		resp.Body = io.NopCloser(strings.NewReader(strings.Repeat("0", 64)))
+	}
+	return resp, err
+}
+
+// The version check goes to RunOS and announces the CLI; the digest and the binary come from public
+// hosts, which must not see it.
 func TestOnlyTheRunOSCallAnnouncesTheCLIVersion(t *testing.T) {
 	seen := apitest.Record(t)
+	http.DefaultTransport = registryKnows{seen}
+	t.Cleanup(func() { http.DefaultTransport = seen })
 	u := &Updater{baseURL: "https://api.example.test", httpClient: &http.Client{Transport: api.NewTransport()}, progress: io.Discard}
 
 	_ = u.DownloadAndInstall("1.2.3")
@@ -22,7 +37,7 @@ func TestOnlyTheRunOSCallAnnouncesTheCLIVersion(t *testing.T) {
 			t.Fatalf("the release download to %s carried the CLI user agent %q", s.Host, s.UserAgent)
 		}
 	}
-	if len(seen.Sent()) == 0 || !strings.Contains(seen.Sent()[0].Host, "github.com") {
+	if n := len(seen.Sent()); n == 0 || seen.Sent()[n-1].Host != "github.com" {
 		t.Fatalf("setup: the download did not go out as expected: %v", seen.Sent())
 	}
 
