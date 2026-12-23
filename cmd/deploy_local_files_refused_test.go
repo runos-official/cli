@@ -131,7 +131,8 @@ func TestTheServersPlainCopyOfAClaimedNameStaysOut(t *testing.T) {
 // Nothing in the help said that a deploy writes local files.
 func TestDeployHelpSaysWhichLocalFilesItWrites(t *testing.T) {
 	for _, want := range []string{"changes none of your files", "comments in them are not kept", "comments and the order of its keys are not kept"} {
-		if !strings.Contains(deployCmd.Long, want) {
+		// The help breaks its lines inside a sentence.
+		if !strings.Contains(strings.Join(strings.Fields(deployCmd.Long), " "), want) {
 			t.Errorf("the deploy help does not say %q", want)
 		}
 	}
