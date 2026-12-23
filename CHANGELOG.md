@@ -40,6 +40,7 @@
 - The maintenance view no longer loses every cluster when the server sends an empty entry in its cluster list, or no list.
 - A key command that the server refuses until a person confirms it now prints that refusal at once when the CLI uses an API key or an access token. Before, it asked for a confirmation in the browser and waited up to five minutes.
 - A list whose page is empty but names a next page now says that more pages exist. Before, it said `No items found`.
+- `runos deploy --dry-run` now lists an empty `secretFiles` list under what the request sets, as a clear, and not under the detected changes. The heading says that the request carries these fields, because they can also come from an env file or `--build-arg`. `--json` is unchanged.
 
 ## v1.27.0
 

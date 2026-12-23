@@ -20,8 +20,10 @@ Dry run:
   creates no archive, changes nothing on the server and writes no local
   file. It prints every change the server detects with its kind, target
   and decision. Env vars, secret env vars, secret files and build args
-  are listed apart, as set by the request, whenever runos.yaml carries
-  them: the server does not compare their values. It then prints each
+  are listed apart, as set by the request, whenever the request carries
+  them: the server does not compare their values. The request carries
+  them from runos.yaml, from your env files and from --build-arg. An
+  empty secretFiles list is listed there as a clear. It then prints each
   refused change with the permission it needs and, for a missing
   permission, where it is granted, and the overall decision. A refused
   domain name or an unsupported change is not lifted by any grant.
