@@ -27,6 +27,7 @@ const (
 type clusterRule struct {
 	destructive    bool // the call is destructive: a refusal asks for an explicit cid
 	defaultApplies bool // a call with no cid acts on the default cluster
+	readsYAML      bool // the tool can read a YAML file, whose cluster comes before the default
 	// The two below describe a cid field of a command that applies no default cluster.
 	required      bool // the command requires the field
 	emptyDeclared bool // the manifest declares "" as a value of the field (ruling K1a)
@@ -57,7 +58,8 @@ func staticClusterRule(tools []Tool, name string) clusterRule {
 		}
 		_, cluster := tool.InputSchema.Properties[clusterArgName]
 		_, guarded := tool.InputSchema.Properties[confirmArgName]
-		return clusterRule{destructive: cluster && guarded, defaultApplies: cluster}
+		_, yaml := tool.InputSchema.Properties["yaml_file"]
+		return clusterRule{destructive: cluster && guarded, defaultApplies: cluster, readsYAML: yaml}
 	}
 	return clusterRule{}
 }
@@ -122,6 +124,8 @@ func clusterArgRefusal(fault string, rule clusterRule) error {
 // can read an absent value as "clear".
 func otherChoice(rule clusterRule) string {
 	switch {
+	case rule.defaultApplies && rule.readsYAML:
+		return ", or leave cid out: the call then uses the cluster that its YAML file names, and the default cluster only when no file names one"
 	case rule.defaultApplies:
 		return ", or leave cid out to use the default cluster"
 	case rule.emptyDeclared:

@@ -216,9 +216,10 @@ func TestClusterRefusalText(t *testing.T) {
 			want: []string{"because it is not a cluster id", "invalid character"},
 		},
 		{
+			// The YAML file names the cluster of these tools, so the default must not be promised (FCR 3287).
 			name: "static read", tool: "apps_pull", category: "read", saved: savedCluster,
 			args: map[string]any{"cid": ""},
-			want: []string{"leave cid out to use the default cluster"},
+			want: []string{"leave cid out", "the cluster that its YAML file names"}, unwanted: []string{"to use the default cluster"},
 		},
 		{
 			// The default cluster never fills a filter, so the text must not promise it.
