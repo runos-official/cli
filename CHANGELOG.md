@@ -15,6 +15,7 @@
 - `runos deploy` no longer changes `runos.yaml` or your env files before the server accepts the deploy, so a refused deploy leaves them as they were. A plain env var that the server still holds, under a name that a `requires` entry now injects, no longer comes back into your plain env file, where it made the deploy fail. The help says which local files an accepted deploy writes.
 - `runos update` now takes the account from `RUNOS_ACCOUNT_ID` too, as every other command does. Before, `runos update --check` with `RUNOS_API_KEY` failed with `no account ID configured`.
 - `runos update --check` now prints the latest version when an update is available. `--json` is unchanged.
+- `runos apps pull --code-version` for one app now exits 1 when it delivers no source, for example because the version does not exist or the download fails. Before, it exited 0. The JSON document is unchanged and names the reason in `skipped`.
 
 ## v1.27.0
 

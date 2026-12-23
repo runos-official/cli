@@ -8,6 +8,7 @@ import (
 	"strings"
 
 	"github.com/runos-official/cli/internal/apps"
+	"github.com/spf13/cobra"
 )
 
 // pulledSourceDirDefault returns the sourceDir default pull stamps when
@@ -98,4 +99,30 @@ func pullCode(svc *apps.Service, appID, cid, appDir, sourceDir, codeVersion stri
 		Size:         target.Size,
 		FilesWritten: written,
 	}, nil
+}
+
+// sourceNotPulledError is a pull of one source archive that delivered
+// none (FCR 2814). The summary, which names the reason, is already
+// printed, so --json prints no second document for it.
+type sourceNotPulledError struct{ reason string }
+
+func (e *sourceNotPulledError) Error() string {
+	return "the source archive was not pulled: " + strings.TrimPrefix(e.reason, "code: ")
+}
+
+// checkSourcePulled fails a source-only pull whose summary holds no
+// pulled source.
+func checkSourcePulled(cmd *cobra.Command, summary pullSummary, jsonOutput bool) error {
+	for _, app := range summary.Apps {
+		if app.Code != nil {
+			return nil
+		}
+	}
+	reason := "no source was delivered"
+	if len(summary.Skipped) > 0 {
+		reason = summary.Skipped[0].Reason
+	}
+	cmd.SilenceUsage = true
+	cmd.SilenceErrors = jsonOutput
+	return &sourceNotPulledError{reason: reason}
 }
