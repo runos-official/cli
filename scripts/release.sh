@@ -303,7 +303,9 @@ fi
 # reasoning audit, NOT this gate. The layers are intentional: neither the floor
 # below nor the leak gate can be bypassed.
 step "Sensitivity scan (public repo, ${PAYLOAD_BASE}..${INTEGRATION_BRANCH})"
-ADDED_LINES="$(git diff "$PAYLOAD_BASE..$INTEGRATION_BRANCH" -- . | grep '^+' | grep -v '^+++' || true)"
+# A diff or a scan that fails stops the release: it says nothing about the content.
+PAYLOAD_DIFF="$(git diff "$PAYLOAD_BASE..$INTEGRATION_BRANCH" -- .)" || die "the sensitivity scan could not read $PAYLOAD_BASE..$INTEGRATION_BRANCH"
+ADDED_LINES="$(printf '%s\n' "$PAYLOAD_DIFF" | LC_ALL=C grep -a '^+' | LC_ALL=C grep -a -v '^+++' || true)"
 # Provider token prefixes, cloud keys, and PEM private-key headers: near-zero
 # false-positive rate. Plus quoted credential assignments (quotes required so
 # prose like `password: POSTGRES_PASSWORD` does not trip it).
@@ -318,12 +320,17 @@ ADDED_LINES="$(git diff "$PAYLOAD_BASE..$INTEGRATION_BRANCH" -- . | grep '^+' | 
 read -r -d '' PLACEHOLDER_FILTER <<'PYFILTER' || true
 import re, sys
 
+# A byte that is not UTF-8 must not stop the scan.
+sys.stdin.reconfigure(encoding="utf-8", errors="replace")
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+
 CREDENTIAL = re.compile(
     r"(gh[pousr]_[A-Za-z0-9]{20,})"
     r"|(github_pat_[A-Za-z0-9_]{20,})"
     r"|(runos_(?:pat|key)_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43})"
     r"|(runos_pat_[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{10}\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32})"
     r"|(runos_ntk_[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{10}\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32})"
+    r"|(runos_vpn_[a-z0-9]+\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32})"
     r"|(rk_[A-Za-z0-9_-]{43})"
     r"|(xox[baprs]-[A-Za-z0-9-]{10,})"
     r"|(AKIA[0-9A-Z]{16})"
@@ -342,7 +349,8 @@ for number, line in enumerate(sys.stdin, 1):
         sys.stdout.write("%d:%s" % (number, line if line.endswith("\n") else line + "\n"))
         break
 PYFILTER
-SECRET_HITS="$(printf '%s\n' "$ADDED_LINES" | python3 -c "$PLACEHOLDER_FILTER" || true)"
+SECRET_HITS="$(printf '%s\n' "$ADDED_LINES" | python3 -c "$PLACEHOLDER_FILTER")" \
+  || die "the sensitivity scan did not finish, so $PAYLOAD_BASE..$INTEGRATION_BRANCH is not known to be clean"
 if [[ -n "$SECRET_HITS" ]]; then
   warn "secret-shaped content in the deploy payload ($PAYLOAD_BASE..$INTEGRATION_BRANCH):"
   printf '%s\n' "$SECRET_HITS" | head -20 >&2
