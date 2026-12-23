@@ -13,6 +13,7 @@ package harbor
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -168,14 +169,14 @@ func (s *Service) UploadContext(uploadURL, uploadToken string, data io.Reader) e
 
 	req, err := http.NewRequest(http.MethodPost, fullURL, data)
 	if err != nil {
-		return fmt.Errorf("failed to create upload request: %w", err)
+		return errors.New("failed to create upload request: the upload URL is not valid")
 	}
 	req.Header.Set("Content-Type", "application/gzip")
 	req.Header.Set("Authorization", "Bearer "+uploadToken)
 
 	resp, err := api.ForTarget(s.uploadHTTP, s.baseURL, fullURL).Do(req)
 	if err != nil {
-		return fmt.Errorf("upload request failed: %w", err)
+		return fmt.Errorf("upload request failed: %w", withoutRequestURL(err))
 	}
 	defer resp.Body.Close()
 
@@ -190,6 +191,16 @@ func (s *Service) UploadContext(uploadURL, uploadToken string, data io.Reader) e
 	return nil
 }
 
+// withoutRequestURL drops the URL that net/http puts in front of a transport error. The upload
+// URL is signed and single-use, so it must not reach a log or a terminal (FCR 2620).
+func withoutRequestURL(err error) error {
+	var request *url.Error
+	if errors.As(err, &request) {
+		return request.Err
+	}
+	return err
+}
+
 // resolveUploadURL turns a server-supplied upload URL into the absolute
 // URL the tarball is POSTed to, validating it cannot downgrade transport
 // or point the bearer token at an untrusted host.
@@ -199,6 +210,8 @@ func (s *Service) UploadContext(uploadURL, uploadToken string, data io.Reader) e
 //   - An absolute URL must be https. http (or any other scheme) is
 //     rejected: it would either transmit the upload token in clear text
 //     or hand it to an unexpected protocol handler.
+//
+// No error names the URL, because it can hold a secret.
 //
 // Pure helper so the scheme-validation rule is unit-testable without a
 // live server.
@@ -215,13 +228,13 @@ func resolveUploadURL(baseURL, uploadURL string) (string, error) {
 
 	u, err := url.Parse(uploadURL)
 	if err != nil {
-		return "", fmt.Errorf("server returned an unparseable upload URL %q: %w", uploadURL, err)
+		return "", fmt.Errorf("server returned an unparseable upload URL")
 	}
 	if u.Scheme != "https" {
-		return "", fmt.Errorf("refusing to upload to non-https URL %q (scheme %q); the upload carries a bearer token", uploadURL, u.Scheme)
+		return "", fmt.Errorf("refusing to upload to non-https URL (scheme %q); the upload carries a bearer token", u.Scheme)
 	}
 	if u.Host == "" {
-		return "", fmt.Errorf("server returned an upload URL with no host: %q", uploadURL)
+		return "", fmt.Errorf("server returned an upload URL with no host")
 	}
 	return uploadURL, nil
 }
