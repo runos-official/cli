@@ -104,7 +104,8 @@ type Scenario struct {
 	URLCredentials bool
 	// AndAPI changes the API address together with the account.
 	AndAPI bool
-	// OnlyCredential changes nothing but the credential inside the API address.
+	// OnlyCredential changes nothing but a credential in the query of the API address. A user name
+	// or password is no part of the address in force (FCR 3288).
 	OnlyCredential bool
 	// Requests are all the requests that the account of the confirmation receives, in order.
 	Requests []string
@@ -320,7 +321,7 @@ func (s Scenario) Prepare(t *testing.T) SignInRun {
 		case s.AndAPI:
 			apiURL = other.URL
 		case s.OnlyCredential:
-			account, apiURL = AccountID, strings.Replace(c.URL, "confirmed-secret", "current-secret", 1)
+			account, apiURL = AccountID, c.URL+"?token=current-secret"
 		}
 		c.When(method, path, func() { SaveSignIn(t, home, account, apiURL) })
 	}
