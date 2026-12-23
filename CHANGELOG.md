@@ -39,14 +39,14 @@
 - The MCP delete tools now say that only a backup delete that the tool sent must not be sent again.
 - An MCP delete with `deleteBackups` starts no further delete after its wait of 10 minutes, and names the owners whose files stay.
 - `runos deploy` no longer writes over an env file that you change while the deploy waits at its question or prepares. It keeps your version and says so. The help now also says that an accepted deploy writes `runos.yaml` again, without its comments and in its own key order.
-- A RunOS secret that is given in place of an id is now refused by every command that the server lists, also with `--yes`. Before, it went into the address of the request, and an error about a flag with another value printed it.
+- A RunOS secret that is given in place of an id is now refused by every command that the server lists, also with `--yes`, and by every MCP tool that the server lists. Before, it went into the address of the request, and an error about a flag with another value printed it.
 - No output or error of the CLI shows a user name or password that is part of the API URL or the Console URL, also when `runos config set` refuses the value. The CLI no longer sends that part with a request.
 - A change that the server accepts with an empty answer, such as `runos clusters delete`, now says on stderr that it succeeded and names its target. Stdout, `--json` and the exit code are unchanged.
 - The maintenance view shows a node without a name by its node id. Before, it showed `(not reported)`.
 - The confirmation of a storage eviction by node id now says when the storage has no name for that node, because the server refuses such an eviction.
 - `runos procedures` now says that the server does not offer Procedures when it answers with a bare 404.
 - A command of a module that is not enabled now names that module also when an id is given. Before, it was an unknown command.
-- A boolean flag with its value after a space, such as `--vm-host false`, is now refused with the right spelling, `--vm-host=false`. Before, the flag was set to true and `false` was taken as an argument.
+- A boolean flag with its value after a space, such as `--vm-host false`, is now refused with the right spelling, `--vm-host=false`, where `false` cannot be an argument: the flag always needs a value, or the command has no free place. Before, the flag was set to true and `false` was taken as an argument.
 - The maintenance view no longer loses every cluster when the server sends an empty entry in its cluster list, or no list.
 - A key command that the server refuses until a person confirms it now prints that refusal at once when the CLI uses an API key or an access token. Before, it asked for a confirmation in the browser and waited up to five minutes.
 - A list whose page is empty but names a next page now says that more pages exist. Before, it said `No items found`.

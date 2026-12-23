@@ -1631,6 +1631,10 @@ func ValidateClusterIDShape(cid string) error {
 	if cid == "" {
 		return nil
 	}
+	// Every refusal below can print the value (FCR 3173).
+	if runosSecretPattern.MatchString(cid) {
+		return secretAsID("cid")
+	}
 	if len(cid) > cidMaxLength {
 		return fmt.Errorf("cluster id is %d characters long (max %d): check --cid or `runos config get cid`", len(cid), cidMaxLength)
 	}

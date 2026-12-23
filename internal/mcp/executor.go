@@ -56,6 +56,11 @@ func (e *CommandExecutor) call(cmdDef *manifest.Command, args map[string]any, co
 		return "", err
 	}
 
+	// An id goes into the address of the request, and so into access logs (FCR 3173).
+	if err := dynacmd.RefuseSecretInToolCall(*cmdDef, args); err != nil {
+		return "", err
+	}
+
 	// The cluster is judged before the confirmation, because a call with no
 	// valid cluster has no target to confirm, and before any request
 	// (cluster_arg.go). cid is "" when the call names none.
