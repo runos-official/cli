@@ -36,6 +36,7 @@
 - An MCP tool now refuses a call whose id is missing, null, empty or a list. Before, it sent the request to a wrong address, for example a delete with an empty last part.
 - A running MCP server now refuses every call after the saved sign-in changed to another API address, and asks for a restart. Before, it sent the new credential to the old API.
 - The refusal of a wrong `cid` by an MCP tool that reads a YAML file now says that the file names the cluster. Before, it promised the default cluster.
+- The MCP delete tools now say that only a backup delete that the tool sent must not be sent again.
 
 ## v1.27.0
 
