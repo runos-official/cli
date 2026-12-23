@@ -149,6 +149,7 @@ func TestCreateDatabaseHidesAPasswordAlreadyInUse(t *testing.T) {
 		{"new", made, nil, true},
 		// An older server does not say which it is.
 		{"unknown", `{"username":"u","password":"fixture-value"}`, nil, false},
+		{"unknown, also in the URLs", `{"username":"u","password":"fixture-value","connections":{"internal":{"rw":"mysql://u:fixture-value@db:3306/d"}}}`, nil, false},
 		{"unknown, not a boolean", `{"password":"fixture-value","passwordReused":"false"}`, nil, false},
 		{"not an object", `["fixture-value"]`, nil, false},
 		{"not JSON", `password fixture-value`, nil, false},

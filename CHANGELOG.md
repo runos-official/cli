@@ -5,6 +5,7 @@
 ### Changed
 
 - MCP tools that return a password, key, token or app secret now hide it by default. The tool reads nothing and says how to ask; pass `reveal=true` to get the value. The right to read secrets is still needed. The same commands in the terminal, and their `--json` output, are unchanged.
+- The MCP tool `services_mysql_create-database` shows a password that it just made, and hides the password of a user that already existed, unless the call passes `reveal=true`. With an API that does not say which password it is, the password is hidden; read it with `services_mysql_user-credentials`.
 
 ## v1.27.0
 

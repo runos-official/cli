@@ -175,6 +175,8 @@ func (e *CommandExecutor) call(cmdDef *manifest.Command, args map[string]any, co
 		return "", err
 	}
 
+	respBody = hideReusedPassword(*cmdDef, args, respBody)
+
 	// Empty-body 2xx (typical for DELETE and other no-content endpoints,
 	// e.g. `account/api-keys/revoke` returning 200 with no payload).
 	// Without this branch the executor would return the empty string and
