@@ -31,6 +31,8 @@ import (
 //     mirrors apiKeys.ts's own generator, which account/notify-keys
 //     shares). Review finding 1150: a notify-key leak into an inventory
 //     response went uncaught because this pattern had no notify shape.
+//   - vpn:    runos_vpn_<session id>.<32-char unambiguous> (Conductor
+//     vpn/sessionToken.ts). A daemon holds it (FCR 3926).
 //   - roid:   rk_<43-char unpadded base64url> (Roid's own legacy
 //     personal-key secret, still minted by
 //     roid/internal/server/personalkeys.go and accounts.go).
@@ -57,6 +59,7 @@ var runosSecretPattern = regexp.MustCompile(
 	`runos_(?:pat|key)_[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.[A-Za-z0-9_-]{43}` +
 		`|runos_pat_[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{10}\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32}` +
 		`|runos_ntk_[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{10}\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32}` +
+		`|runos_vpn_[a-z0-9]+\.[ABCDEFGHJKLMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789]{32}` +
 		`|rk_[A-Za-z0-9_-]{43}`,
 )
 

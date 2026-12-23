@@ -85,6 +85,7 @@ func TestRedactTextMasksTheWholeRunosCredential(t *testing.T) {
 		{"typed account API key", fakeRunosKey, "runos_key_11111111-2222-3333-4444-555555555555."},
 		{"roid legacy rk_ secret", fakeRunosRK, "rk_"},
 		{"notify API key", fakeNotifyKey, "runos_ntk_AbCdEfGhJk."},
+		{"VPN session", "runos_vpn_" + "ab12cd34ef." + "AbCdAbCdAbCdAbCdAbCdAbCdAbCdAbCd", "runos_vpn_ab12cd34ef."},
 	} {
 		in := "token exchange failed for " + c.secret
 		out := redactText(in)

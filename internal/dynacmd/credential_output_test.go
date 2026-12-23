@@ -31,6 +31,8 @@ const (
 	// runos_ntk_<id>.<secret>, 53 characters long", which is exactly
 	// 10(prefix)+10(id)+1(dot)+32(secret).
 	fakeNotifyKey = "runos_ntk_" + "AbCdEfGhJk." + "AbCdAbCdAbCdAbCdAbCdAbCdAbCdAbCd"
+	// The session of a VPN daemon (FCR 3926).
+	fakeVPNSession = "runos_vpn_" + "ab12cd34ef." + "AbCdAbCdAbCdAbCdAbCdAbCdAbCdAbCd"
 	// A second, distinct legacy-shaped secret for the "two bearers in one
 	// field" exactness tests.
 	fakeLegacyPAT2 = "runos_pat_" + "ZzYyXxWwVv." + "ZzYyXxWwVvZzYyXxWwVvZzYyXxWwVvZz"
@@ -260,7 +262,7 @@ func TestCredentialFamilyFor_EmbeddedPathSegmentStillMatchesTheFamily(t *testing
 }
 
 func TestRunosSecretPatternMatchesEveryPublishedShape(t *testing.T) {
-	for _, secret := range []string{fakeLegacyPAT, fakeNotifyKey, fakeTypedPAT, fakeTypedKey, fakeRoidRK} {
+	for _, secret := range []string{fakeLegacyPAT, fakeNotifyKey, fakeVPNSession, fakeTypedPAT, fakeTypedKey, fakeRoidRK} {
 		if !runosSecretPattern.MatchString(secret) {
 			t.Errorf("runosSecretPattern did not match %q", secret)
 		}
@@ -270,6 +272,7 @@ func TestRunosSecretPatternMatchesEveryPublishedShape(t *testing.T) {
 		"runos_pat_short.tooshort",
 		"runos_other_" + "AbCdEf1234." + "0123456789abcdefghijklmnopqrstuv",
 		"attempt_at_something",
+		"runos_vpn_state.example.test",
 	} {
 		if runosSecretPattern.MatchString(notSecret) {
 			t.Errorf("runosSecretPattern incorrectly matched %q", notSecret)
