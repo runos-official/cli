@@ -120,8 +120,11 @@ func manifestHasPath(m *manifest.Manifest, commandPath string) bool {
 // define the path this account's tree lacks. When the module list cannot
 // be read it names `runos account modules` rather than guessing a key,
 // because naming the wrong module is worse than naming none.
-func explainModuleGate(unknownPath string) bool {
-	if unknownPath == "" {
+//
+// It takes the readings of one command line, the longest first, and explains the first one that
+// the bare manifest defines (see gatedPathReadings).
+func explainModuleGate(readings ...string) bool {
+	if len(readings) == 0 || readings[0] == "" {
 		return false
 	}
 	cfg, err := config.Load()
@@ -133,7 +136,17 @@ func explainModuleGate(unknownPath string) bool {
 		return false
 	}
 	bare, err := loader.BareManifest()
-	if err != nil || !manifestHasPath(bare, unknownPath) {
+	if err != nil {
+		return false
+	}
+	unknownPath := ""
+	for _, reading := range readings {
+		if manifestHasPath(bare, reading) {
+			unknownPath = reading
+			break
+		}
+	}
+	if unknownPath == "" {
 		return false
 	}
 
@@ -283,6 +296,25 @@ func resolveTypedPath(root *cobra.Command, args []string) (string, *cobra.Comman
 	return strings.Join(typed, "/"), found
 }
 
+// gatedPathReadings returns the paths that a typed command line can mean when cobra resolved only
+// its first part, the longest first. `vms show vm1` is the path vms/show/vm1, or the command
+// vms/show with an id (FCR 231). The resolved part alone is no reading: it is not missing.
+func gatedPathReadings(root *cobra.Command, args []string) []string {
+	typed := typedCommandPath(args)
+	if root == nil || len(typed) == 0 {
+		return nil
+	}
+	_, rest, err := root.Find(typed)
+	if err != nil {
+		return nil
+	}
+	var readings []string
+	for n := len(typed); n > len(typed)-len(rest); n-- {
+		readings = append(readings, strings.Join(typed[:n], "/"))
+	}
+	return readings
+}
+
 // explainUnresolvedParentSurvivor explains a command line whose leaf
 // cobra could not resolve although its parent group survived, and
 // reports whether it printed anything.
@@ -321,5 +353,5 @@ func explainUnresolvedParentSurvivor(root *cobra.Command, args []string) bool {
 	if judgeStaleManifest(cached, server, serr) != verdictCommandUnknown {
 		return false
 	}
-	return explainModuleGate(path)
+	return explainModuleGate(gatedPathReadings(root, args)...)
 }

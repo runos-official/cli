@@ -35,6 +35,7 @@
 - The maintenance view shows a node without a name by its node id. Before, it showed `(not reported)`.
 - The confirmation of a storage eviction by node id now says when the storage has no name for that node, because the server refuses such an eviction.
 - `runos procedures` now says that the server does not offer Procedures when it answers with a bare 404.
+- A command of a module that is not enabled now names that module also when an id is given. Before, it was an unknown command.
 
 ## v1.27.0
 
