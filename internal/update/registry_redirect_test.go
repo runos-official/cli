@@ -44,6 +44,7 @@ func TestTheRegistryIsNeverReadOverADowngradedConnection(t *testing.T) {
 		u := &Updater{httpClient: &http.Client{Transport: roundTrip(func(r *http.Request) (*http.Response, error) {
 			if r.URL.Scheme == "http" {
 				plain = true
+				return &http.Response{StatusCode: http.StatusNotFound, Body: http.NoBody, Request: r}, nil
 			}
 			return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"http://other.example.test/x"}}, Body: http.NoBody, Request: r}, nil
 		})}}
