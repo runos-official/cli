@@ -24,6 +24,7 @@
 - The guard that keeps a credential out of the output of the key commands now also covers a field with an empty name.
 - A refused credential that expired now shows when it expired.
 - `runos access explain` now says when a denial is conditional, because the server decided without the full context of a real request. Before, only `--json` showed it.
+- The source archive of `runos deploy` and of an image build no longer records the user name, the group name and the ids of the machine that made it.
 
 ## v1.27.0
 

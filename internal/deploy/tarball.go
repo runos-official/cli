@@ -152,6 +152,9 @@ func createTarball(dir string, opts tarballOptions) (*bytes.Buffer, error) {
 
 		// Use relative path in archive (convert to forward slashes for cross-platform compatibility)
 		header.Name = filepath.ToSlash(relPath)
+		// The archive leaves this machine: it names no local user or group
+		// (FCR 2945). The build side does not read these fields.
+		header.Uid, header.Gid, header.Uname, header.Gname = 0, 0, "", ""
 
 		if err := tarWriter.WriteHeader(header); err != nil {
 			return fmt.Errorf("failed to write header for %s: %w", relPath, err)
