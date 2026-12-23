@@ -19,10 +19,10 @@ import (
 
 // ErrStepUpExpired means the confirmation was not finished in time, or was
 // already used. Run the command again for a new one.
-var ErrStepUpExpired = errors.New("the security-key confirmation expired or was already used: run the command again")
+var ErrStepUpExpired = errors.New("the confirmation expired or was already used: run the command again")
 
 // ErrStepUpTimeout means the CLI stopped waiting for the confirmation.
-var ErrStepUpTimeout = errors.New("no security-key confirmation arrived in time: run the command again")
+var ErrStepUpTimeout = errors.New("no confirmation arrived in time: run the command again")
 
 // StepUpWait is how the CLI waits for a browser confirmation. Sleep is
 // time.Sleep outside tests.

@@ -32,7 +32,7 @@ func TestPlainMessageNamesTheFixForEachRoidRefusal(t *testing.T) {
 		{"old sign-in", &Refusal{Status: 403, Code: "authz.needs", Reason: "fresh_sign_in", Requirement: "fresh_sign_in"},
 			[]string{"sign-in is too old", "runos login"}},
 		{"step up cannot be done by a token request", &Refusal{Status: 403, Code: "authz.needs", Reason: "tokens_open_no_step_up", Requirement: "step_up"},
-			[]string{"security-key check", "cannot do that", "account admin"}},
+			[]string{"extra confirmation", "cannot do that", "account admin"}},
 		{"approval cannot be done by a token request", &Refusal{Status: 403, Code: "authz.needs", Reason: "tokens_open_no_step_up", Requirement: "approval"},
 			[]string{"approval", "cannot do that", "account admin"}},
 		{"not ready no applier", &Refusal{Status: 409, Code: "k8s.not_ready", Reason: "no_applier"},

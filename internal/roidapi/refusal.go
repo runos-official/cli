@@ -102,7 +102,7 @@ func (e *StaleError) Error() string {
 func (e *StaleError) Unwrap() error { return ErrStale }
 
 // StepUpRequiredError means the change hands out an escalation-class
-// action and needs a security-key confirmation. Complete step-up ID, then
+// action and needs a step-up confirmation. Complete step-up ID, then
 // repeat the same change with it.
 type StepUpRequiredError struct {
 	ID string
@@ -113,7 +113,7 @@ type StepUpRequiredError struct {
 }
 
 func (e *StepUpRequiredError) Error() string {
-	return fmt.Sprintf("this change needs a security-key confirmation (step-up %s)", e.ID) + e.describe()
+	return fmt.Sprintf("this change needs an extra confirmation (step-up %s)", e.ID) + e.describe()
 }
 
 // APIError is any other refusal: the status and every applicable

@@ -392,9 +392,15 @@ func TestGrantBodyBuildsAccountAPIKeySubjectFromKeyFlag(t *testing.T) {
 	}
 }
 
+// namesAFactor reports whether a step-up text names the factor. The server
+// does not report one: the account's policy decides it (FCR 2725).
+func namesAFactor(text string) bool {
+	return strings.Contains(strings.ReplaceAll(strings.ToLower(text), "-", " "), "security key")
+}
+
 func TestStepUpRefusalSaysHowToConfirmAndRetry(t *testing.T) {
 	err := accessRefusal(&roidapi.StepUpRequiredError{ID: "su_42", RefusalFields: roidapi.RefusalFields{Action: "access.grant"}})
-	if err == nil || !strings.Contains(err.Error(), "--step-up su_42") || !strings.Contains(err.Error(), "security key") {
+	if err == nil || !strings.Contains(err.Error(), "--step-up su_42") || !strings.Contains(err.Error(), "confirmation") || namesAFactor(err.Error()) {
 		t.Fatalf("err = %v", err)
 	}
 	err = accessRefusal(roidapi.ErrStale)
@@ -411,7 +417,7 @@ func TestStepUpPromptShowsThePageAndOpensTheBrowser(t *testing.T) {
 	if opened != "https://id.example.test/stepup/su_42" {
 		t.Fatalf("opened %q", opened)
 	}
-	if s := out.String(); !strings.Contains(s, "https://id.example.test/stepup/su_42") || !strings.Contains(s, "security key") {
+	if s := out.String(); !strings.Contains(s, "https://id.example.test/stepup/su_42") || !strings.Contains(s, "confirmation") || namesAFactor(s) {
 		t.Fatalf("prompt %q", s)
 	}
 }

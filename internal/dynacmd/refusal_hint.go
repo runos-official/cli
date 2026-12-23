@@ -23,10 +23,8 @@ const humanOnlyAPIKeyMessage = "Forbidden: API keys cannot perform this action"
 // routes send when an account's own policy requires a registered
 // security key and the caller holds none: 403, code authz.needs
 // (objective plan FPL403 ruling R7-8; operator addendum 169). That
-// policy is OPTIONAL and off by default, so this refusal is the only
-// thing that ever makes the CLI mention a security key: no CLI help
-// states the requirement. Review finding 1556: the repo's own
-// already-shipped decoders for this exact Roid refusal
+// policy is OPTIONAL and off by default, so no CLI help states the
+// requirement. Review finding 1556: the repo's own already-shipped decoders for this exact Roid refusal
 // (internal/roidapi/refusal.go:147,
 // internal/kubeaccess/refusal.go:108-117/token.go:117) all put the
 // discriminator in `requirement`, not `reason`; securityKeyRequired
