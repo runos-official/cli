@@ -41,6 +41,7 @@ func updateCLIComponent(cmd *cobra.Command, updater *update.Updater, checkOnly, 
 	} else if checkOnly {
 		result.CLI.UpdateAvailable = true
 		result.CLI.Message = "A CLI update is available."
+		fmt.Fprintf(progress, "Latest CLI version: %s\n", latestVersion)
 	} else {
 		if status := daemonStatus(cmd); status != nil {
 			fmt.Fprint(progress, vpnTunnelUpdateNotice(status.Running))
