@@ -51,7 +51,7 @@
 - A key command that the server refuses until a person confirms it now prints that refusal at once when the CLI uses an API key or an access token. Before, it asked for a confirmation in the browser and waited up to five minutes.
 - A list whose page is empty but names a next page now says that more pages exist. Before, it said `No items found`.
 - `runos deploy --dry-run` now lists an empty `secretFiles` list under what the request sets, as a clear, and not under the detected changes. The heading says that the request carries these fields, because they can also come from an env file or `--build-arg`. `--json` is unchanged.
-- When the server refuses the sign-in, the CLI and its MCP server now ask for a newer command list once in ten minutes. Before, every command and every MCP tool call asked again.
+- When the server refuses the sign-in, the CLI and its MCP server now ask for a newer command list once in ten minutes. A new sign-in asks at once. Before, every command and every MCP tool call asked again.
 - After a switch of the environment or the API address, the next command now uses the command list of that server. Before, the list of the other server stayed for up to an hour.
 - `runos deploy` now says what stays on the server when the archive cannot be made or uploaded: the deploy job, with the command that cancels it, and a new app, with the command that deletes it. The exit code is still 1.
 - `runos shell` and `runos vms ssh` now refuse a session address without encryption, unless it is on this machine, before they send the session pass.

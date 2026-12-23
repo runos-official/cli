@@ -174,6 +174,13 @@ func (l *Loader) Load() (*Manifest, error) {
 	return parseManifest(rawJSON)
 }
 
+// LoadAfterSignIn is Load for a sign-in that was just made. It always asks the server: the last
+// check can be the refusal of the expired sign-in, which is kept for a while (FCR 1390).
+func (l *Loader) LoadAfterSignIn() (*Manifest, error) {
+	_ = cache.NewManager(l.configDir).Delete(versionCheckCacheKey)
+	return l.Load()
+}
+
 // refusedSession reports whether the server answered err and refuses this credential.
 func refusedSession(err error) bool {
 	var status *StatusError

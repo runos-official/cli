@@ -381,7 +381,7 @@ func warmManifestCache(cfg *config.Config) {
 		return
 	}
 	loader := manifest.NewLoader(cfg.GetAPIURL(), configDir)
-	if _, err := loader.Load(); err != nil {
+	if _, err := loader.LoadAfterSignIn(); err != nil {
 		return
 	}
 	fmt.Println("Run 'runos --help' to see available commands.")
