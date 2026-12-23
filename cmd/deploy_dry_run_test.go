@@ -67,6 +67,7 @@ func runDeployInWorldWith(t *testing.T, w *stateWorld, yaml string, extra map[st
 	os.Unsetenv("RUNOS_SCOPED")
 	yamlPath := writeDeployFixture(t, yaml)
 	run := worldDeployRun{dir: filepath.Dir(yamlPath)}
+	w.dir = run.dir
 	for name, content := range extra {
 		if err := os.WriteFile(filepath.Join(run.dir, name), []byte(content), 0o600); err != nil {
 			t.Fatal(err)

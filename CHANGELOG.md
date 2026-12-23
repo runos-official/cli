@@ -28,6 +28,7 @@
 - The help of `runos login` now names `RUNOS_ACCOUNT_ID` as the way to address another account for one command. Before, it named a flag that the other commands do not have.
 - `runos update` now installs only an archive whose digest is in the RunOS registry, as the installer does. It installs nothing when the registry (`runoscdn.com`) does not answer or does not know the version yet. Before, it compared the archive only with a checksum file of the same GitHub release.
 - The refusal of an API URL no longer prints its path, because a path can hold a credential too.
+- `runos deploy` no longer writes over an env file that you change while the deploy waits at its question or prepares. It keeps your version and says so. The help now also says that an accepted deploy writes `runos.yaml` again, without its comments and in its own key order.
 
 ## v1.27.0
 
