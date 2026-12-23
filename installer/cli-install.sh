@@ -215,6 +215,18 @@ warn_attestation() {
     echo -e "${YELLOW}  (gh >= 2.49, then 'gh auth login'), then re-run this installer.${NC}" >&2
 }
 
+# True when gh gave the verdict "not valid". The shell matches the text itself. As a pipe into
+# `grep -q` this check failed open: grep stops at the match, the writer breaks when there is more to
+# write, and with pipefail that reads as "no verdict", so a failed signature became a warning.
+attestation_refused() {
+    local rest_of_line=$'[^\n]*' refused=1
+    local verdict="verifying with issuer|expected issuer|verification failed|failed to verify|does not match|signature${rest_of_line}(invalid|fail)"
+    shopt -s nocasematch
+    [[ "$1" =~ $verdict ]] && refused=0
+    shopt -u nocasematch
+    return "$refused"
+}
+
 if ! command -v gh >/dev/null 2>&1; then
     warn_attestation "the GitHub CLI ('gh') is not installed"
 elif ! gh attestation verify --help >/dev/null 2>&1; then
@@ -227,7 +239,7 @@ else
 
     if [ "$ATTEST_RC" -eq 0 ]; then
         echo -e "${GREEN}Verified build-provenance attestation signature (gh attestation verify).${NC}"
-    elif printf '%s' "$ATTEST_OUT" | grep -qiE 'verifying with issuer|expected issuer|verification failed|failed to verify|does not match|signature.*(invalid|fail)'; then
+    elif attestation_refused "$ATTEST_OUT"; then
         echo "$ATTEST_OUT" >&2
         abort "signature verification failed: the archive does not match a valid build-provenance attestation for the expected release workflow"
     else
