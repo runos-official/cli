@@ -22,6 +22,8 @@ func TestStatusExpiresLine(t *testing.T) {
 		{name: "a stored secret makes no claim about the server", method: authStoredKey,
 			expiresAt: known.Format(time.RFC3339), want: "not tracked locally", notWant: "Never"},
 		{name: "an env secret makes no claim about the server", method: authEnvKey, want: "not tracked locally"},
+		{name: "logout clears a stored secret", method: authStoredKey, want: "runos logout"},
+		{name: "logout does not clear an env secret", method: authEnvKey, want: "unset RUNOS_API_KEY", notWant: "logout"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := statusExpiresLine(tc.method, tc.expiresAt)

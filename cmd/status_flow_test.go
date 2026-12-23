@@ -302,3 +302,13 @@ func TestStatusTextPrintsTheSessionEndConductorReported(t *testing.T) {
 		t.Errorf("expected the Expires line to carry %q, got:\n%s", want, out)
 	}
 }
+
+// FCR 2567: RUNOS_API_KEY is not stored, and the saved sign-in time belongs to another credential.
+func TestStatusNamesTheEnvironmentAsTheCredentialSource(t *testing.T) {
+	writeStoredSecretConfig(t, profileConductor(t, http.StatusOK, `{}`, "").URL, "aaaaa")
+	t.Setenv("RUNOS_API_KEY", "env-secret")
+	out := statusText(t)
+	if !strings.Contains(out, "Signed in:  via RUNOS_API_KEY") || strings.Contains(out, "stored API credential") {
+		t.Errorf("the session block does not name the environment variable:\n%s", out)
+	}
+}

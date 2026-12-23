@@ -14,6 +14,9 @@ the line prints that end (FCR 1578). The header is absent when conductor applies
 then does the line say "Never".
 */
 func statusExpiresLine(method authMethod, sessionExpiresAt string) string {
+	if method == authEnvKey {
+		return "not tracked locally (the CLI does not verify the credential's validity; run 'unset RUNOS_API_KEY' to stop using it)"
+	}
 	if isSecretMethod(method) {
 		return "not tracked locally (the CLI does not verify a stored credential's validity; run 'runos logout' to clear it)"
 	}
