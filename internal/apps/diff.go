@@ -65,6 +65,10 @@ type SectionDiff struct {
 	//   "clusterDomainId (\"dom01\")"
 	//   "healthCheck (\"standard\")"
 	ServerOnlyFields []string `json:"serverOnlyFields,omitempty"`
+	// RemoveAllLists names the lists that the local yaml gives as empty, such as
+	// `secretFiles: []`, while the server has none. That is no difference, but
+	// a pull would lose the line, and with it the wish that the list stays empty.
+	RemoveAllLists []string `json:"-"`
 	// ServerOnlyKeys and LocalOnlyKeys are set only for a secretEnv
 	// section compared by key names (DiffReport.SecretValuesCompared
 	// false): sorted names, never values.
@@ -168,10 +172,12 @@ func (r *DiffReport) HasDrift() bool {
 //     content. Pure server-side additions (AdditiveOnly) are safe.
 //   - secret files / overrides: per-entry drift counts; local_missing
 //     entries are safe fresh-writes.
+//   - an empty list that means "remove all" counts, although the server has
+//     none now: the file that a pull writes does not have it (FCR 4073).
 //
 // A "true" here is the only thing that triggers pull's refusal.
 func (r *DiffReport) NeedsForceToOverwrite() bool {
-	if r.YAML.Status == StatusDrift && !r.YAML.AdditiveOnly {
+	if r.YAML.Status == StatusDrift && !r.YAML.AdditiveOnly || len(r.YAML.RemoveAllLists) > 0 {
 		return true
 	}
 	if r.SecretEnv.Status == StatusDrift && !r.SecretEnv.AdditiveOnly {
@@ -237,6 +243,7 @@ func (r *DiffReport) NeedsForceToDeploy() bool {
 // ComputeYAMLDiff marshals the expected server-state PulledApp and diffs it
 // against the bytes of localPath. Missing local file surfaces as
 // local_missing; identical bytes as in_sync; otherwise a unified diff.
+// A local line that means the same as no line is no difference (FCR 4073).
 // On drift, also classifies whether local is a strict subset of server
 // (purely additive changes incoming), used by pull to avoid the force
 // gate when nothing would be overwritten. When additive, lists the
@@ -260,8 +267,10 @@ func ComputeYAMLDiff(localPath string, serverState *PulledApp) (SectionDiff, err
 		return SectionDiff{}, err
 	}
 
+	local := withoutExplicitDefaults(localBytes, serverBytes, serverState)
+	localBytes = local.text
 	if bytes.Equal(localBytes, serverBytes) {
-		return SectionDiff{Status: StatusInSync, Path: localPath}, nil
+		return SectionDiff{Status: StatusInSync, Path: localPath, RemoveAllLists: local.removeAll}, nil
 	}
 
 	diff := SectionDiff{
@@ -269,7 +278,8 @@ func ComputeYAMLDiff(localPath string, serverState *PulledApp) (SectionDiff, err
 		Path:        localPath,
 		UnifiedDiff: unifiedDiff(localBytes, serverBytes, "local", "server"),
 	}
-	diff.AdditiveOnly = yamlIsSubset(localBytes, serverBytes)
+	diff.AdditiveOnly = local.additiveOnly
+	diff.RemoveAllLists = local.removeAll
 	diff.LocalIsSuperset = yamlIsSubset(serverBytes, localBytes)
 	// Always enumerate server-only fields when drift exists, regardless of
 	// which subset relation holds. The deploy gate uses this list to warn

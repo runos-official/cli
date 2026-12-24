@@ -117,9 +117,6 @@ func BuildDiffReportKeepingDomains(svc DiffSource, localApp *PulledApp, yamlPath
 	// exit-2 contract. The push paths already ignore these fields;
 	// the diff path must match.
 	yamlDiff = FilterRoundTripFromYAMLDiff(yamlDiff)
-	if yamlDiff.Status == StatusDrift && !yamlDiff.AdditiveOnly {
-		yamlDiff.AdditiveOnly = kept.additiveOnly(yamlPath, serverState)
-	}
 
 	// V3 fix: compute the env diff sections whenever EITHER side has
 	// content. The pre-fix gate (`len(serverVars) > 0`) ignored a local

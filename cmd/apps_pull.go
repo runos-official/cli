@@ -974,6 +974,9 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 		if !jsonOutput {
 			fmt.Printf("\n%s (%s) on cluster %s, local edits would be lost. Refusing to overwrite.\n", serverState.App, serverState.ID, cid)
 			printDiffReport(report)
+			for _, name := range yamlDiff.RemoveAllLists {
+				fmt.Printf("  %s: []  is only in your file. It removes all of them on each deploy, and the pulled file would not have it.\n", name)
+			}
 			fmt.Println()
 			fmt.Printf("Review:    runos apps diff --app-id %s --cid %s\n", serverState.ID, cid)
 			fmt.Printf("Overwrite: runos apps pull --app-id %s --cid %s --force\n", serverState.ID, cid)

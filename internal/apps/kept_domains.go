@@ -2,10 +2,7 @@ package apps
 
 import (
 	"fmt"
-	"os"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 
 	"github.com/runos-official/cli/internal/deploy"
 )
@@ -51,42 +48,6 @@ func (k KeptDomains) leaveOut(server *PulledApp) (stays []string) {
 		port.Domains = nil
 	}
 	return stays
-}
-
-// additiveOnly is SectionDiff.AdditiveOnly for the deploy gate, where an empty
-// list of domains and no list are the same when the server has no domain left
-// there. Otherwise the list would be a local edit, and with the zero defaults
-// that only the server has, each deploy of such a yaml would need --force.
-func (k KeptDomains) additiveOnly(yamlPath string, server *PulledApp) bool {
-	if k.Yaml == nil || !k.EmptyListToo || !k.ServerKeeps() {
-		return false
-	}
-	localBytes, err := os.ReadFile(yamlPath)
-	if err != nil {
-		return false
-	}
-	serverBytes, err := yaml.Marshal(server)
-	if err != nil {
-		return false
-	}
-	var localMap, serverMap map[string]any
-	if yaml.Unmarshal(localBytes, &localMap) != nil || yaml.Unmarshal(serverBytes, &serverMap) != nil {
-		return false
-	}
-	dropEmptyList(localMap, "domain")
-	ports, _ := localMap["servicePortMappings"].([]any)
-	for _, p := range ports {
-		if port, ok := p.(map[string]any); ok {
-			dropEmptyList(port, "domains")
-		}
-	}
-	return mapIsSubset(localMap, serverMap)
-}
-
-func dropEmptyList(m map[string]any, key string) {
-	if list, ok := m[key].([]any); ok && len(list) == 0 {
-		delete(m, key)
-	}
 }
 
 // stayingDomainsNotes names the domains that a deploy keeps.
