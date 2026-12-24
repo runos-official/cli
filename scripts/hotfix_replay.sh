@@ -142,6 +142,20 @@ run_release v1.0.3 hotfix/fix --dry-run && ok "the patch after failed tries is a
 refuses "a leading zero is refused" "next patch" v1.0.03 hotfix/fix --dry-run
 refuses "a number far away is refused" "next patch" v1.0.99999999999999999999 hotfix/fix --dry-run
 
+fixture c2l   # main holds a commit that no release took to production, and the hotfix is on top of it (FCR 3978)
+( cd "$F/seed" && git checkout --quiet main && echo later > later.txt ); commit_in "$F/seed" "work without a release"
+( cd "$F/seed" && git push --quiet origin main && git checkout --quiet -B hotfix/fix main && echo fix >> file.txt )
+M1="$(git -C "$F/seed" rev-parse main)"
+changelog "$F/seed" v1.0.1 v1.0.0; commit_in "$F/seed" "the fix"
+( cd "$F/seed" && git push --quiet --force origin hotfix/fix )
+H1="$(git -C "$F/seed" rev-parse HEAD)"; ( cd "$F/host" && git fetch --quiet origin && git checkout --quiet --detach "$H1" )
+refuses "the release step refuses a change on main that no release took, and names the file" "no release took to production: later.txt" v1.0.1 hotfix/fix --dry-run
+# The check step works on the clone that holds it.
+cp -R "$R/scripts" "$F/host/scripts" && echo /scripts/ >> "$F/host/.git/info/exclude"
+set +e; "$F/host/scripts/hotfix_check.sh" v1.0.1 hotfix/fix >"$F/out" 2>"$F/err"; rc=$?; set -e
+[[ "$rc" -ne 0 ]] && grep -q "no release took to production: later.txt" "$F/err" && ok "the check step refuses it too" || bad "the check step (exit $rc): $(tail -1 "$F/err")"
+refs_unmoved "a change that no release took"
+
 fixture c2d
 ( cd "$F/host" && git tag v1.0.1 "$H1" )
 refuses "a tag that exists locally is refused" "already exists" v1.0.1 hotfix/fix --dry-run

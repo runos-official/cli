@@ -75,7 +75,8 @@ hotfix_next_free() {
 # Refuses, with a plain message and a non-zero exit, when: the version is not a final; the tree is
 # dirty; a checked-out branch is not the reviewed ref; the tag already exists; main is not an
 # ancestor of HEAD, or HEAD is main itself; the version is not the next free patch of the version
-# main runs; HEAD's CHANGELOG has no section for the version; the reviewed ref on origin is not HEAD.
+# main runs; main holds a change after the tag of that version; HEAD's CHANGELOG has no section for the
+# version; the reviewed ref on origin is not HEAD.
 #
 # The version may arrive as 1.2.3 (Foreman's `${{ version }}`) or as v1.2.3. hotfix_tag turns either
 # into the tag spelling vX.Y.Z; anything else is refused by the pattern in hotfix_preflight.
@@ -124,6 +125,13 @@ hotfix_preflight() {
   next="$(hotfix_next_free "$running" "$version")"
   [[ "$version" == "$next" ]] \
     || hotfix_die "$version is not the next patch of the version $HOTFIX_PROD_BRANCH runs ($running); the next patch is $next"
+
+  # The review shows the hotfix only. A change that is on main without a release would go along unseen (FCR 3978).
+  local unreleased
+  unreleased="$(git -c core.quotepath=false diff --no-renames --name-only "refs/tags/$running" "$HOTFIX_MAIN_SHA")" \
+    || hotfix_die "cannot read what changed on $HOTFIX_PROD_BRANCH after $running"
+  [[ -z "$unreleased" ]] \
+    || hotfix_die "$HOTFIX_PROD_BRANCH holds changes that no release took to production: $(tr '\n' ' ' <<<"$unreleased")(after $running)"
 
   # The CHANGELOG is read from the commit that will be tagged, not from the working tree.
   # Read into a variable first: `git show | grep -q` makes git take a SIGPIPE on a long file, which
