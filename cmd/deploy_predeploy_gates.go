@@ -140,25 +140,17 @@ func comparableFqdn(fqdn string) string {
 //   - otherwise: warning prints, prompts y/N, anything other than
 //     y/yes aborts
 //
-// Best-effort fetch: a failure to read the names warns and
-// proceeds. Refusing the deploy because a read endpoint hiccupped
-// would be worse than the prior status quo (no warning at all).
+// When the names cannot be read, domainsUnread decides (FCR 4067).
 //
-// Returns nil to proceed; a non-nil error aborts the deploy (only
-// possible when the interactive prompt is reached and the user answers
-// no).
+// Returns nil to proceed; a non-nil error aborts the deploy: the names
+// could not be read, or the user answered no.
 func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, vcs, force, skipPrompt bool) error {
 	if c == nil || c.ID == "" {
 		return nil
 	}
 	serverDomains, err := src.appDomains(c.ID)
 	if err != nil {
-		// Finding 1435: a 401/403 here has the same "which flag fixes
-		// this" problem as the code-drift gate's fail-closed refusal,
-		// even though this gate itself is fail-open (a warning, not a
-		// hard stop) -- the credential still can't make this read.
-		fmt.Fprintf(os.Stderr, "Warning: domain-removal gate skipped (fetch failed: %v)\n", err)
-		return nil
+		return domainsUnread(src, c, vcs, force, err)
 	}
 	if len(serverDomains) == 0 {
 		return nil
@@ -232,4 +224,28 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, v
 		return fmt.Errorf("deploy cancelled to keep the custom domain(s); nothing changed")
 	}
 	return nil
+}
+
+// domainsUnread decides about a deploy when the CLI could not read which
+// custom domains the app has, so it can not name the ones that go. It refuses,
+// also in CI and with --yes: a short fault of the server must not turn a deploy
+// that has to ask into one that removes domains. Two deploys go on: one whose
+// yaml says nothing about domains, on a server that says that it keeps those,
+// and one with --force.
+func domainsUnread(src *deployStatePhase, c *deploy.DeployConfig, vcs, force bool, readErr error) error {
+	if !c.StatesDomains() && src.keepsUnstatedDomains(c.ID, vcs) {
+		return nil
+	}
+	if force {
+		fmt.Fprintf(os.Stderr, "Warning: domain-removal gate skipped (fetch failed: %v)\n", readErr)
+		fmt.Fprintln(os.Stderr, "--force was passed, proceeding with deploy. It may remove custom domains that are not named here.")
+		return nil
+	}
+	without := "this check and the drift checks"
+	if vcs {
+		without = "this check"
+	}
+	return fmt.Errorf("cannot read which custom domains the app has: %w\n"+
+		"This deploy may remove some of them, so it stopped; nothing changed.\n"+
+		"Run it again when the read works. --force deploys without %s; --yes does not", readErr, without)
 }

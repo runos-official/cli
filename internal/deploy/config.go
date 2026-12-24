@@ -757,6 +757,17 @@ func (c *DeployConfig) SaysNothingAboutDomain(port int) bool {
 	return unsaid || !stated
 }
 
+// StatesDomains reports whether the yaml has a domain list, also an empty one,
+// for the whole app or for at least one port.
+func (c *DeployConfig) StatesDomains() bool {
+	for _, m := range c.ServicePortMappings {
+		if m.Domains != nil {
+			return true
+		}
+	}
+	return c.Domain != nil
+}
+
 // NoDomainsAt reports how the yaml leaves a port that it has without a
 // domain: it says nothing about them (unsaid), or it gives an empty list, at
 // the port or for the whole app (empty). Both are false for a port with a list

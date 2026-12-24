@@ -96,10 +96,10 @@ func preDeployDriftCheck(src *deployStatePhase, c *deploy.DeployConfig, aid, cid
 			fmt.Fprintln(os.Stderr, "     prepare step to surface its own 404; doesn't re-create the app).")
 			return fmt.Errorf("app deleted server-side; clear `id:` from yaml or pass --force")
 		}
-		// Finding 1447: same fail-open shape as the domain-removal
-		// gate's warning (cmd/deploy.go), so it gets the same hint.
+		// Finding 1447: this gate fails open. preDeployDomainRemovalGate
+		// does not: it refuses when the domains cannot be read (FCR 4067).
 		fmt.Fprintf(os.Stderr, "Warning: pre-deploy drift check failed: %v\n", err)
-		fmt.Fprintf(os.Stderr, "Proceeding with deploy. Run 'runos apps diff %s' manually to verify.\n", configPath)
+		fmt.Fprintf(os.Stderr, "The drift check was skipped. Run 'runos apps diff %s' to compare.\n", configPath)
 		return nil
 	}
 	// I4-B: deploy gate output flows into CI logs by default; redact

@@ -74,6 +74,17 @@ func TestVCSDeployWarnsOnAServerWithoutDeployState(t *testing.T) {
 // ends with body, and returns stderr.
 func runVCSYamlDeploy(t *testing.T, w *stateWorld, body string) string {
 	t.Helper()
+	stderr, err := tryVCSYamlDeploy(t, w, body, map[string]string{"yes": "true"})
+	if err != nil {
+		t.Fatalf("deploy failed: %v\n%s", err, stderr)
+	}
+	return stderr
+}
+
+// tryVCSYamlDeploy is runVCSYamlDeploy with the flags of the caller, for a
+// deploy that may be refused.
+func tryVCSYamlDeploy(t *testing.T, w *stateWorld, body string, flags map[string]string) (string, error) {
+	t.Helper()
 	w.app["deployType"] = "vcs"
 	srv := w.serve()
 	setupDeployTestEnv(t, srv.URL)
@@ -83,7 +94,11 @@ func runVCSYamlDeploy(t *testing.T, w *stateWorld, body string) string {
 		t.Fatal(err)
 	}
 	c := newDeployTestCmd()
-	for k, v := range map[string]string{"config": path, "sha": strings.Repeat("a", 40), "yes": "true"} {
+	all := map[string]string{"config": path, "sha": strings.Repeat("a", 40)}
+	for k, v := range flags {
+		all[k] = v
+	}
+	for k, v := range all {
 		if err := c.Flags().Set(k, v); err != nil {
 			t.Fatalf("set --%s: %v", k, err)
 		}
@@ -92,10 +107,7 @@ func runVCSYamlDeploy(t *testing.T, w *stateWorld, body string) string {
 	stderr := captureStderr(t, func() {
 		captureStdout(t, func() { runErr = runDeploy(c, nil) })
 	})
-	if runErr != nil {
-		t.Fatalf("deploy failed: %v\n%s", runErr, stderr)
-	}
-	return stderr
+	return stderr, runErr
 }
 
 // namedUnder returns the names listed right after the line that starts

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/deploy"
@@ -76,6 +77,9 @@ type stateWorld struct {
 	// deploy-state; 0 serves the body.
 	status      map[string]int
 	stateStatus int
+	// stateFaults is how many deploy-state reads answer 500 before the
+	// server answers again.
+	stateFaults int
 
 	// progress is the status of each GET /jobs/job-1/deployment-progress
 	// read in order; the last entry repeats. Empty answers 404, as for a
@@ -109,6 +113,9 @@ type stateWorld struct {
 // custom domain, a public endpoint and two archives. Another app's
 // domain sits in the same account.
 func newStateWorld(t *testing.T) *stateWorld {
+	waits := stateReadWaits
+	stateReadWaits = []time.Duration{0, 0}
+	t.Cleanup(func() { stateReadWaits = waits })
 	return &stateWorld{
 		t: t,
 		app: map[string]any{
@@ -255,6 +262,17 @@ func (w *stateWorld) nextProgressStatus() (int, bool) {
 	return w.progress[i], i == len(w.progress)-1
 }
 
+// nextStateStatus returns the status of the next deploy-state read.
+func (w *stateWorld) nextStateStatus() int {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stateFaults > 0 {
+		w.stateFaults--
+		return http.StatusInternalServerError
+	}
+	return w.stateStatus
+}
+
 // order returns the route kinds in the order the fake saw them.
 func (w *stateWorld) order() []string {
 	w.mu.Lock()
@@ -300,7 +318,7 @@ func (w *stateWorld) serve() *httptest.Server {
 		status := w.status[kind]
 		switch kind {
 		case routeDeployState:
-			status = w.stateStatus
+			status = w.nextStateStatus()
 		case routeProgress:
 			var last bool
 			status, last = w.nextProgressStatus()

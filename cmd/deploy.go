@@ -64,7 +64,7 @@ func init() {
 	deployCmd.Flags().StringP("cid", "", "", "cluster ID (overrides default)")
 	deployCmd.Flags().BoolP("follow", "f", false, "follow job progress until completion; without it, deploy prints the job ID and exits 0 the moment the conductor accepts the request")
 	deployCmd.Flags().BoolP("json", "j", false, "output response as JSON")
-	deployCmd.Flags().Bool("force", false, "deploy even when local diverges from the server (skips the pre-deploy drift gate)")
+	deployCmd.Flags().Bool("force", false, "deploy even when local diverges from the server (skips the pre-deploy drift gate), or when the CLI cannot read which custom domains the deploy may remove")
 	deployCmd.Flags().BoolP("yes", "y", false, "skip the deploy confirmation prompt (auto-skipped when stdin is not a terminal, e.g. CI)")
 	// VCS-only flags. --app targets a VCS app without needing runos.yaml on
 	// disk (CI mode); --sha pins the commit to deploy (defaults to HEAD when
@@ -402,16 +402,15 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// directory's last pull (or last deploy) and now? If so, refuse so
 	// the user can pull-and-rebase before overwriting upstream code.
 	if err := preDeployCodeDriftCheck(preDeploy, cid, configPath, force, jsonOutput); err != nil {
-		cmd.SilenceUsage = true
-		cmd.SilenceErrors = true
-		return err
+		return err // printed: after a failed read nothing else says why the deploy stopped
 	}
 	// Domain-removal gate (I2-4e): if the local yaml drops a `domain:`
 	// or `servicePortMappings[].domains[].fqdn` that the server still
 	// has attached to this app, conductor's reconciler will silently
 	// remove the mapping (along with any provider-managed DNS record).
 	// Prompt the user before proceeding. Auto-skipped when stdin is
-	// not a terminal (CI), --yes is set, or --force is set. A dry run
+	// not a terminal (CI), --yes is set, or --force is set. Without
+	// --force it refuses when the domains cannot be read. A dry run
 	// shows no prompt: the server's change list names a domain removal.
 	if !flagDryRun {
 		if err := preDeployDomainRemovalGate(preDeploy, deployConfig, false, force, flagYes); err != nil {

@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"time"
 
 	"github.com/runos-official/cli/internal/apps"
 	"github.com/runos-official/cli/internal/deploy"
@@ -17,8 +18,9 @@ import (
 // A 404 on deploy-state means the server predates the route (or the app
 // is gone). The reader then uses the per-reader routes for the rest of
 // the process and says so once on stderr. Every other refusal or
-// failure is final: the caller's gate gets the error and applies its
-// own rule, and no per-reader route is tried.
+// failure is final, after readAgain gave a short fault the time to pass:
+// the caller's gate gets the error and applies its own rule, and no
+// per-reader route is tried.
 type deployStateReader struct {
 	deploySvc *deploy.Service
 	// appsSvc serves the 404 fallback of the drift report's reads, which
@@ -67,6 +69,34 @@ type deployStatePhase struct {
 	secrets map[string]secretAnswer
 }
 
+// stateReadWaits are the pauses before the second and the third try of a read
+// that failed. No new try starts later than stateReadPatience after the first
+// one, so a server that does not answer costs one timeout and not three.
+var (
+	stateReadWaits    = []time.Duration{time.Second, 2 * time.Second}
+	stateReadPatience = 15 * time.Second
+)
+
+// readAgain makes a read, and makes it again after a fault that can pass: no
+// answer, a 5xx or a 429. Every other status is the server's answer.
+func readAgain[T any](read func() (T, error)) (T, error) {
+	start := time.Now()
+	v, err := read()
+	for _, wait := range stateReadWaits {
+		if err == nil || !canPass(err) || time.Since(start) > stateReadPatience {
+			break
+		}
+		time.Sleep(wait)
+		v, err = read()
+	}
+	return v, err
+}
+
+func canPass(err error) bool {
+	status, answered := apiErrorStatusCode(err)
+	return !answered || status >= http.StatusInternalServerError || status == http.StatusTooManyRequests
+}
+
 // load returns the phase's deploy-state answer for appID. It returns
 // (nil, nil) when the reader uses the per-reader routes.
 func (p *deployStatePhase) load(appID string) (*deploy.DeployState, error) {
@@ -76,7 +106,7 @@ func (p *deployStatePhase) load(appID string) (*deploy.DeployState, error) {
 	if a, ok := p.states[appID]; ok {
 		return a.st, a.err
 	}
-	st, err := p.r.deploySvc.GetDeployState(appID)
+	st, err := readAgain(func() (*deploy.DeployState, error) { return p.r.deploySvc.GetDeployState(appID) })
 	if err != nil && isAPINotFound(err) {
 		p.r.notFound = err
 		fmt.Fprintf(os.Stderr, "Note: the deploy-state read answered 404 for app %s (a server without the route, or no such app yet); using the separate reads.\n", appID)
@@ -189,7 +219,7 @@ func (p *deployStatePhase) networkAccess(appID string) ([]deploy.NetworkAccess, 
 // account-wide list and filters it; that list gives no port.
 func (p *deployStatePhase) appDomains(appID string) ([]deploy.StateDomain, error) {
 	return fromPhase(p, appID, func(id string) ([]deploy.StateDomain, error) {
-		fqdns, err := p.r.deploySvc.GetAppCustomDomains(id)
+		fqdns, err := readAgain(func() ([]string, error) { return p.r.deploySvc.GetAppCustomDomains(id) })
 		var domains []deploy.StateDomain
 		for _, fqdn := range fqdns {
 			domains = append(domains, deploy.StateDomain{Fqdn: fqdn})

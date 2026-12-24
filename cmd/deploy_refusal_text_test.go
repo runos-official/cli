@@ -19,8 +19,8 @@ const refusalSiteAppID = "ab123"
 // manifest (so their gates actually run instead of skipping as fresh).
 const pulledAppYAML = "app: demo\nid: " + refusalSiteAppID + "\ncid: k1\naid: acc1\ndeployType: cli\nport: 3000\n"
 
-// refusalSiteServer answers status to exactly failPath and 404 to
-// everything else. deploy-state answers 404 too unless it is failPath,
+// refusalSiteServer answers status to exactly failPath, an empty list of
+// custom domains, and 404 to everything else. deploy-state answers 404 too unless it is failPath,
 // so each pre-deploy read takes its own route and only the one site
 // under test is refused.
 func refusalSiteServer(t *testing.T, failPath string, status int) *httptest.Server {
@@ -30,6 +30,10 @@ func refusalSiteServer(t *testing.T, failPath string, status int) *httptest.Serv
 		if r.URL.Path == failPath {
 			w.WriteHeader(status)
 			w.Write([]byte(`{"error":"refused"}`))
+			return
+		}
+		if r.URL.Path == "/acc1/domains" {
+			w.Write([]byte(`{"domains":[]}`))
 			return
 		}
 		http.NotFound(w, r)

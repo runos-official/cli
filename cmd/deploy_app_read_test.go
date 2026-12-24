@@ -70,6 +70,8 @@ func TestRunDeploy_DeployTypeInferenceToleratesLookupFailure(t *testing.T) {
 			w.Write([]byte(`{"jobId":"job-1","appId":"` + appID + `","uploadUrl":"/upload","token":"t","expiresAt":"2099-01-01T00:00:00Z"}`))
 		case r.URL.Path == "/upload":
 			w.WriteHeader(http.StatusOK)
+		case r.URL.Path == "/acc1/domains":
+			w.Write([]byte(`{"domains":[]}`))
 		default:
 			http.NotFound(w, r)
 		}
