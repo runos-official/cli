@@ -108,9 +108,9 @@ func authenticateAndSwitchAccount(cmd *cobra.Command, requestedAccountID string)
 		return switchErr
 	}
 
-	// As `runos login` does: the API gives the code and the Console confirms it, so they must belong
-	// to one environment (FCR 3704).
-	if mm := config.CheckEnvironmentConsistency(cfg, config.ConsistencyLocal); mm != nil {
+	// The API gives the code and the Console confirms it, so they must belong to one environment
+	// (FCR 3704). This sign-in does not use the issuer, so the issuer cases of `runos login` stay out.
+	if mm := config.CheckAPIAndConsoleAgree(cfg); mm != nil {
 		return mm
 	}
 	session, err := authenticateInBrowser(cfg, progress)

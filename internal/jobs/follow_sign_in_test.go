@@ -3,12 +3,16 @@ package jobs
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/runos-official/cli/internal/auth"
 )
 
 const longJobID = "55555555-5555-4555-8555-555555555555"
@@ -97,10 +101,14 @@ func TestAFollowWhoseSignInEndedSaysThatTheJobGoesOn(t *testing.T) {
 			if err == nil {
 				t.Fatal("a follow that did not see the end must not succeed")
 			}
-			for _, want := range []string{"sign-in", "job goes on", "runos login", "runos jobs show " + longJobID} {
+			// The variable wins over a saved sign-in, so 'runos login' alone changes nothing here.
+			for _, want := range []string{"RUNOS_API_KEY", "job goes on", "runos jobs show " + longJobID} {
 				if !strings.Contains(err.Error(), want) {
 					t.Errorf("the message lacks %q: %v", want, err)
 				}
+			}
+			if strings.Contains(err.Error(), "runos login") {
+				t.Errorf("the message sends the reader to a sign-in that the variable overrides: %v", err)
 			}
 			if strings.Contains(err.Error(), "{") {
 				t.Errorf("the message holds the raw answer: %v", err)
@@ -119,5 +127,65 @@ func TestARefusedFirstReadKeepsItsOwnMessage(t *testing.T) {
 				t.Fatalf("err = %v", err)
 			}
 		})
+	}
+}
+
+func TestTheEndOfAFollowNamesWhatStoppedTheRenewal(t *testing.T) {
+	for name, tc := range map[string]struct {
+		cause        error
+		want, absent string
+	}{
+		"refused":    {fmt.Errorf("%w: INVALID_REFRESH_TOKEN", auth.ErrCredentialRefused), "no longer accepted", "could not be renewed"},
+		"no network": {fmt.Errorf("%w: no route", auth.ErrNetworkUnreachable), "could not be renewed", "no longer accepted"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			svc := signedInService(t, longJobServer(t, 4).URL)
+			t.Setenv("RUNOS_API_KEY", "")
+			svc.renew = func() (string, error) { return "", tc.cause }
+			err := follows["general"](svc, &bytes.Buffer{})
+			if !errors.Is(err, tc.cause) {
+				t.Fatalf("err = %v, want the cause in it", err)
+			}
+			for _, want := range []string{tc.want, tc.cause.Error(), "job goes on", "runos jobs show " + longJobID} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("the message lacks %q: %v", want, err)
+				}
+			}
+			if strings.Contains(err.Error(), tc.absent) {
+				t.Errorf("the message says %q: %v", tc.absent, err)
+			}
+		})
+	}
+}
+
+// One 401 gives one renewal and one more request. A renewed token that is refused too ends the
+// renewals, so a caller that goes on reading does not ask for a new token each second.
+func TestOne401GivesOneRenewalAndOneMoreRequest(t *testing.T) {
+	var requests atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		if requests.Add(1) > 1 {
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+	}))
+	t.Cleanup(server.Close)
+	svc := signedInService(t, server.URL)
+	renewals := 0
+	svc.renew = func() (string, error) { renewals++; return "second", nil }
+
+	if _, _, err := svc.get(longJobID, server.URL, 100); err != nil {
+		t.Fatal(err)
+	}
+	var ended *SignInEndedError
+	if _, _, err := svc.get(longJobID, server.URL, 100); !errors.As(err, &ended) {
+		t.Fatalf("err = %v", err)
+	}
+	if renewals != 1 || requests.Load() != 3 {
+		t.Errorf("%d renewals and %d requests, want 1 and 3", renewals, requests.Load())
+	}
+	if _, _, err := svc.get(longJobID, server.URL, 100); !errors.As(err, &ended) {
+		t.Fatalf("err = %v", err)
+	}
+	if renewals != 1 || requests.Load() != 4 {
+		t.Errorf("after the refusal: %d renewals and %d requests, want 1 and 4", renewals, requests.Load())
 	}
 }

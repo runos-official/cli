@@ -89,7 +89,7 @@ func newMismatch(c MismatchCase, summary, fix string, pairs ...string) *Environm
 }
 
 const (
-	stopsBefore       = "runos login stops before it asks any server to approve a sign-in"
+	stopsBefore       = "the sign-in stops before it asks any server for an approval"
 	fixIssuerFirebase = "runos config set auth-issuer firebase"
 	fixIssuerURL      = "runos config set auth-issuer <issuer-url>"
 )
@@ -195,6 +195,15 @@ func checkIssuerEnvironment(issuer string, api, console effectiveURL) *Environme
 		fmt.Sprintf("The sign-in issuer belongs to another environment than the URLs of this profile; %s.", stopsBefore),
 		fixOptions(options...),
 		pairs...)
+}
+
+// CheckAPIAndConsoleAgree is case d alone, for a sign-in that uses the API and the Console and not
+// the issuer: the browser sign-in of `runos account switch` and `runos account add`.
+func CheckAPIAndConsoleAgree(c *Config) *EnvironmentMismatch {
+	if c == nil {
+		return nil
+	}
+	return checkURLsAgree(effectiveURLs(c))
 }
 
 // checkURLsAgree is case d.
