@@ -7,6 +7,7 @@ import (
 	"os"
 
 	"github.com/runos-official/cli/internal/apps"
+	"github.com/runos-official/cli/internal/deploy"
 )
 
 // preDeployDriftCheck refuses to deploy when the local yaml has diverged
@@ -26,7 +27,12 @@ import (
 //
 // src is the server state: runos deploy passes its pre-deploy
 // deploy-state phase (story 490).
-func preDeployDriftCheck(src apps.DiffSource, aid, cid, configPath string, force, hasLegacy, jsonOutput bool) error {
+//
+// c is the loaded yaml. When the server keeps the custom domains that it says
+// nothing about, they are not drift, and the domains that an empty list removes
+// are left to preDeployDomainRemovalGate, which names them and asks (FCR 4036).
+// This gate runs for an upload only. A nil c reports every such domain as drift.
+func preDeployDriftCheck(src *deployStatePhase, c *deploy.DeployConfig, aid, cid, configPath string, force, hasLegacy, jsonOutput bool) error {
 	// Issue 86: under --json, redirect os.Stdout to os.Stderr so the
 	// drift refusal report (header + reconcile hints + printDiffReport)
 	// doesn't pollute the JSON stdout contract. The JSON error envelope
@@ -64,7 +70,11 @@ func preDeployDriftCheck(src apps.DiffSource, aid, cid, configPath string, force
 		return fmt.Errorf("pre-deploy gate: %w", err)
 	}
 
-	report, err := apps.BuildDiffReport(src, localApp, configPath, aid, cid)
+	report, err := apps.BuildDiffReportKeepingDomains(src, localApp, configPath, aid, cid, apps.KeptDomains{
+		Yaml:         c,
+		ServerKeeps:  func() bool { return src.keepsUnstatedDomains(localApp.ID, false) },
+		EmptyListToo: true,
+	})
 	if err != nil {
 		// I14-B: a 404 from the drift gate's `GET /apps/:id` means the
 		// app id in the local yaml no longer exists server-side (most

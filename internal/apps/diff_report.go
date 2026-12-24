@@ -47,6 +47,12 @@ func serverSecretEnvField(serverState *PulledApp, read deploy.SecretEnvRead, val
 // confirming id/cid/aid are populated. Returns errors for context
 // mismatches and HTTP/parse failures.
 func BuildDiffReport(svc DiffSource, localApp *PulledApp, yamlPath, expectedAID, expectedCID string) (*DiffReport, error) {
+	return BuildDiffReportKeepingDomains(svc, localApp, yamlPath, expectedAID, expectedCID, KeptDomains{})
+}
+
+// BuildDiffReportKeepingDomains is BuildDiffReport that does not report the
+// custom domains of kept as drift.
+func BuildDiffReportKeepingDomains(svc DiffSource, localApp *PulledApp, yamlPath, expectedAID, expectedCID string, kept KeptDomains) (*DiffReport, error) {
 	if localApp.AID != expectedAID {
 		return nil, fmt.Errorf("yaml is for account %q but you're logged in as %q", localApp.AID, expectedAID)
 	}
@@ -99,6 +105,7 @@ func BuildDiffReport(svc DiffSource, localApp *PulledApp, yamlPath, expectedAID,
 	// against the canonical default (I3-B).
 	MergeUserEnvPaths(serverState, localApp)
 	alignOmittedPortDefaults(serverState, localApp)
+	stays := kept.leaveOut(serverState)
 
 	yamlDir := filepath.Dir(yamlPath)
 	yamlDiff, err := ComputeYAMLDiff(yamlPath, serverState)
@@ -110,6 +117,9 @@ func BuildDiffReport(svc DiffSource, localApp *PulledApp, yamlPath, expectedAID,
 	// exit-2 contract. The push paths already ignore these fields;
 	// the diff path must match.
 	yamlDiff = FilterRoundTripFromYAMLDiff(yamlDiff)
+	if yamlDiff.Status == StatusDrift && !yamlDiff.AdditiveOnly {
+		yamlDiff.AdditiveOnly = kept.additiveOnly(yamlPath, serverState)
+	}
 
 	// V3 fix: compute the env diff sections whenever EITHER side has
 	// content. The pre-fix gate (`len(serverVars) > 0`) ignored a local
@@ -204,7 +214,7 @@ func BuildDiffReport(svc DiffSource, localApp *PulledApp, yamlPath, expectedAID,
 		CID:                  localApp.CID,
 		AppID:                serverState.ID,
 		AppName:              serverState.App,
-		Notes:                buildClassFlapNotes(localApp, raw),
+		Notes:                append(buildClassFlapNotes(localApp, raw), stayingDomainsNotes(stays)...),
 		YAML:                 yamlDiff,
 		SecretEnv:            secretEnvDiff,
 		Env:                  envDiff,

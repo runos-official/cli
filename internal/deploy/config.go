@@ -757,6 +757,25 @@ func (c *DeployConfig) SaysNothingAboutDomain(port int) bool {
 	return unsaid || !stated
 }
 
+// NoDomainsAt reports how the yaml leaves a port that it has without a
+// domain: it says nothing about them (unsaid), or it gives an empty list, at
+// the port or for the whole app (empty). Both are false for a port with a list
+// of names, and for a port that the yaml does not have.
+func (c *DeployConfig) NoDomainsAt(port int) (unsaid, empty bool) {
+	for _, m := range c.ServicePortMappings {
+		switch {
+		case m.Port != port:
+			continue
+		case m.Domains != nil:
+			return false, len(m.Domains) == 0
+		case c.Domain != nil:
+			return false, len(c.Domain) == 0
+		}
+		return true, false
+	}
+	return false, false
+}
+
 // HasLegacyFields reports whether the loaded config uses any of the
 // top-level shorthand fields that conflict with servicePortMappings on
 // the server side:

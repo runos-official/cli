@@ -389,7 +389,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// The three pre-deploy gates below and the pre-deploy sync run for
 	// every credential: since story 490 they read deploy-state, which
 	// the deploy action authorises (story 491).
-	if err := preDeployDriftCheck(preDeploy, cfg.AccountID, cid, configPath, force, hasLegacy, jsonOutput); err != nil {
+	if err := preDeployDriftCheck(preDeploy, deployConfig, cfg.AccountID, cid, configPath, force, hasLegacy, jsonOutput); err != nil {
 		// We've already printed the diff + reconcile/migrate hints to
 		// stdout (or stderr under --json). Cobra's default behaviour is
 		// to dump command usage on any returned error, which here is

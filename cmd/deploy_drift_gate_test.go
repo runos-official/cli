@@ -44,7 +44,7 @@ func TestPreDeployDriftCheck_SkipsWhenYamlMissingIdCidAid(t *testing.T) {
 	}
 
 	cfg := &config.Config{AccountID: "acc-1"}
-	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, false, false, false); err != nil {
+	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, false, false, false); err != nil {
 		t.Errorf("expected nil (gate skipped on fresh deploy yaml), got: %v", err)
 	}
 }
@@ -58,7 +58,7 @@ func TestPreDeployDriftCheck_SkipsWhenYamlUnparseable(t *testing.T) {
 	}
 
 	cfg := &config.Config{AccountID: "acc-1"}
-	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, false, false, false); err != nil {
+	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, false, false, false); err != nil {
 		t.Errorf("expected nil (gate skipped on unparseable yaml), got: %v", err)
 	}
 }
@@ -76,7 +76,7 @@ func TestPreDeployDriftCheck_NoDriftReturnsNil(t *testing.T) {
 	t.Setenv("RUNOS_API_URL", srv.URL)
 
 	cfg := &config.Config{AccountID: "acc-1", ConductorURL: srv.URL}
-	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, false, false, false); err != nil {
+	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, false, false, false); err != nil {
 		t.Errorf("expected nil for in-sync state, got: %v", err)
 	}
 }
@@ -98,7 +98,7 @@ func TestPreDeployDriftCheck_RefusesOnDrift(t *testing.T) {
 	t.Setenv("RUNOS_API_URL", srv.URL)
 
 	cfg := &config.Config{AccountID: "acc-1", ConductorURL: srv.URL}
-	err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, false, false, false)
+	err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, false, false, false)
 	if err == nil {
 		t.Fatal("expected drift refusal")
 	}
@@ -137,7 +137,7 @@ func TestPreDeployDriftCheck_JsonMode_KeepsStdoutClean(t *testing.T) {
 	t.Cleanup(func() { os.Stdout = origStdout })
 
 	cfg := &config.Config{AccountID: "acc-1", ConductorURL: srv.URL}
-	err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, false, false, true /* jsonOutput */)
+	err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, false, false, true /* jsonOutput */)
 	w.Close()
 	if err == nil {
 		t.Fatal("expected drift refusal")
@@ -181,7 +181,7 @@ func TestPreDeployDriftCheck_LocalSupersetPassesThrough(t *testing.T) {
 	t.Setenv("RUNOS_API_URL", srv.URL)
 
 	cfg := &config.Config{AccountID: "acc-1", ConductorURL: srv.URL}
-	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, false, false, false); err != nil {
+	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, false, false, false); err != nil {
 		t.Errorf("expected nil (local-superset is the user's intended push), got: %v", err)
 	}
 }
@@ -208,7 +208,7 @@ func TestPreDeployDriftCheck_ForceServerOnly_PreserveOnly(t *testing.T) {
 
 	stderr := captureStderr(t, func() {
 		cfg := &config.Config{AccountID: "acc-1", ConductorURL: srv.URL}
-		if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, true, false, false); err != nil {
+		if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, true, false, false); err != nil {
 			t.Errorf("expected nil with --force, got: %v", err)
 		}
 	})
@@ -251,7 +251,7 @@ func TestPreDeployDriftCheck_ForceServerOnly_ClearFieldFires(t *testing.T) {
 
 	stderr := captureStderr(t, func() {
 		cfg := &config.Config{AccountID: "acc-1", ConductorURL: srv.URL}
-		if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, true, false, false); err != nil {
+		if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, true, false, false); err != nil {
 			t.Errorf("expected nil with --force, got: %v", err)
 		}
 	})
@@ -316,7 +316,7 @@ func TestPreDeployDriftCheck_LegacyEmitsMigrationHint(t *testing.T) {
 	// refusal output when hasLegacy is true.
 	out := captureStdout(t, func() {
 		cfg := &config.Config{AccountID: "acc-1", ConductorURL: srv.URL}
-		if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, false, true, false); err == nil {
+		if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, false, true, false); err == nil {
 			t.Error("expected gate to refuse on drift, got nil")
 		}
 	})
@@ -362,7 +362,7 @@ func TestPreDeployDriftCheck_NonLegacyKeepsStandardOutput(t *testing.T) {
 
 	out := captureStdout(t, func() {
 		cfg := &config.Config{AccountID: "acc-1", ConductorURL: srv.URL}
-		_ = preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, false, false, false)
+		_ = preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, false, false, false)
 	})
 
 	// Standard refusal: no migration messaging.
@@ -421,7 +421,7 @@ func TestPreDeployDriftCheck_ForceBypassesGate(t *testing.T) {
 	t.Setenv("RUNOS_API_URL", srv.URL)
 
 	cfg := &config.Config{AccountID: "acc-1", ConductorURL: srv.URL}
-	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, true, false, false); err != nil {
+	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, true, false, false); err != nil {
 		t.Errorf("expected nil with --force despite drift; got: %v", err)
 	}
 }
@@ -444,7 +444,7 @@ func TestPreDeployDriftCheck_FetchFailureWarnsButProceeds(t *testing.T) {
 	cfg := &config.Config{AccountID: "acc-1", ConductorURL: srv.URL}
 	// Even though fetch fails, the gate should not block, the deploy
 	// will fail loudly later if the API is genuinely unreachable.
-	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), cfg.AccountID, "k1", yamlPath, false, false, false); err != nil {
+	if err := preDeployDriftCheck(testConfigPhase(cfg, "tok", "k1"), nil, cfg.AccountID, "k1", yamlPath, false, false, false); err != nil {
 		t.Errorf("expected nil (warn-and-proceed on fetch failure), got: %v", err)
 	}
 }

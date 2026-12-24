@@ -8,6 +8,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/runos-official/cli/internal/apps"
+	"github.com/runos-official/cli/internal/deploy"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -25,7 +26,9 @@ Exit codes (CI-gate friendly):
       env names (DATABASE_URL, REDIS_*) are filtered before the env
       comparison, comment-only env edits are not drift, etc., so a
       report that visibly differs from a naive yaml-bytes diff but
-      has no actionable user-side delta exits 0.
+      has no actionable user-side delta exits 0. Custom domains that
+      runos.yaml does not mention and that a deploy keeps are named in
+      a note.
   1 = the diff itself errored (auth failure, network, parse problem)
   2 = drift the user should reconcile or push: yaml field values
       disagree, server has user-set fields local doesn't have, env
@@ -108,7 +111,8 @@ func runAppsDiff(cmd *cobra.Command, args []string) error {
 
 	svc := ctx.svc
 
-	report, err := apps.BuildDiffReport(svc, localApp, yamlPath, ctx.cfg.AccountID, ctx.cid)
+	stateSvc := deploy.NewService(ctx.cfg.GetAPIURL(), ctx.token, ctx.cid, ctx.cfg.AccountID)
+	report, err := buildAppsDiff(svc, stateSvc, localApp, yamlPath)
 	if err != nil {
 		return errReturn(err)
 	}
@@ -175,6 +179,32 @@ func runAppsDiff(cmd *cobra.Command, args []string) error {
 		os.Exit(2)
 	}
 	return nil
+}
+
+// buildAppsDiff is the report of apps diff. It must not contradict the deploy:
+// custom domains that runos.yaml says nothing about, and that the server keeps,
+// are named in a note and are not drift (FCR 4036). An empty list stays drift,
+// because a deploy removes those domains. When the server does not say that it
+// keeps them, or the credential may not ask, they are drift, as before.
+func buildAppsDiff(svc apps.DiffSource, stateSvc *deploy.Service, localApp *apps.PulledApp, yamlPath string) (*apps.DiffReport, error) {
+	kept := apps.KeptDomains{ServerKeeps: func() bool {
+		state, err := stateSvc.GetDeployState(localApp.ID)
+		if isAPINotFound(err) {
+			return false // a server from before deploy-state
+		}
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "Note: could not read whether this server keeps the custom domains that runos.yaml does not mention (%v); they are shown as drift.\n", err)
+			return false
+		}
+		if localApp.DeployType == "vcs" {
+			return state.Capabilities.DomainsPreserved
+		}
+		return state.Capabilities.DomainsPreservedOnUpload
+	}}
+	if c, err := deploy.LoadConfig(yamlPath); err == nil {
+		kept.Yaml = c
+	}
+	return apps.BuildDiffReportKeepingDomains(svc, localApp, yamlPath, stateSvc.AID(), stateSvc.CID(), kept)
 }
 
 // shouldAutoRedact returns true when secret values in the diff
