@@ -22,7 +22,7 @@ func (e *SignInEndedError) Error() string {
 	case auth.UsingAPIKey():
 		// The variable wins over a saved sign-in, so 'runos login' would change nothing.
 		what, first = "the credential in "+auth.APIKeyEnvVar+" is no longer accepted", "Set "+auth.APIKeyEnvVar+" to a valid credential, then run "
-	case e.Cause != nil && !errors.Is(e.Cause, auth.ErrCredentialRefused):
+	case e.Cause != nil && !errors.Is(e.Cause, auth.ErrCredentialRefused) && !errors.Is(e.Cause, auth.ErrNotAuthenticated):
 		// Nothing judged the sign-in, for example without a network.
 		what, first = "your sign-in ran out and could not be renewed", "Run "
 	}
