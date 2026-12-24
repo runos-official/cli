@@ -81,6 +81,42 @@ func TestADeployNamesTheNodeTagsThatItRemoves(t *testing.T) {
 	}
 }
 
+// FCR 4108: a server that reports nodeTagsPreserved keeps the tags when there is
+// no line, so nothing stops, nothing is named and nobody is asked. A list still
+// is the whole set. The server of the test above does not report it.
+func TestADeployKeepsTheNodeTagsWithoutALineWhenTheServerSaysSo(t *testing.T) {
+	for _, tc := range []struct{ name, line, removes, sent string }{
+		{"no line", "", "", ""},
+		{"a line without a value", "nodeAffinityTags:\n", "", ""},
+		{"empty list", "nodeAffinityTags: []\n", "gpu disk:ssd", `"nodeAffinityTags":[]`},
+		{"one fewer", "nodeAffinityTags: [gpu]\n", "disk:ssd", `"nodeAffinityTags":["gpu"]`},
+	} {
+		for _, kind := range deployKinds {
+			for _, flag := range []string{"yes", "force"} {
+				t.Run(tc.name+"/"+kind.name+"/"+flag, func(t *testing.T) {
+					w := nodeTagWorld(t)
+					w.capabilities["nodeTagsPreserved"] = true
+					stderr, err := kind.run(t, w, silentPorts+tc.line, map[string]string{flag: "true"})
+					if err != nil || w.count(kind.route) != 1 {
+						t.Fatalf("err = %v, deploys sent = %d, want one deploy\n%s", err, w.count(kind.route), stderr)
+					}
+					if got := namedUnder(stderr, tagsGo); got != tc.removes {
+						t.Errorf("named = %q, want %q\n%s", got, tc.removes, stderr)
+					}
+					if strings.Contains(stderr, "nodeAffinityTags (") {
+						t.Errorf("the drift part speaks of the tags\n%s", stderr)
+					}
+					if kind.name == "upload" {
+						if body := w.prepareBodies[0]; !strings.Contains(body, tc.sent) || tc.sent == "" && strings.Contains(body, "nodeAffinityTags") {
+							t.Errorf("sent %s\nwant %q", body, tc.sent)
+						}
+					}
+				})
+			}
+		}
+	}
+}
+
 // At a terminal the deploy asks, and the answer n changes nothing.
 func TestADeployAsksBeforeItRemovesANodeTag(t *testing.T) {
 	for _, kind := range deployKinds {
@@ -181,21 +217,52 @@ func TestAMissingAppIsNotAFailedReadOfTheNodeTags(t *testing.T) {
 	}
 }
 
-// runos apps diff asks nothing, so there a shorter list stays a difference.
-func TestAppsDiffShowsTheNodeTagThatTheListLeavesOut(t *testing.T) {
-	w := nodeTagWorld(t)
-	srv := w.serve()
-	text := strings.Replace(pulledWithoutDomains(t, w, false), "    - disk:ssd\n", "", 1)
-	path := writeDeployFixture(t, text)
-	localApp, err := apps.LoadLocalApp(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	report, err := buildAppsDiff(apps.NewService(srv.URL, "tok", "k1", "acc1"), deploy.NewService(srv.URL, "tok", "k1", "acc1"), localApp, path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !report.HasDrift() || !strings.Contains(report.YAML.UnifiedDiff, "disk:ssd") {
-		t.Errorf("the diff does not show the tag\n%s\nyaml:\n%s", report.YAML.UnifiedDiff, text)
+// runos apps diff asks nothing, so there a shorter list stays a difference. No
+// line is one only when a deploy removes the tags then.
+func TestAppsDiffAndTheNodeTagsThatRunosYamlLeavesOut(t *testing.T) {
+	const line = "nodeAffinityTags:\n    - gpu\n    - disk:ssd\n"
+	for _, tc := range []struct {
+		name, text, note  string
+		keeps, drift      bool
+		deployType, inOut string
+	}{
+		{name: "one fewer", text: strings.Replace(line, "    - disk:ssd\n", "", 1), keeps: true, drift: true, inOut: "disk:ssd"},
+		{name: "empty list", text: "nodeAffinityTags: []\n", keeps: true, drift: true, inOut: "disk:ssd"},
+		{name: "no line, the server keeps them", keeps: true, note: "node tags that stay, not in runos.yaml: gpu, disk:ssd. A deploy keeps them; runos apps sync removes them."},
+		{name: "no line, the server keeps them, commit", keeps: true, deployType: "vcs", note: "node tags that stay, not in runos.yaml: gpu, disk:ssd. A deploy keeps them; runos apps sync removes them."},
+		{name: "no line, the server does not say it", drift: true, inOut: "disk:ssd"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			w := nodeTagWorld(t)
+			w.capabilities["nodeTagsPreserved"] = tc.keeps
+			if tc.deployType != "" {
+				w.app["deployType"] = tc.deployType
+			}
+			srv := w.serve()
+			pulled := pulledWithoutDomains(t, w, false)
+			text := strings.Replace(pulled, line, tc.text, 1)
+			if text == pulled {
+				t.Fatalf("no %q in\n%s", line, pulled)
+			}
+			path := writeDeployFixture(t, text)
+			localApp, err := apps.LoadLocalApp(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			report, err := buildAppsDiff(apps.NewService(srv.URL, "tok", "k1", "acc1"), deploy.NewService(srv.URL, "tok", "k1", "acc1"), localApp, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if report.HasDrift() != tc.drift || !strings.Contains(report.YAML.UnifiedDiff, tc.inOut) {
+				t.Errorf("drift = %v, want %v with %q\n%s", report.HasDrift(), tc.drift, tc.inOut, report.YAML.UnifiedDiff)
+			}
+			notes := strings.Join(report.Notes, "\n")
+			if got := strings.Contains(notes, "node tags that stay"); got != (tc.note != "") || !strings.Contains(notes, tc.note) {
+				t.Errorf("notes = %q, want %q", notes, tc.note)
+			}
+			if n := w.count(routeDeployState); n != 1 {
+				t.Errorf("deploy-state reads = %d, want 1 for the domains and the tags together", n)
+			}
+		})
 	}
 }

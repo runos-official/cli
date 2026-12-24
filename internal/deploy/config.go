@@ -193,7 +193,8 @@ type DeployConfig struct {
 	// to existing tags by exact match and 400s on unknown names (tags are
 	// never auto-created from a deploy). The list is the whole set: a tag of
 	// the server that is not in it goes. Omitting the field clears the pin
-	// too on the next deploy/sync, same as healthCheck/deploymentStrategy.
+	// too on the next sync, and on the next deploy unless the server reports
+	// DeployCapabilities.NodeTagsPreserved.
 	NodeAffinityTags TagList `yaml:"nodeAffinityTags,omitempty" json:"nodeAffinityTags,omitzero"`
 
 	// BuildArgs is the declarative, committed Docker build-args map sourced
@@ -798,7 +799,7 @@ func (c *DeployConfig) NoDomainsAt(port int) (unsaid, empty bool) {
 
 // NodeTagsThatGo returns the node tags of the server that the yaml does not
 // list. A deploy removes them; without a nodeAffinityTags line that is all of
-// them.
+// them, unless the server keeps them then (DeployCapabilities.NodeTagsPreserved).
 func (c *DeployConfig) NodeTagsThatGo(serverTags []string) []string {
 	var gone []string
 	for _, tag := range serverTags {

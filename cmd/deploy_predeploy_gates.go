@@ -237,15 +237,19 @@ func askRemoval(what string, force, skipPrompt bool) error {
 // preDeployNodeTagGate names the node tags of the app that this deploy removes,
 // and asks, as preDeployDomainRemovalGate does for a custom domain (FCR 4107).
 // The server stores the list of runos.yaml as the whole set, so a tag that
-// somebody added there goes when the list does not have it. It clears all tags
-// when there is no list. An upload with no list mostly stops at the drift gate
-// before this; a deploy from a repository (vcs) has no drift gate.
+// somebody added there goes when the list does not have it. Without a list it
+// keeps the tags when it says so (FCR 4108), and an older server clears them
+// all. An upload with no list mostly stops at the drift gate before this, on an
+// older server; a deploy from a repository (vcs) has no drift gate.
 //
 // A dry run names the tags and does not ask, because the server's change list
 // says only that the tags change. When the tags cannot be read, the deploy is
 // refused unless --force is given.
 func preDeployNodeTagGate(src *deployStatePhase, c *deploy.DeployConfig, vcs, dryRun, force, skipPrompt bool) error {
 	if c == nil || c.ID == "" {
+		return nil
+	}
+	if c.NodeAffinityTags == nil && src.keepsUnstatedNodeTags(c.ID) {
 		return nil
 	}
 	serverTags, err := src.nodeTags(c.ID)

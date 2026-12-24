@@ -54,6 +54,10 @@ type DeployCapabilities struct {
 	// DomainsPreservedOnUpload is the same for an upload (FCR 3972). A
 	// server that reports only DomainsPreserved removes them on an upload.
 	DomainsPreservedOnUpload bool `json:"domainsPreservedOnUpload"`
+	// NodeTagsPreserved is true when a deploy of either kind keeps the node
+	// tags of an app whose runos.yaml has no nodeAffinityTags line (FCR 4108).
+	// Without it the server removes them. apps sync is not a deploy.
+	NodeTagsPreserved bool `json:"nodeTagsPreserved"`
 }
 
 // StateDomain is one entry of deploy-state's domains member: a custom

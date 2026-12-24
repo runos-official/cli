@@ -250,3 +250,10 @@ func (p *deployStatePhase) keepsUnstatedDomains(appID string, vcs bool) bool {
 	}
 	return st.Capabilities.DomainsPreservedOnUpload
 }
+
+// keepsUnstatedNodeTags reports whether the server says that a deploy keeps the
+// node tags when runos.yaml has no nodeAffinityTags line (FCR 4108).
+func (p *deployStatePhase) keepsUnstatedNodeTags(appID string) bool {
+	st, err := p.load(appID)
+	return err == nil && st != nil && st.Capabilities.NodeTagsPreserved
+}

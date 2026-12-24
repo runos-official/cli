@@ -19,6 +19,9 @@ type KeptDomains struct {
 	// domains that runos.yaml says nothing about. It is asked only when there is
 	// such a domain, or one that an empty list removes.
 	ServerKeeps func() bool
+	// ServerKeepsTags is the same for the node tags of an app whose yaml has no
+	// line for them (FCR 4108).
+	ServerKeepsTags func() bool
 	// DeployAsks leaves out also what `runos deploy` names in a question of its
 	// own: the domains that an empty list removes, and the node tags that are
 	// not in the list of the yaml (FCR 4107). For that command only.
@@ -52,16 +55,34 @@ func (k KeptDomains) leaveOut(server *PulledApp) (stays []string) {
 	return stays
 }
 
-// leaveOutTags takes the node tags that the yaml's list does not have out of
-// server. Without a list they stay in: that is drift.
-func (k KeptDomains) leaveOutTags(server *PulledApp) {
-	if k.Yaml == nil || !k.DeployAsks || k.Yaml.NodeAffinityTags == nil {
-		return
+// leaveOutTags takes the node tags that are no drift out of server: the ones
+// that a deploy keeps because the yaml has no line for them, which it returns,
+// and for `runos deploy` the ones that the yaml's list does not have.
+func (k KeptDomains) leaveOutTags(server *PulledApp) (stay []string) {
+	if k.Yaml == nil || len(server.NodeAffinityTags) == 0 {
+		return nil
 	}
-	gone := k.Yaml.NodeTagsThatGo(server.NodeAffinityTags)
-	server.NodeAffinityTags = slices.DeleteFunc(slices.Clone(server.NodeAffinityTags), func(tag string) bool {
-		return slices.Contains(gone, tag)
-	})
+	if k.Yaml.NodeAffinityTags == nil {
+		if k.ServerKeepsTags() {
+			stay, server.NodeAffinityTags = server.NodeAffinityTags, nil
+		}
+		return stay
+	}
+	if k.DeployAsks {
+		gone := k.Yaml.NodeTagsThatGo(server.NodeAffinityTags)
+		server.NodeAffinityTags = slices.DeleteFunc(slices.Clone(server.NodeAffinityTags), func(tag string) bool {
+			return slices.Contains(gone, tag)
+		})
+	}
+	return nil
+}
+
+// stayingTagsNotes names the node tags that a deploy keeps.
+func stayingTagsNotes(stay []string) []string {
+	if len(stay) == 0 {
+		return nil
+	}
+	return []string{"node tags that stay, not in runos.yaml: " + strings.Join(stay, ", ") + ". A deploy keeps them; runos apps sync removes them."}
 }
 
 // stayingDomainsNotes names the domains that a deploy keeps.

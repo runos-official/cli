@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"path/filepath"
+	"slices"
 
 	"github.com/runos-official/cli/internal/deploy"
 )
@@ -106,7 +107,7 @@ func BuildDiffReportKeepingDomains(svc DiffSource, localApp *PulledApp, yamlPath
 	MergeUserEnvPaths(serverState, localApp)
 	alignOmittedPortDefaults(serverState, localApp)
 	stays := kept.leaveOut(serverState)
-	kept.leaveOutTags(serverState)
+	tagsStay := kept.leaveOutTags(serverState)
 
 	yamlDir := filepath.Dir(yamlPath)
 	yamlDiff, err := ComputeYAMLDiff(yamlPath, serverState)
@@ -212,7 +213,7 @@ func BuildDiffReportKeepingDomains(svc DiffSource, localApp *PulledApp, yamlPath
 		CID:                  localApp.CID,
 		AppID:                serverState.ID,
 		AppName:              serverState.App,
-		Notes:                append(buildClassFlapNotes(localApp, raw), stayingDomainsNotes(stays)...),
+		Notes:                slices.Concat(buildClassFlapNotes(localApp, raw), stayingDomainsNotes(stays), stayingTagsNotes(tagsStay)),
 		YAML:                 yamlDiff,
 		SecretEnv:            secretEnvDiff,
 		Env:                  envDiff,

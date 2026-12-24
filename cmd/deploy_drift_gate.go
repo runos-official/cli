@@ -72,9 +72,10 @@ func preDeployDriftCheck(src *deployStatePhase, c *deploy.DeployConfig, aid, cid
 	}
 
 	report, err := apps.BuildDiffReportKeepingDomains(src, localApp, configPath, aid, cid, apps.KeptDomains{
-		Yaml:        c,
-		ServerKeeps: func() bool { return src.keepsUnstatedDomains(localApp.ID, false) },
-		DeployAsks:  true,
+		Yaml:            c,
+		ServerKeeps:     func() bool { return src.keepsUnstatedDomains(localApp.ID, false) },
+		ServerKeepsTags: func() bool { return src.keepsUnstatedNodeTags(localApp.ID) },
+		DeployAsks:      true,
 	})
 	if err != nil {
 		// I14-B: a 404 from the drift gate's `GET /apps/:id` means the

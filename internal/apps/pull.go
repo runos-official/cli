@@ -475,8 +475,8 @@ func BuildPulledApp(raw map[string]any, cid, aid string) *PulledApp {
 		p.DeploymentStrategy = strat
 	}
 
-	// NodeAffinityTags: emitted only when non-empty (omission and []
-	// both mean "no affinity" under the server's omit-equals-clear rule).
+	// NodeAffinityTags: emitted only when non-empty. The file then says
+	// nothing about tags, and `[]` would say that the app must have none.
 	if rawTags, ok := raw["nodeAffinityTags"].([]any); ok && len(rawTags) > 0 {
 		names := make([]string, 0, len(rawTags))
 		for _, v := range rawTags {

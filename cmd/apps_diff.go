@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"unicode/utf8"
 
 	"github.com/runos-official/cli/internal/apps"
@@ -182,25 +183,32 @@ func runAppsDiff(cmd *cobra.Command, args []string) error {
 }
 
 // buildAppsDiff is the report of apps diff. It must not contradict the deploy:
-// custom domains that runos.yaml says nothing about, and that the server keeps,
-// are named in a note and are not drift (FCR 4036). An empty list stays drift,
-// because a deploy removes those domains. When the server does not say that it
-// keeps them, or the credential may not ask, they are drift, as before.
+// custom domains and node tags that runos.yaml says nothing about, and that the
+// server keeps, are named in a note and are not drift (FCR 4036, FCR 4108). An
+// empty list stays drift, because a deploy removes them. When the server does
+// not say that it keeps them, or the credential may not ask, they are drift, as
+// before.
 func buildAppsDiff(svc apps.DiffSource, stateSvc *deploy.Service, localApp *apps.PulledApp, yamlPath string) (*apps.DiffReport, error) {
-	kept := apps.KeptDomains{ServerKeeps: func() bool {
+	capabilities := sync.OnceValue(func() deploy.DeployCapabilities {
 		state, err := stateSvc.GetDeployState(localApp.ID)
 		if isAPINotFound(err) {
-			return false // a server from before deploy-state
+			return deploy.DeployCapabilities{} // a server from before deploy-state
 		}
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Note: could not read whether this server keeps the custom domains that runos.yaml does not mention (%v); they are shown as drift.\n", err)
-			return false
+			fmt.Fprintf(os.Stderr, "Note: could not read whether this server keeps the custom domains and node tags that runos.yaml does not mention (%v); they are shown as drift.\n", err)
+			return deploy.DeployCapabilities{}
 		}
-		if localApp.DeployType == "vcs" {
-			return state.Capabilities.DomainsPreserved
-		}
-		return state.Capabilities.DomainsPreservedOnUpload
-	}}
+		return state.Capabilities
+	})
+	kept := apps.KeptDomains{
+		ServerKeeps: func() bool {
+			if localApp.DeployType == "vcs" {
+				return capabilities().DomainsPreserved
+			}
+			return capabilities().DomainsPreservedOnUpload
+		},
+		ServerKeepsTags: func() bool { return capabilities().NodeTagsPreserved },
+	}
 	if c, err := deploy.LoadConfig(yamlPath); err == nil {
 		kept.Yaml = c
 	}
