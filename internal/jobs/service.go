@@ -4,7 +4,6 @@ package jobs
 import (
 	"encoding/json"
 	"fmt"
-	"io"
 	"net/http"
 	"net/url"
 	"time"
@@ -19,6 +18,11 @@ type Service struct {
 	baseURL    string
 	httpClient *http.Client
 	token      string
+	// renew returns the bearer token of now. A sign-in token lives about an hour and a job can run
+	// longer (FCR 1711). Nil keeps the token of the start.
+	renew func() (string, error)
+	// accepted is true after the server took the token once.
+	accepted bool
 }
 
 // NewService creates a new Service with authentication from the current config.
@@ -51,6 +55,7 @@ func newServiceIf(allow func(*config.Config) error) (*Service, error) {
 			Transport: api.NewTransport(),
 		},
 		token: token,
+		renew: func() (string, error) { return getAuthToken(cfg) },
 	}, nil
 }
 
@@ -73,29 +78,17 @@ func getAuthToken(cfg *config.Config) (string, error) {
 func (s *Service) GetStatus(jobID string) (*JobStatus, error) {
 	reqURL := fmt.Sprintf("%s/jobs/%s", s.baseURL, url.PathEscape(jobID))
 
-	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	status, body, err := s.get(jobID, reqURL, 10*1024*1024)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.token)
 
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	if resp.StatusCode == 404 {
+	if status == 404 {
 		return nil, fmt.Errorf("job not found: %s", jobID)
 	}
 
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, string(body))
+	if status >= 400 {
+		return nil, fmt.Errorf("API error (%d): %s", status, string(body))
 	}
 
 	var job JobStatus
@@ -110,25 +103,13 @@ func (s *Service) GetStatus(jobID string) (*JobStatus, error) {
 func (s *Service) GetWorkItems(jobID string) (*WorkItemsResponse, error) {
 	reqURL := fmt.Sprintf("%s/jobs/%s/workitems", s.baseURL, url.PathEscape(jobID))
 
-	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	status, body, err := s.get(jobID, reqURL, 10*1024*1024)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.token)
 
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, string(body))
+	if status >= 400 {
+		return nil, fmt.Errorf("API error (%d): %s", status, string(body))
 	}
 
 	var items WorkItemsResponse
@@ -148,25 +129,13 @@ func (s *Service) GetWorkItemLogs(jobID, workItemID, after string) (*WorkItemLog
 		reqURL += "?after=" + url.QueryEscape(after)
 	}
 
-	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	status, body, err := s.get(jobID, reqURL, 10*1024*1024)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.token)
 
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 10*1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, string(body))
+	if status >= 400 {
+		return nil, fmt.Errorf("API error (%d): %s", status, string(body))
 	}
 
 	var result WorkItemLogsResponse

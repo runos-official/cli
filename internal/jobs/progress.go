@@ -3,8 +3,6 @@ package jobs
 import (
 	"encoding/json"
 	"fmt"
-	"io"
-	"net/http"
 	"net/url"
 )
 
@@ -82,25 +80,13 @@ func (e *ProgressError) Error() string {
 func (s *Service) GetDeploymentProgress(jobID string) (*DeploymentProgress, error) {
 	reqURL := fmt.Sprintf("%s/jobs/%s/deployment-progress", s.baseURL, url.PathEscape(jobID))
 
-	req, err := http.NewRequest(http.MethodGet, reqURL, nil)
+	status, body, err := s.get(jobID, reqURL, 1024*1024)
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("Authorization", "Bearer "+s.token)
 
-	resp, err := s.httpClient.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("request failed: %w", err)
-	}
-	defer resp.Body.Close()
-
-	body, err := io.ReadAll(io.LimitReader(resp.Body, 1024*1024))
-	if err != nil {
-		return nil, fmt.Errorf("failed to read response: %w", err)
-	}
-
-	if resp.StatusCode >= 400 {
-		return nil, &ProgressError{StatusCode: resp.StatusCode, Body: body}
+	if status >= 400 {
+		return nil, &ProgressError{StatusCode: status, Body: body}
 	}
 
 	var progress DeploymentProgress
