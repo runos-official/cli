@@ -37,7 +37,9 @@
 # This is the single source of truth for deploying the CLI. foreman (or any agent
 # driven by the poller) should invoke this (or `make release`) rather than running
 # git/gh by hand. The CLI ships as GitHub release artifacts, so "deploy" == this
-# release. The Templates R2 backfill + k8s deploy is a separate repo.
+# release. The installer accepts a version only when its digests are in the release
+# registry. This script does not write there: a Foreman pipeline registers what it
+# releases, and a release by hand needs the command that the last line prints.
 #
 set -euo pipefail
 
@@ -443,4 +445,4 @@ ok "recorded $VERSION at $RELEASE_SHA on $RECORD_BRANCH"
 printf "\n${GREEN}Deployed %s${NC} (tagged on %s at %s; recorded on %s)\n" \
   "$VERSION" "$INTEGRATION_BRANCH" "$RELEASE_SHA" "$RECORD_BRANCH"
 printf "${GRAY}Release: $(gh release view "$VERSION" --repo "$NWO" --json url -q .url 2>/dev/null)${NC}\n"
-printf "${GRAY}Templates R2/installer deploy is a separate repo.${NC}\n"
+warn "The installer refuses $VERSION until its digests are in the release registry. A Foreman pipeline registers them. After a release by hand, run in the Foreman repo, first with --dry-run: npm run cli-registry -- register $VERSION"
