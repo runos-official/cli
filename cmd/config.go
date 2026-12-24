@@ -339,6 +339,11 @@ func runConfigGet(cmd *cobra.Command, args []string) error {
 		"api-url":     config.PrintedAddress(cfg.GetAPIURL()),
 		"auth-issuer": cfg.AuthIssuer,
 	}
+	key := ""
+	if len(args) > 0 {
+		key = normalizeConfigKey(args[0])
+	}
+	printConfigOverrides(cfg, key)
 
 	if len(args) == 0 {
 		if configGetJSON {
@@ -353,7 +358,6 @@ func runConfigGet(cmd *cobra.Command, args []string) error {
 		return nil
 	}
 
-	key := normalizeConfigKey(args[0])
 	value, ok := all[key]
 	if !ok {
 		return configErr(cmd, fmt.Errorf("unknown config key: %s\nValid keys: %s", args[0], strings.Join(configGettableKeys, ", ")))
