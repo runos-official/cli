@@ -34,9 +34,9 @@ func TestPartitionServerOnlyByClearSemantics(t *testing.T) {
 			wantPreserveOnly: []string{"cpuLimitMc", "cpuRequestMc", "memoryLimitMb", "memoryRequestMb"},
 		},
 		{
-			name:             "all five omit-clear fields",
-			serverOnly:       []string{"healthCheck", "healthCheckPort", "healthCheckPath", "metricsPort", "metricsPath"},
-			wantClear:        []string{"healthCheck", "healthCheckPort", "healthCheckPath", "metricsPort", "metricsPath"},
+			name:             "all seven omit-clear fields",
+			serverOnly:       []string{"healthCheck", "healthCheckPort", "healthCheckPath", "metricsPort", "metricsPath", "deploymentStrategy", "nodeAffinityTags"},
+			wantClear:        []string{"healthCheck", "healthCheckPort", "healthCheckPath", "metricsPort", "metricsPath", "deploymentStrategy", "nodeAffinityTags"},
 			wantPreserveOnly: nil,
 		},
 		{

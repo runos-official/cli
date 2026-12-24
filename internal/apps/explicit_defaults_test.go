@@ -243,8 +243,9 @@ func TestAPullAsksBeforeItDropsAnEmptyListThatRemovesAll(t *testing.T) {
 		{line: "domain: []\nsecretFiles: []", server: noDomain, names: "domain secretFiles"},
 		{line: "secretFiles:"},
 		{line: "      domains:", after: port4000},
+		{line: "nodeAffinityTags: []", names: "nodeAffinityTags"},
+		{line: "nodeAffinityTags:"},
 		{line: "overrides: []"},
-		{line: "nodeAffinityTags: []"},
 		{line: "healthCheck: \"\""},
 	} {
 		t.Run(strings.TrimSpace(tc.line), func(t *testing.T) {

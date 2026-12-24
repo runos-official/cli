@@ -105,9 +105,8 @@ type PulledApp struct {
 	// NodeAffinityTags mirrors DeployConfig.NodeAffinityTags so a pulled
 	// yaml round-trips the scheduling pin. Entries are tag NAMES ("key" /
 	// "key:value"), projected from the show response's nodeAffinityTags.
-	// Omitted when the server has no tags set (omission means "no
-	// affinity" server-side under the omit-equals-clear rule, so an empty
-	// list and an absent field agree).
+	// Omitted when the server has no tags set. An empty list in a local file
+	// says "no tags" on each deploy, which no line does not (FCR 4107).
 	NodeAffinityTags []string `yaml:"nodeAffinityTags,omitempty"`
 
 	// BuildArgs mirrors DeployConfig.BuildArgs for the apps_pull
@@ -561,6 +560,9 @@ func asInt(v any) (int, bool) {
 	}
 	return 0, false
 }
+
+// NodeTags returns the node tag names of an app as the server shows it.
+func NodeTags(app map[string]any) []string { return stringSliceOr(app, "nodeAffinityTags") }
 
 // stringSliceOr extracts a []string from a JSON-decoded []any value.
 // Non-string entries are skipped; missing/invalid values return nil.

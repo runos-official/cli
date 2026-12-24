@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
@@ -201,6 +202,13 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, v
 		fmt.Fprintln(os.Stderr, "This check read the runos.yaml in this directory. The deploy reads the one in the commit.")
 	}
 
+	return askRemoval("custom domain(s)", force, skipPrompt)
+}
+
+// askRemoval asks whether the deploy may remove what the warning above it
+// named. --force, --yes and a stdin that is not a terminal go on without the
+// question. The answer no is an error that ends the deploy.
+func askRemoval(what string, force, skipPrompt bool) error {
 	if force || skipPrompt {
 		fmt.Fprintln(os.Stderr)
 		switch {
@@ -221,9 +229,59 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, v
 		return fmt.Errorf("read confirmation: %w", err)
 	}
 	if !ok {
-		return fmt.Errorf("deploy cancelled to keep the custom domain(s); nothing changed")
+		return fmt.Errorf("deploy cancelled to keep the %s; nothing changed", what)
 	}
 	return nil
+}
+
+// preDeployNodeTagGate names the node tags of the app that this deploy removes,
+// and asks, as preDeployDomainRemovalGate does for a custom domain (FCR 4107).
+// The server stores the list of runos.yaml as the whole set, so a tag that
+// somebody added there goes when the list does not have it. It clears all tags
+// when there is no list. An upload with no list mostly stops at the drift gate
+// before this; a deploy from a repository (vcs) has no drift gate.
+//
+// A dry run names the tags and does not ask, because the server's change list
+// says only that the tags change. When the tags cannot be read, the deploy is
+// refused unless --force is given.
+func preDeployNodeTagGate(src *deployStatePhase, c *deploy.DeployConfig, vcs, dryRun, force, skipPrompt bool) error {
+	if c == nil || c.ID == "" {
+		return nil
+	}
+	serverTags, err := src.nodeTags(c.ID)
+	if status, _ := apiErrorStatusCode(err); status == http.StatusNotFound {
+		return nil // no such app, so no tags; the deploy itself says it
+	}
+	if err != nil {
+		if force {
+			fmt.Fprintf(os.Stderr, "Warning: node-tag check skipped (fetch failed: %v)\n", err)
+			fmt.Fprintln(os.Stderr, "--force was passed, proceeding with deploy. It may remove node tags that are not named here.")
+			return nil
+		}
+		return fmt.Errorf("cannot read which node tags the app has: %w\n"+
+			"This deploy may remove some of them, so it stopped; nothing changed.\n"+
+			"Run it again when the read works. --force deploys without this check; --yes does not", err)
+	}
+	gone := c.NodeTagsThatGo(serverTags)
+	if len(gone) == 0 {
+		return nil
+	}
+
+	fmt.Fprintln(os.Stderr, "WARNING: this deploy will REMOVE the following node tag(s) from the app:")
+	for _, tag := range gone {
+		fmt.Fprintf(os.Stderr, "  - %s\n", tag)
+	}
+	fmt.Fprintln(os.Stderr)
+	fmt.Fprintln(os.Stderr, "The app can then run on nodes that do not have them.")
+	fmt.Fprintln(os.Stderr, "To keep these tags, cancel and add them back to runos.yaml's `nodeAffinityTags:`")
+	fmt.Fprintln(os.Stderr, "before redeploying.")
+	if vcs {
+		fmt.Fprintln(os.Stderr, "This check read the runos.yaml in this directory. The deploy reads the one in the commit.")
+	}
+	if dryRun {
+		return nil
+	}
+	return askRemoval("node tag(s)", force, skipPrompt)
 }
 
 // domainsUnread decides about a deploy when the CLI could not read which

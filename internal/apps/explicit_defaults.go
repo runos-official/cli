@@ -46,10 +46,11 @@ var (
 	emptyMeansAbsentInOverride = emptyValues{"name": noText, "md5": noText}
 	emptyMeansAbsentInFile     = emptyValues{"md5": noText}
 
-	// An empty list of these removes everything on each deploy, and no line
-	// keeps what the server has by then. They are the same only while the server
-	// has none, so a pull must not take such a line out without asking.
-	emptyListRemovesAll = []string{"domain", "domains", "secretFiles"}
+	// An empty list of these removes everything on each deploy. No line keeps
+	// what the server has by then, or stops the deploy. They are the same only
+	// while the server has none, so a pull must not take such a line out without
+	// asking.
+	emptyListRemovesAll = []string{"domain", "domains", "nodeAffinityTags", "secretFiles"}
 )
 
 // explicitDefaults is a yaml without the lines that mean the same as no line.

@@ -106,6 +106,7 @@ func BuildDiffReportKeepingDomains(svc DiffSource, localApp *PulledApp, yamlPath
 	MergeUserEnvPaths(serverState, localApp)
 	alignOmittedPortDefaults(serverState, localApp)
 	stays := kept.leaveOut(serverState)
+	kept.leaveOutTags(serverState)
 
 	yamlDir := filepath.Dir(yamlPath)
 	yamlDiff, err := ComputeYAMLDiff(yamlPath, serverState)

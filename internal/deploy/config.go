@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -83,6 +84,14 @@ type DomainList []MappingDomain
 // IsZero reports that the key is absent, so that an explicit empty list
 // reaches the wire and survives SaveConfig (FCR 3968).
 func (l DomainList) IsZero() bool { return l == nil }
+
+// TagList is the node tag list of an app. nil means that runos.yaml says
+// nothing about node tags; an empty list means none.
+type TagList []string
+
+// IsZero reports that the key is absent, so that an explicit empty list
+// reaches the wire and survives SaveConfig (FCR 4107).
+func (l TagList) IsZero() bool { return l == nil }
 
 // ServicePortMapping mirrors the conductor's canonical ServicePortMapping.
 // Sent verbatim to the prepare-cli-deployment endpoint.
@@ -182,10 +191,10 @@ type DeployConfig struct {
 	// Entries are tag NAMES: "key" for value-less tags, "key:value" for
 	// composite tags (see `runos tags list`); the conductor resolves them
 	// to existing tags by exact match and 400s on unknown names (tags are
-	// never auto-created from a deploy). Desired-state semantics
-	// server-side: omitting the field from the yaml clears the pin on the
-	// next deploy/sync, same as healthCheck/deploymentStrategy.
-	NodeAffinityTags []string `yaml:"nodeAffinityTags,omitempty" json:"nodeAffinityTags,omitempty"`
+	// never auto-created from a deploy). The list is the whole set: a tag of
+	// the server that is not in it goes. Omitting the field clears the pin
+	// too on the next deploy/sync, same as healthCheck/deploymentStrategy.
+	NodeAffinityTags TagList `yaml:"nodeAffinityTags,omitempty" json:"nodeAffinityTags,omitzero"`
 
 	// BuildArgs is the declarative, committed Docker build-args map sourced
 	// from `runos.yaml`. Conductor parses this server-side on CLI deploys
@@ -785,6 +794,26 @@ func (c *DeployConfig) NoDomainsAt(port int) (unsaid, empty bool) {
 		return true, false
 	}
 	return false, false
+}
+
+// NodeTagsThatGo returns the node tags of the server that the yaml does not
+// list. A deploy removes them; without a nodeAffinityTags line that is all of
+// them.
+func (c *DeployConfig) NodeTagsThatGo(serverTags []string) []string {
+	var gone []string
+	for _, tag := range serverTags {
+		if !slices.ContainsFunc(c.NodeAffinityTags, func(t string) bool { return comparableTag(t) == comparableTag(tag) }) {
+			gone = append(gone, tag)
+		}
+	}
+	return gone
+}
+
+// comparableTag is a tag name ("key" or "key:value") as the server compares
+// it. Only for a comparison.
+func comparableTag(name string) string {
+	key, value, _ := strings.Cut(name, ":")
+	return strings.TrimSpace(key) + ":" + strings.TrimSpace(value)
 }
 
 // HasLegacyFields reports whether the loaded config uses any of the

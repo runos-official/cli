@@ -64,7 +64,7 @@ func init() {
 	deployCmd.Flags().StringP("cid", "", "", "cluster ID (overrides default)")
 	deployCmd.Flags().BoolP("follow", "f", false, "follow job progress until completion; without it, deploy prints the job ID and exits 0 the moment the conductor accepts the request")
 	deployCmd.Flags().BoolP("json", "j", false, "output response as JSON")
-	deployCmd.Flags().Bool("force", false, "deploy even when local diverges from the server (skips the pre-deploy drift gate), or when the CLI cannot read which custom domains the deploy may remove")
+	deployCmd.Flags().Bool("force", false, "deploy even when local diverges from the server (skips the pre-deploy drift gate), or when the CLI cannot read which custom domains or node tags the deploy may remove")
 	deployCmd.Flags().BoolP("yes", "y", false, "skip the deploy confirmation prompt (auto-skipped when stdin is not a terminal, e.g. CI)")
 	// VCS-only flags. --app targets a VCS app without needing runos.yaml on
 	// disk (CI mode); --sha pins the commit to deploy (defaults to HEAD when
@@ -329,6 +329,9 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		if err := preDeployDomainRemovalGate(preDeploy, deployConfig, true, force, flagYes); err != nil {
 			return err
 		}
+		if err := preDeployNodeTagGate(preDeploy, deployConfig, true, false, force, flagYes); err != nil {
+			return err
+		}
 		configPathForServer := resolveVcsConfigPath(deployConfig, configPath)
 		return runDeployVCS(svc, stateReader, deployConfig.ID, flagSha, configPathForServer, flagAllowDirty, flagFollow, flagYes, jsonOutput, buildArgsCli)
 	}
@@ -416,6 +419,9 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		if err := preDeployDomainRemovalGate(preDeploy, deployConfig, false, force, flagYes); err != nil {
 			return err // printed: after the answer n nothing else says that the deploy stopped
 		}
+	}
+	if err := preDeployNodeTagGate(preDeploy, deployConfig, false, flagDryRun, force, flagYes); err != nil {
+		return err // printed, for the same reason
 	}
 
 	// Every local write of the body stays in memory until the server

@@ -24,6 +24,8 @@ var OmitClearFields = []string{
 	"healthCheckPath",
 	"metricsPort",
 	"metricsPath",
+	"deploymentStrategy",
+	"nodeAffinityTags",
 	"domain",
 }
 

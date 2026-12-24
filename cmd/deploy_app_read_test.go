@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 )
 
@@ -56,16 +57,25 @@ func TestRunDeploy_AppFlagRefusesNonVCSApp(t *testing.T) {
 // for a yaml that predates the field does not abort the deploy:
 // deployType stays empty and the deploy proceeds down the CLI-upload
 // path.
+//
+// Only that first read fails here. The node-tag question reads the app again,
+// and a deploy that cannot read the tags stops on purpose (FCR 4107, see
+// TestADeployThatCannotReadTheNodeTagsIsRefused).
 func TestRunDeploy_DeployTypeInferenceToleratesLookupFailure(t *testing.T) {
 	const appID = "ab123"
 	log := &deployRequestLog{}
+	var lookedUp atomic.Bool
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		log.record(r.URL.Path)
 		w.Header().Set("Content-Type", "application/json")
 		switch {
 		case r.URL.Path == "/acc1/k1/apps/"+appID:
-			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte(`{"error":"internal"}`))
+			if lookedUp.CompareAndSwap(false, true) {
+				w.WriteHeader(http.StatusInternalServerError)
+				w.Write([]byte(`{"error":"internal"}`))
+				return
+			}
+			w.Write([]byte(`{"id":"` + appID + `","deployType":"cli"}`))
 		case strings.HasSuffix(r.URL.Path, "/prepare-cli-deployment"):
 			w.Write([]byte(`{"jobId":"job-1","appId":"` + appID + `","uploadUrl":"/upload","token":"t","expiresAt":"2099-01-01T00:00:00Z"}`))
 		case r.URL.Path == "/upload":

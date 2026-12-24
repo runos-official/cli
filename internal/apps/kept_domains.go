@@ -2,6 +2,7 @@ package apps
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/runos-official/cli/internal/deploy"
@@ -18,9 +19,10 @@ type KeptDomains struct {
 	// domains that runos.yaml says nothing about. It is asked only when there is
 	// such a domain, or one that an empty list removes.
 	ServerKeeps func() bool
-	// EmptyListToo leaves out the domains that an empty list removes too. For
-	// `runos deploy` only: its domain question names them and asks.
-	EmptyListToo bool
+	// DeployAsks leaves out also what `runos deploy` names in a question of its
+	// own: the domains that an empty list removes, and the node tags that are
+	// not in the list of the yaml (FCR 4107). For that command only.
+	DeployAsks bool
 }
 
 // leaveOut takes these domains out of server and returns the ones that a
@@ -33,7 +35,7 @@ func (k KeptDomains) leaveOut(server *PulledApp) (stays []string) {
 	for i := range server.ServicePortMappings {
 		port := &server.ServicePortMappings[i]
 		unsaid, empty := k.Yaml.NoDomainsAt(port.Port)
-		if len(port.Domains) == 0 || !(unsaid || empty && k.EmptyListToo) {
+		if len(port.Domains) == 0 || !(unsaid || empty && k.DeployAsks) {
 			continue
 		}
 		if !asked && !k.ServerKeeps() {
@@ -48,6 +50,18 @@ func (k KeptDomains) leaveOut(server *PulledApp) (stays []string) {
 		port.Domains = nil
 	}
 	return stays
+}
+
+// leaveOutTags takes the node tags that the yaml's list does not have out of
+// server. Without a list they stay in: that is drift.
+func (k KeptDomains) leaveOutTags(server *PulledApp) {
+	if k.Yaml == nil || !k.DeployAsks || k.Yaml.NodeAffinityTags == nil {
+		return
+	}
+	gone := k.Yaml.NodeTagsThatGo(server.NodeAffinityTags)
+	server.NodeAffinityTags = slices.DeleteFunc(slices.Clone(server.NodeAffinityTags), func(tag string) bool {
+		return slices.Contains(gone, tag)
+	})
 }
 
 // stayingDomainsNotes names the domains that a deploy keeps.

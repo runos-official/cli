@@ -228,6 +228,15 @@ func (p *deployStatePhase) appDomains(appID string) ([]deploy.StateDomain, error
 	}, (*deploy.DeployState).CustomDomains)
 }
 
+// nodeTags is the node-tag question's read: the names of the tags that the app
+// is pinned to on the server.
+func (p *deployStatePhase) nodeTags(appID string) ([]string, error) {
+	app, err := fromPhase(p, appID, func(id string) (map[string]any, error) {
+		return readAgain(func() (map[string]any, error) { return p.r.appsSvc.GetApp(id) })
+	}, apps.StateApp)
+	return apps.NodeTags(app), err
+}
+
 // keepsUnstatedDomains reports whether the server says that this kind of
 // deploy (vcs: from a repository, else an upload) keeps the domains that
 // runos.yaml says nothing about. An older server does not say it.
