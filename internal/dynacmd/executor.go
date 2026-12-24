@@ -384,6 +384,9 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 		// `requirement`), which is what a machine consumer branches on
 		// (review finding 1555).
 		err = applyRefusalHint(err, auth.Kind(cfg), jsonOutput)
+		if !jsonOutput {
+			err = nameFlags(err, cmdDef)
+		}
 		// I4-G: with --json set, errors must be machine-parseable
 		// stdout output too — pre-fix the error went to cobra's
 		// default plain-text "Error: ..." stderr path, breaking CI

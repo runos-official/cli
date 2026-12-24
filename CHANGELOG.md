@@ -77,6 +77,7 @@
 - `runos deploy` now treats a `runos.yaml` that says nothing about domains the same way for an upload and for a deploy from a repository: the custom domains of the app stay, and the CLI no longer warns about them. An empty list, `domains: []` at a port, removes the domains of that port only. With an older server an upload still removes every domain that `runos.yaml` does not name, and the CLI still names them first. A domain name in `runos.yaml` with capital letters or a dot at the end no longer gives a false removal warning.
 - `runos config get` now says on stderr which variables of the shell override the saved config, for example `RUNOS_ACCOUNT_ID`, and that `RUNOS_API_KEY` is set. It never prints the key. Stdout and `--json` are unchanged. Before, it named another account than `runos whoami` and did not say why.
 - A follow of a job, for example `runos deploy --follow`, now renews the sign-in when it runs out before the job ends. When it cannot, it says that the job goes on and names `runos jobs show <id>`, and the exit code stays non-zero. Before, it stopped with the raw 401 of the server.
+- A refusal that tells you to set an input, such as `acceptControlPlaneOutage=true`, now names the flag to type, `--accept-control-plane-outage`. `--json` and the MCP tools keep the message of the server.
 
 ### Security
 
