@@ -8,7 +8,6 @@ import (
 
 	"github.com/runos-official/cli/internal/apps"
 	"github.com/runos-official/cli/internal/deploy"
-	"golang.org/x/term"
 )
 
 // preDeployCodeDriftCheck refuses to deploy when the server has had
@@ -220,7 +219,7 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, v
 		}
 		return nil
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if !stdinIsTerminal() {
 		fmt.Fprintln(os.Stderr)
 		fmt.Fprintln(os.Stderr, "stdin is not a terminal (CI / piped input); proceeding without prompt.")
 		return nil
@@ -230,7 +229,7 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, v
 		return fmt.Errorf("read confirmation: %w", err)
 	}
 	if !ok {
-		return fmt.Errorf("deploy cancelled to preserve custom domain(s)")
+		return fmt.Errorf("deploy cancelled to keep the custom domain(s); nothing changed")
 	}
 	return nil
 }

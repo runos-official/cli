@@ -47,6 +47,7 @@ type worldDeployRun struct {
 	stdout, stderr string
 	dir            string
 	tarballs       int
+	silenced       bool // cobra does not print err
 	before, after  map[string]string
 }
 
@@ -95,6 +96,7 @@ func runDeployInWorldWith(t *testing.T, w *stateWorld, yaml string, extra map[st
 		run.stdout = captureStdout(t, func() { run.err = runDeploy(c, nil) })
 	})
 	run.after = snapshotDir(t, run.dir)
+	run.silenced = c.SilenceErrors
 	return run
 }
 

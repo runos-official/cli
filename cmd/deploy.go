@@ -415,9 +415,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// shows no prompt: the server's change list names a domain removal.
 	if !flagDryRun {
 		if err := preDeployDomainRemovalGate(preDeploy, deployConfig, false, force, flagYes); err != nil {
-			cmd.SilenceUsage = true
-			cmd.SilenceErrors = true
-			return err
+			return err // printed: after the answer n nothing else says that the deploy stopped
 		}
 	}
 
@@ -439,8 +437,6 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 	// Last chance to catch "ran in the wrong tab" / "wrong cluster" before
 	// we kick off prepare-deployment + tarball + upload.
 	if err := confirmDeploy(buildCLIDeploySummary(deployConfig.App, cid, cfg.AccountID, body.archiveRoot), flagYes); err != nil {
-		cmd.SilenceUsage = true
-		cmd.SilenceErrors = true
 		return err
 	}
 
@@ -1036,6 +1032,10 @@ func deployRequiresEnvCollisions(cfg *deploy.DeployConfig, localEnv map[string]s
 	return apps.FindServerInjectedEnvCollisions(localEnv, adapted)
 }
 
+// stdinIsTerminal tells whether a person can answer a question of a deploy. A
+// variable, so that a test can answer one.
+var stdinIsTerminal = func() bool { return term.IsTerminal(int(os.Stdin.Fd())) }
+
 // confirmDeploy prints summary on stderr and prompts the user to confirm.
 // Auto-skips when stdin is not a terminal (CI, piped input) or when
 // skipPrompt is true (--yes). Returns a non-nil error to abort the deploy
@@ -1050,7 +1050,7 @@ func confirmDeploy(summary string, skipPrompt bool) error {
 	if skipPrompt {
 		return nil
 	}
-	if !term.IsTerminal(int(os.Stdin.Fd())) {
+	if !stdinIsTerminal() {
 		return nil
 	}
 	fmt.Fprint(os.Stderr, summary)
@@ -1059,7 +1059,7 @@ func confirmDeploy(summary string, skipPrompt bool) error {
 		return fmt.Errorf("read confirmation: %w", err)
 	}
 	if !ok {
-		return fmt.Errorf("deploy cancelled")
+		return fmt.Errorf("deploy cancelled; nothing changed")
 	}
 	return nil
 }
