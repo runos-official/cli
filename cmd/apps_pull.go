@@ -128,6 +128,9 @@ type pullSummary struct {
 type driftedAppEntry struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
+	// RemoveAllLists names the empty lists that only the local yaml has, see
+	// apps.SectionDiff. `apps diff` can say that such an app is in sync.
+	RemoveAllLists []string `json:"removeAllLists,omitempty"`
 }
 
 // pulledAppEntry is the per-app JSON record in pullSummary.Apps. Counts
@@ -394,9 +397,9 @@ func runAppsPull(cmd *cobra.Command, args []string) (rerr error) {
 				fmt.Fprintf(os.Stderr, "Warning: %s: %s\n", displayTarget(t), sk.Reason)
 			}
 		}
-		if drifted {
+		if drifted != nil {
 			driftAbortSeen = true
-			summary.Drifted = append(summary.Drifted, driftedAppEntry{ID: t.ID, Name: t.Name})
+			summary.Drifted = append(summary.Drifted, *drifted)
 			continue
 		}
 		summary.Apps = append(summary.Apps, *entry)
@@ -797,7 +800,7 @@ func pickDockerfile(yamlPath, serverDockerfile string) string {
 //  2. Build the PulledApp that a fresh pull would produce.
 //  3. Diff against local files.
 //  4. If anything has *drifted* (local bytes differ from server) and force is
-//     false, render the diff and return drifted=true without touching disk.
+//     false, render the diff and return the drifted entry without touching disk.
 //  5. Otherwise write everything that isn't already in sync. Secret-file
 //     content is fetched only for entries that need writing.
 //
@@ -807,7 +810,7 @@ func pickDockerfile(yamlPath, serverDockerfile string) string {
 // defaultSourceDir is the sourceDir to stamp on the saved yaml when no
 // existing local yaml pins one (typically ".." for subdir-mode pulls,
 // empty otherwise; see pullPlan.defaultSourceDir).
-func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary, force, jsonOutput, codeFlag bool, codeVersion string, codeOnly, keepEnv, noConfigPathUpdate, forceSuffixedYaml bool, defaultSourceDir string) (*pulledAppEntry, []pullSkipEntry, bool, error) {
+func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary, force, jsonOutput, codeFlag bool, codeVersion string, codeOnly, keepEnv, noConfigPathUpdate, forceSuffixedYaml bool, defaultSourceDir string) (*pulledAppEntry, []pullSkipEntry, *driftedAppEntry, error) {
 	// I4-D: --code-version without --code-version-with-yaml is a
 	// "rollback the source archive only" operation. Skip every
 	// server fetch + write that would otherwise touch the local
@@ -817,7 +820,7 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 	// refusal that's irrelevant to the source-only operation.
 	if codeOnly {
 		if err := os.MkdirAll(appDir, 0755); err != nil {
-			return nil, nil, false, fmt.Errorf("create app dir: %w", err)
+			return nil, nil, nil, fmt.Errorf("create app dir: %w", err)
 		}
 		entry := &pulledAppEntry{
 			ID:   target.ID,
@@ -836,35 +839,35 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 		if status, statusErr := apps.ComputeCodeVersionStatus(svc, cid, target.ID, appDir); statusErr == nil {
 			entry.CodeVersion = status
 		}
-		return entry, skips, false, nil
+		return entry, skips, nil, nil
 	}
 	raw, err := svc.GetApp(target.ID)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("fetch app: %w", err)
+		return nil, nil, nil, fmt.Errorf("fetch app: %w", err)
 	}
 
 	secretEnvVars, err := svc.GetAppSecretEnvVars(target.ID)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("fetch secret env vars: %w", err)
+		return nil, nil, nil, fmt.Errorf("fetch secret env vars: %w", err)
 	}
 	envVars, envErr := svc.GetAppEnvVars(target.ID)
 	if envErr != nil {
-		return nil, nil, false, fmt.Errorf("fetch env vars: %w", envErr)
+		return nil, nil, nil, fmt.Errorf("fetch env vars: %w", envErr)
 	}
 
 	secretList, err := svc.ListSecretFiles(target.ID)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("list secret files: %w", err)
+		return nil, nil, nil, fmt.Errorf("list secret files: %w", err)
 	}
 
 	overrideList, err := svc.ListOverrides(target.ID)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("list overrides: %w", err)
+		return nil, nil, nil, fmt.Errorf("list overrides: %w", err)
 	}
 
 	requiresMap, err := svc.GetAppRequires(target.ID)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("read requires: %w", err)
+		return nil, nil, nil, fmt.Errorf("read requires: %w", err)
 	}
 
 	serverState := apps.BuildServerStateForDiff(raw, cid, aid, secretEnvVars, envVars, secretList, overrideList, requiresMap)
@@ -892,7 +895,7 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 	} else {
 		yamlLeaf, err = apps.YAMLFilename(appDir, cid, target.ID)
 		if err != nil {
-			return nil, nil, false, fmt.Errorf("resolve yaml filename: %w", err)
+			return nil, nil, nil, fmt.Errorf("resolve yaml filename: %w", err)
 		}
 	}
 	yamlPath := filepath.Join(appDir, yamlLeaf)
@@ -911,7 +914,7 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 
 	yamlDiff, err := apps.ComputeYAMLDiff(yamlPath, serverState)
 	if err != nil {
-		return nil, nil, false, fmt.Errorf("yaml diff: %w", err)
+		return nil, nil, nil, fmt.Errorf("yaml diff: %w", err)
 	}
 	// I4-L: resolve env paths once after MergeUserEnvPaths and reuse
 	// for the diff, the on-disk write, and the --keep-env messages.
@@ -924,14 +927,14 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 	if len(secretEnvVars) > 0 {
 		secretEnvDiff, err = apps.ComputeEnvDiff(secretEnvPath, secretEnvVars)
 		if err != nil {
-			return nil, nil, false, fmt.Errorf("secret env diff: %w", err)
+			return nil, nil, nil, fmt.Errorf("secret env diff: %w", err)
 		}
 	}
 	envDiff := apps.SectionDiff{Status: apps.StatusInSync}
 	if len(envVars) > 0 {
 		envDiff, err = apps.ComputeEnvDiff(envPath, envVars)
 		if err != nil {
-			return nil, nil, false, fmt.Errorf("env diff: %w", err)
+			return nil, nil, nil, fmt.Errorf("env diff: %w", err)
 		}
 	}
 	secretFilesDiff := apps.SecretFilesDiff{Status: apps.StatusInSync}
@@ -943,7 +946,7 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 		}
 		secretFilesDiff, err = apps.ComputeSecretFilesDiff(paths, secretList)
 		if err != nil {
-			return nil, nil, false, fmt.Errorf("secret files diff: %w", err)
+			return nil, nil, nil, fmt.Errorf("secret files diff: %w", err)
 		}
 	}
 	overridesDiff := apps.OverridesDiff{Status: apps.StatusInSync}
@@ -956,7 +959,7 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 		}
 		overridesDiff, err = apps.ComputeOverridesDiff(paths, overrideList)
 		if err != nil {
-			return nil, nil, false, fmt.Errorf("overrides diff: %w", err)
+			return nil, nil, nil, fmt.Errorf("overrides diff: %w", err)
 		}
 	}
 
@@ -981,7 +984,7 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 			fmt.Printf("Review:    runos apps diff --app-id %s --cid %s\n", serverState.ID, cid)
 			fmt.Printf("Overwrite: runos apps pull --app-id %s --cid %s --force\n", serverState.ID, cid)
 		}
-		return nil, nil, true, nil
+		return nil, nil, &driftedAppEntry{ID: target.ID, Name: target.Name, RemoveAllLists: yamlDiff.RemoveAllLists}, nil
 	}
 
 	// Safe to write. yaml and env go through their shared helpers;
@@ -1032,7 +1035,7 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 		yamlRes, err = apps.SaveYAML(appDir, "", serverState)
 	}
 	if err != nil {
-		return nil, skips, false, fmt.Errorf("save yaml: %w", err)
+		return nil, skips, nil, fmt.Errorf("save yaml: %w", err)
 	}
 
 	// Filter platform-injected secret env vars (values claimed by
@@ -1158,14 +1161,14 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 		if len(secretEnvVars) > 0 {
 			secretEnvRes, err := apps.SaveSecretEnvAtPath(secretEnvPath, secretEnvVars)
 			if err != nil {
-				return entry, skips, false, fmt.Errorf("save secret env: %w", err)
+				return entry, skips, nil, fmt.Errorf("save secret env: %w", err)
 			}
 			entry.SecretEnv = &secretEnvRes
 		}
 		if len(envVars) > 0 {
 			envRes, err := apps.SaveEnvAtPath(envPath, envVars)
 			if err != nil {
-				return entry, skips, false, fmt.Errorf("save env: %w", err)
+				return entry, skips, nil, fmt.Errorf("save env: %w", err)
 			}
 			entry.Env = &envRes
 		}
@@ -1207,7 +1210,7 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 		entry.Dockerignore = &dockerRes
 	}
 
-	return entry, skips, false, nil
+	return entry, skips, nil, nil
 }
 
 // resolveCodeArchive returns the chosen archive. Empty codeVersion picks

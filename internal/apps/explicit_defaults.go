@@ -47,9 +47,8 @@ var (
 	emptyMeansAbsentInFile     = emptyValues{"md5": noText}
 
 	// An empty list of these removes everything on each deploy. No line keeps
-	// what the server has by then, or stops the deploy. They are the same only
-	// while the server has none, so a pull must not take such a line out without
-	// asking.
+	// what the server has by then, or stops the deploy. So a pull must not take
+	// such a line out without asking, also when the server has none now.
 	emptyListRemovesAll = []string{"domain", "domains", "nodeAffinityTags", "secretFiles"}
 )
 
@@ -74,7 +73,8 @@ func withoutExplicitDefaults(local, serverBytes []byte, server *PulledApp) expli
 		return explicitDefaults{text: local, additiveOnly: yamlIsSubset(local, serverBytes)} // an empty file too
 	}
 
-	d := defaultsDropper{lines: map[int]bool{}}
+	removeAll := emptyRemoveAllLists(parsed)
+	d := defaultsDropper{}
 	root := doc.Content[0]
 	d.drop(root, parsed, serverMap, emptyMeansAbsent)
 	// The server state has no top-level domain. An empty one removes the
@@ -97,15 +97,14 @@ func withoutExplicitDefaults(local, serverBytes []byte, server *PulledApp) expli
 	eachItem(root, parsed, serverMap, "secretFiles", func(n *yaml.Node, l, s map[string]any) {
 		d.drop(n, l, s, emptyMeansAbsentInFile)
 	})
-	slices.Sort(d.removeAll)
-	out := explicitDefaults{text: local, additiveOnly: mapIsSubset(parsed, serverMap), removeAll: slices.Compact(d.removeAll)}
-	if len(d.lines) == 0 {
+	out := explicitDefaults{text: local, additiveOnly: mapIsSubset(parsed, serverMap), removeAll: removeAll}
+	if len(d) == 0 {
 		return out
 	}
 
 	var kept strings.Builder
 	for i, line := range strings.SplitAfter(string(local), "\n") {
-		if !d.lines[i+1] {
+		if !d[i+1] {
 			kept.WriteString(line)
 		}
 	}
@@ -117,14 +116,31 @@ func withoutExplicitDefaults(local, serverBytes []byte, server *PulledApp) expli
 	return out
 }
 
-type defaultsDropper struct {
-	lines     map[int]bool // numbers of the lines that go, from 1
-	removeAll []string
+// emptyRemoveAllLists returns the names of emptyListRemovesAll that local gives as
+// an empty list, for the app or at a port.
+func emptyRemoveAllLists(local map[string]any) []string {
+	places := []any{local}
+	if ports, ok := local["servicePortMappings"].([]any); ok {
+		places = append(places, ports...)
+	}
+	var names []string
+	for _, name := range emptyListRemovesAll {
+		if slices.ContainsFunc(places, func(place any) bool {
+			fields, _ := place.(map[string]any)
+			return reflect.DeepEqual(fields[name], noList)
+		}) {
+			names = append(names, name)
+		}
+	}
+	return names
 }
+
+// defaultsDropper holds the numbers of the lines that go, from 1.
+type defaultsDropper map[int]bool
 
 // drop takes the fields that are empty in local, and that server does not have,
 // out of local, and notes their lines.
-func (d *defaultsDropper) drop(node *yaml.Node, local, server map[string]any, fields emptyValues) {
+func (d defaultsDropper) drop(node *yaml.Node, local, server map[string]any, fields emptyValues) {
 	for name, empty := range fields {
 		value, here := local[name]
 		if _, there := server[name]; !here || there || !isEmptyValue(value, empty) {
@@ -132,10 +148,7 @@ func (d *defaultsDropper) drop(node *yaml.Node, local, server map[string]any, fi
 		}
 		delete(local, name)
 		if key, _ := childOf(node, name); key != nil {
-			d.lines[key.Line] = true
-		}
-		if value != nil && slices.Contains(emptyListRemovesAll, name) {
-			d.removeAll = append(d.removeAll, name)
+			d[key.Line] = true
 		}
 	}
 }

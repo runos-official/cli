@@ -66,8 +66,8 @@ type SectionDiff struct {
 	//   "healthCheck (\"standard\")"
 	ServerOnlyFields []string `json:"serverOnlyFields,omitempty"`
 	// RemoveAllLists names the lists that the local yaml gives as empty, such as
-	// `secretFiles: []`, while the server has none. That is no difference, but
-	// a pull would lose the line, and with it the wish that the list stays empty.
+	// `secretFiles: []`. A pull would lose the line, and with it the wish that
+	// the list stays empty, also when the server has none and nothing differs.
 	RemoveAllLists []string `json:"-"`
 	// ServerOnlyKeys and LocalOnlyKeys are set only for a secretEnv
 	// section compared by key names (DiffReport.SecretValuesCompared
@@ -172,8 +172,9 @@ func (r *DiffReport) HasDrift() bool {
 //     content. Pure server-side additions (AdditiveOnly) are safe.
 //   - secret files / overrides: per-entry drift counts; local_missing
 //     entries are safe fresh-writes.
-//   - an empty list that means "remove all" counts, although the server has
-//     none now: the file that a pull writes does not have it (FCR 4073).
+//   - an empty list that means "remove all" counts, whether the server has
+//     entries or not: the file that a pull writes does not have it (FCR 4073,
+//     FCR 4107).
 //
 // A "true" here is the only thing that triggers pull's refusal.
 func (r *DiffReport) NeedsForceToOverwrite() bool {

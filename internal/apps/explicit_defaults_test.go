@@ -266,3 +266,42 @@ func TestAPullAsksBeforeItDropsAnEmptyListThatRemovesAll(t *testing.T) {
 		})
 	}
 }
+
+// Somebody added an entry on the server, and the file still says that there must
+// be none. A pull would write the entry over that line, so it asks (FCR 4107).
+func TestAPullAsksBeforeItOverwritesAnEmptyListThatTheServerFilled(t *testing.T) {
+	const port4000 = "    - port: 4000"
+	noDomain := func(s *PulledApp) { s.ServicePortMappings[0].Domains = nil }
+	domainAt4000 := func(s *PulledApp) { s.ServicePortMappings[1].Domains = []MappingDomain{{Fqdn: "api.example.com"}} }
+	secretFile := func(s *PulledApp) { s.SecretFiles = []SecretFile{{Filename: "a", MountPath: "/a", Local: "a"}} }
+	tag := func(s *PulledApp) { s.NodeAffinityTags = []string{"gpu"} }
+	none := func(*PulledApp) {}
+
+	for _, tc := range []struct {
+		name, line, after string
+		before, added     func(*PulledApp)
+		names             string
+	}{
+		{"secret files", "secretFiles: []", "", none, secretFile, "secretFiles"},
+		{"node tags", "nodeAffinityTags: []", "", none, tag, "nodeAffinityTags"},
+		{"domains of a port", "      domains: []", port4000, none, domainAt4000, "domains"},
+		{"domains of the app", "domain: []", "", noDomain, none, "domain"},
+		{"two lists, one is filled", "secretFiles: []\nnodeAffinityTags: []", "", none, tag, "nodeAffinityTags secretFiles"},
+		{"no line for secret files", "# nothing", "", none, secretFile, ""},
+		{"no line for node tags", "# nothing", "", none, tag, ""},
+		{"no line for domains", "# nothing", "", none, domainAt4000, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			before, server := plainServerApp(), plainServerApp()
+			tc.before(before)
+			tc.added(server)
+			r := diffOfYAML(t, addLine(t, pulledText(t, before), tc.after, tc.line), server)
+			if got := strings.Join(r.YAML.RemoveAllLists, " "); got != tc.names || r.NeedsForceToOverwrite() != (tc.names != "") {
+				t.Errorf("lists = %q, pull needs --force = %v; want %q\n%s", got, r.NeedsForceToOverwrite(), tc.names, r.YAML.UnifiedDiff)
+			}
+			if r.YAML.Status != StatusDrift {
+				t.Errorf("status = %s, want drift", r.YAML.Status)
+			}
+		})
+	}
+}
