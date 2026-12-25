@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Added
+
+- `runos access grants list` takes `--action` and `--reaches`. Together they list the grants that may give an action on a scope, for example Kubernetes access on one cluster: `--action 'k8s.*' --reaches cluster/<id>`. The list holds candidates: a grant can have ended, or have a condition.
+
 ### Changed
 
 - MCP tools that return a password, key, token or app secret now hide it by default. The tool reads nothing and says how to ask; pass `reveal=true` to get the value. The right to read secrets is still needed. The same commands in the terminal, and their `--json` output, are unchanged.

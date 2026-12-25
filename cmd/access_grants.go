@@ -9,6 +9,7 @@ import (
 	"github.com/runos-official/cli/internal/roidapi"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/pflag"
 )
 
 var grantFields = []string{"id", "subject", "role", "actions", "scope", "expires_at", "granted_by"}
@@ -22,24 +23,9 @@ var accessGrantsListCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		q := url.Values{}
-		for _, f := range []string{"subject", "role", "scope", "under", "cursor"} {
-			if v, _ := cmd.Flags().GetString(f); v != "" {
-				switch f {
-				case "scope", "under":
-					if v, err = accessScope(t.acct, v); err != nil {
-						return err
-					}
-				case "subject":
-					if err := validateListSubjectFilter(v); err != nil {
-						return err
-					}
-				}
-				q.Set(f, v)
-			}
-		}
-		if n, _ := cmd.Flags().GetInt("limit"); n > 0 {
-			q.Set("limit", strconv.Itoa(n))
+		q, err := grantListQuery(cmd.Flags(), t.acct)
+		if err != nil {
+			return err
 		}
 		res, err := t.do(roidapi.Call{Op: "listGrants", Query: q})
 		if err != nil {
@@ -47,6 +33,34 @@ var accessGrantsListCmd = &cobra.Command{
 		}
 		return t.print(res, outputFields("array", grantFields...))
 	},
+}
+
+// grantListQuery turns the filters of the list into the query of the request.
+// A scope may be a short form, which is placed under the account.
+func grantListQuery(flags *pflag.FlagSet, acct string) (url.Values, error) {
+	q := url.Values{}
+	for _, f := range []string{"subject", "role", "action", "scope", "under", "reaches", "cursor"} {
+		v, _ := flags.GetString(f)
+		if v == "" {
+			continue
+		}
+		switch f {
+		case "scope", "under", "reaches":
+			var err error
+			if v, err = accessScope(acct, v); err != nil {
+				return nil, err
+			}
+		case "subject":
+			if err := validateListSubjectFilter(v); err != nil {
+				return nil, err
+			}
+		}
+		q.Set(f, v)
+	}
+	if n, _ := flags.GetInt("limit"); n > 0 {
+		q.Set("limit", strconv.Itoa(n))
+	}
+	return q, nil
 }
 
 var accessGrantsShowCmd = &cobra.Command{
@@ -164,14 +178,19 @@ var accessGrantsAuditCmd = &cobra.Command{
 	},
 }
 
-func init() {
-	l := accessGrantsListCmd.Flags()
+func grantListFlags(l *pflag.FlagSet) {
 	l.String("subject", "", "Only grants to this subject (person:<id>, group:<id>, key:<id> or account_api_key:<public-id>)")
 	l.String("role", "", "Only grants of this role")
+	l.String("action", "", "Only grants that hold this action, by their role or their own list (k8s.pods.exec, or k8s.* for all of a kind)")
 	l.String("scope", "", "Only grants at exactly this scope")
 	l.String("under", "", "Grants at this scope and every scope below it")
+	l.String("reaches", "", "Grants at this scope, above it or below it: every grant that may count there (cluster/<id>)")
 	l.Int("limit", 0, "Page size (1 to 200)")
 	l.String("cursor", "", "The next_cursor of the previous page")
+}
+
+func init() {
+	grantListFlags(accessGrantsListCmd.Flags())
 
 	c := accessGrantsCreateCmd.Flags()
 	c.String("subject", "", "Who gets it: person:<id>, group:<id> or key:<id>")
