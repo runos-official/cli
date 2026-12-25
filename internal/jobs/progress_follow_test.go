@@ -112,6 +112,40 @@ func TestFollowJobProgressFirst_UsesProgressEndpointOnly(t *testing.T) {
 	}
 }
 
+// FCR 3971: the removed domains are printed once, before the stages, and
+// only when the server names one.
+func TestEmitProgressDelta_WarnsOnceAboutRemovedDomains(t *testing.T) {
+	t.Setenv("GITHUB_ACTIONS", "")
+	var out bytes.Buffer
+	state := NewProgressFollowState()
+	p := &DeploymentProgress{JobID: testJobID, State: "running", Stages: []ProgressStage{{ID: "queue_admission", State: "running"}}}
+	emitProgressDelta(&out, p, state)
+	p.RemovesDomains = []string{}
+	emitProgressDelta(&out, p, state)
+	if strings.Contains(out.String(), "custom domain") {
+		t.Fatalf("a warning without a removed domain:\n%s", out.String())
+	}
+	p.RemovesDomains = []string{"web.example.com"}
+	p.Stages = append(p.Stages, ProgressStage{ID: "build_start", State: "running"})
+	emitProgressDelta(&out, p, state)
+	emitProgressDelta(&out, p, state)
+	got := out.String()
+	if strings.Count(got, "Warning: This deploy removes 1 custom domain(s): web.example.com.") != 1 ||
+		strings.Index(got, "Warning:") > strings.Index(got, "build_start") {
+		t.Errorf("want one warning before the build stage:\n%s", got)
+	}
+}
+
+// The --json shape of a progress-served follow has the two fields, and
+// its error keeps the fixed text.
+func TestProgressToJobStatus_CarriesTheReason(t *testing.T) {
+	reason := &ProgressFailure{Code: "deploy.alias_changed", Message: "linked elsewhere"}
+	got := ProgressToJobStatus(&DeploymentProgress{JobID: testJobID, State: "failed", Failure: reason, RemovesDomains: []string{"web.example.com"}})
+	if got.Failure != reason || len(got.RemovesDomains) != 1 || got.Error != "deployment failed" {
+		t.Errorf("got %+v", got)
+	}
+}
+
 // TestProgressToJobStatus is the colocated unit test finding 1409
 // asks for: a table over every published DeploymentProgress state
 // (running, completed, failed, cancelled, timed_out), asserting the

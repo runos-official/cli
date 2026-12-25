@@ -1605,6 +1605,16 @@ func emitJSONError(cmd *cobra.Command, err error) error {
 			mergeAPIErrorBody(envelope, progressErr.Body)
 		}
 	}
+	// FCR 3971: the reason and the removed domains of a failed deploy.
+	var failed *jobs.DeployFailedError
+	if errors.As(err, &failed) {
+		if failed.Failure != nil {
+			envelope["failure"] = failed.Failure
+		}
+		if len(failed.RemovesDomains) > 0 {
+			envelope["removesDomains"] = failed.RemovesDomains
+		}
+	}
 	out, mErr := json.MarshalIndent(envelope, "", "  ")
 	if mErr != nil {
 		// Marshal can fail on cyclic structures, but our envelope is

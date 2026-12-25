@@ -4,7 +4,10 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
 	"time"
+
+	"github.com/runos-official/cli/internal/ghactions"
 )
 
 // ProgressFollowState is FollowState's analogue for the sanitized
@@ -14,6 +17,8 @@ import (
 type ProgressFollowState struct {
 	JobState   string
 	StageState map[string]string
+	// DomainsTold: the removed domains were printed already.
+	DomainsTold bool
 }
 
 // NewProgressFollowState returns a fresh state ready for the first
@@ -32,6 +37,15 @@ func emitProgressDelta(w io.Writer, p *DeploymentProgress, state *ProgressFollow
 		fmt.Fprintf(w, "job %s: %s\n", p.JobID, p.State)
 		state.JobState = p.State
 	}
+	if len(p.RemovesDomains) > 0 && !state.DomainsTold {
+		warning := fmt.Sprintf("This deploy removes %d custom domain(s): %s. The runos.yaml of this commit gives a list of domains without them.",
+			len(p.RemovesDomains), strings.Join(p.RemovesDomains, ", "))
+		fmt.Fprintf(w, "Warning: %s\n", warning)
+		if ghactions.Active() {
+			ghactions.Annotate(w, "warning", warning)
+		}
+		state.DomainsTold = true
+	}
 	for _, stage := range p.Stages {
 		if prev, seen := state.StageState[stage.ID]; seen && prev == stage.State {
 			continue
@@ -41,13 +55,30 @@ func emitProgressDelta(w io.Writer, p *DeploymentProgress, state *ProgressFollow
 	}
 }
 
+// DeployFailedError is a deploy job that ended as failed, read from the
+// progress endpoint. Failure is nil with a Conductor that does not send
+// the reason yet.
+type DeployFailedError struct {
+	JobID          string
+	Failure        *ProgressFailure
+	RemovesDomains []string
+}
+
+// Error gives the reason when Conductor names one, else where to look.
+func (e *DeployFailedError) Error() string {
+	if e.Failure == nil || e.Failure.Code == "job.failed" || e.Failure.Message == "" {
+		return fmt.Sprintf("job failed, see job %s in the Console", e.JobID)
+	}
+	return "job failed: " + e.Failure.Message
+}
+
 // progressTerminalErr returns the non-nil error FollowJob's contract
 // requires for a terminal failure/cancellation/timeout, mirroring
 // FollowJobWithServiceToWriterResult's status-string branch.
 func progressTerminalErr(p *DeploymentProgress) error {
 	switch p.State {
 	case "failed":
-		return fmt.Errorf("job failed")
+		return &DeployFailedError{JobID: p.JobID, Failure: p.Failure, RemovesDomains: p.RemovesDomains}
 	case "cancelled":
 		return fmt.Errorf("job cancelled")
 	case "timed_out":
@@ -104,6 +135,9 @@ func followProgressFrom(ctx context.Context, svc *Service, jobID string, w io.Wr
 //     as a state of its own. A consumer that switches on `.status`
 //     must handle it.
 //
+// Failure and RemovesDomains are the two additions of FCR 3971: only a
+// progress-served follow has them, and Error keeps its fixed text.
+//
 // The mapping is also lossy in shape, not only value: there is no
 // work-item list, no per-item log, no teardown block, because the
 // sanitized endpoint carries none of that by design.
@@ -112,6 +146,9 @@ func ProgressToJobStatus(p *DeploymentProgress) *JobStatus {
 		ID:     p.JobID,
 		Type:   "deploy",
 		Status: p.State,
+
+		Failure:        p.Failure,
+		RemovesDomains: p.RemovesDomains,
 	}
 	if n := len(p.Stages); n > 0 {
 		last := p.Stages[n-1]

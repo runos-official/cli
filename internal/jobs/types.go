@@ -10,6 +10,9 @@ type JobStatus struct {
 	Progress    string `json:"progress"`
 	CurrentStep string `json:"currentStep"`
 	Error       string `json:"error,omitempty"`
+	// Failure and RemovesDomains are set only by ProgressToJobStatus.
+	Failure        *ProgressFailure `json:"failure,omitempty"`
+	RemovesDomains []string         `json:"removesDomains,omitempty"`
 	// RawResult is the conductor's `result` field as raw JSON. Decoded
 	// per-job-type by the caller (e.g. `runos run` reads { exitCode,
 	// durationMs, imageTag } from app.run jobs to propagate the

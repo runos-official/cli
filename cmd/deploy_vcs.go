@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/runos-official/cli/internal/deploy"
+	"github.com/runos-official/cli/internal/ghactions"
 	"github.com/runos-official/cli/internal/git"
 	"github.com/runos-official/cli/internal/jobs"
 )
@@ -28,6 +29,9 @@ type vcsDeployJSONResponse struct {
 	SHA        string `json:"sha"`
 	ConfigPath string `json:"configPath,omitempty"`
 	PublicURL  string `json:"publicUrl,omitempty"`
+	// RemovesDomains: the custom domains that this deploy removed. Only
+	// a followed deploy can know them (FCR 3971).
+	RemovesDomains []string `json:"removesDomains,omitempty"`
 }
 
 // vcsDeployStreams returns the (stdout, human) writer pair runDeployVCS
@@ -172,7 +176,7 @@ func runDeployVCS(svc *deploy.Service, stateReader *deployStateReader, appID, sh
 		}
 	}
 
-	inGitHubActions := os.Getenv("GITHUB_ACTIONS") == "true"
+	inGitHubActions := ghactions.Active()
 
 	// Confirmation gate: same shape as the CLI-deploy branch. Auto-skipped
 	// in CI (non-TTY stdin) so workflows that pass --app + --sha don't need
@@ -193,7 +197,7 @@ func runDeployVCS(svc *deploy.Service, stateReader *deployStateReader, appID, sh
 		// human-readable line here (stderr under --json) so it never
 		// lands on stdout ahead of the JSON error envelope.
 		if inGitHubActions {
-			fmt.Fprintf(human, "::error::Failed to trigger deploy: %v\n", err)
+			ghactions.Annotate(human, "error", fmt.Sprintf("Failed to trigger deploy: %v", err))
 		}
 		return fmt.Errorf("failed to trigger VCS deploy: %w", err)
 	}
@@ -227,14 +231,14 @@ func runDeployVCS(svc *deploy.Service, stateReader *deployStateReader, appID, sh
 		return err
 	}
 	followCtx, followCancel := context.WithTimeout(context.Background(), 30*time.Minute)
-	_, jobErr := jobs.FollowJobProgressFirst(followCtx, followSvc, resp.JobID, human)
+	final, jobErr := jobs.FollowJobProgressFirst(followCtx, followSvc, resp.JobID, human)
 	followCancel()
 	if inGitHubActions {
 		fmt.Fprintln(human, "::endgroup::")
 	}
 	if jobErr != nil {
 		if inGitHubActions {
-			fmt.Fprintf(human, "::error::Deployment failed: %v\n", jobErr)
+			ghactions.Annotate(human, "error", fmt.Sprintf("Deployment failed: %v", jobErr))
 		}
 		return fmt.Errorf("deployment failed: %w", jobErr)
 	}
@@ -252,7 +256,7 @@ func runDeployVCS(svc *deploy.Service, stateReader *deployStateReader, appID, sh
 				publicURL = access.Link
 				fmt.Fprintf(human, "\nApp available at: %s\n", access.Link)
 				if inGitHubActions {
-					fmt.Fprintf(human, "::notice::App available at %s\n", access.Link)
+					ghactions.Annotate(human, "notice", "App available at "+access.Link)
 				}
 				break
 			}
@@ -262,6 +266,9 @@ func runDeployVCS(svc *deploy.Service, stateReader *deployStateReader, appID, sh
 	if jsonOutput {
 		envelope := vcsDeployJSONResponse{
 			JobID: resp.JobID, AppID: appID, SHA: sha, ConfigPath: configPath, PublicURL: publicURL,
+		}
+		if final != nil {
+			envelope.RemovesDomains = final.RemovesDomains
 		}
 		return writeJSON(stdout, envelope)
 	}

@@ -86,6 +86,10 @@ type stateWorld struct {
 	// job a person started. A 200 answers "running" until the last entry,
 	// which answers "completed".
 	progress []int
+	// progressEnd is the last progress state (default completed), and
+	// progressMore further JSON members of every 200, with a leading comma.
+	progressEnd  string
+	progressMore string
 	// jobStatus answers the general GET /jobs/job-1 read; 0 serves it.
 	jobStatus     int
 	progressReads int
@@ -326,8 +330,11 @@ func (w *stateWorld) serve() *httptest.Server {
 				state := "running"
 				if last {
 					state = "completed"
+					if w.progressEnd != "" {
+						state = w.progressEnd
+					}
 				}
-				rw.Write([]byte(`{"version":"runos.deployment-progress.v1","jobId":"` + jobIDOf(r.URL.Path) + `","appId":"` + worldAppID + `","state":"` + state + `","stages":[]}`))
+				rw.Write([]byte(`{"version":"runos.deployment-progress.v1","jobId":"` + jobIDOf(r.URL.Path) + `","appId":"` + worldAppID + `","state":"` + state + `","stages":[]` + w.progressMore + `}`))
 				return
 			}
 		case routeJobs:

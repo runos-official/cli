@@ -62,7 +62,7 @@ and updates the local config file. Use this to:
 func init() {
 	deployCmd.Flags().StringP("config", "c", "runos.yaml", "path to config file")
 	deployCmd.Flags().StringP("cid", "", "", "cluster ID (overrides default)")
-	deployCmd.Flags().BoolP("follow", "f", false, "follow job progress until completion; without it, deploy prints the job ID and exits 0 the moment the conductor accepts the request")
+	deployCmd.Flags().BoolP("follow", "f", false, "follow job progress until completion; without it, deploy prints the job ID and exits 0 the moment the conductor accepts the request. Only with it does a VCS deploy warn, before the build, which custom domains it removes")
 	deployCmd.Flags().BoolP("json", "j", false, "output response as JSON")
 	deployCmd.Flags().Bool("force", false, "deploy even when local diverges from the server (skips the pre-deploy drift gate), or when the CLI cannot read which custom domains or node tags the deploy may remove")
 	deployCmd.Flags().BoolP("yes", "y", false, "skip the deploy confirmation prompt (auto-skipped when stdin is not a terminal, e.g. CI)")

@@ -4,14 +4,19 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"strings"
+	"unicode"
 )
 
 // DeploymentProgress is the minimal runos.deployment-progress.v1
 // response from GET /jobs/:jobId/deployment-progress (handbook article
 // conductor-api/jobs/get-deployment-progress, story 340/FPL431). It
-// carries bound identifiers, states, timings and the published stage
-// enum only: no application logs, raw work-item output, job input or
-// result, actor, or credential metadata. Decoded with an explicit
+// carries bound identifiers, states, timings, the published stage enum,
+// and, from Conductor's manifest 50.24.0 on, the reason of a failure and
+// the custom domains that the deploy removes (FCR 3971). It carries no
+// application logs, raw work-item output, job input or other result,
+// actor, or credential metadata. An older Conductor sends neither of the
+// two, so both are optional. Decoded with an explicit
 // allowlist (no catch-all RawBody, unlike JobStatus): any field this
 // contract does not name is not a field this CLI should ever display.
 type DeploymentProgress struct {
@@ -23,6 +28,19 @@ type DeploymentProgress struct {
 	UpdatedAt  string          `json:"updatedAt"`
 	FinishedAt *string         `json:"finishedAt"`
 	Stages     []ProgressStage `json:"stages"`
+	// Failure is set only when the job failed.
+	Failure *ProgressFailure `json:"failure"`
+	// RemovesDomains is nil until the job checked its changes, and empty
+	// when no custom domain goes.
+	RemovesDomains []string `json:"removesDomains"`
+}
+
+// ProgressFailure is why a deploy failed: a fixed reason code and a
+// sentence that Conductor wrote. An error that Conductor does not name
+// has the code job.failed.
+type ProgressFailure struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // ProgressStage is one entry of DeploymentProgress.Stages. State is the
@@ -102,5 +120,22 @@ func (s *Service) GetDeploymentProgress(jobID string) (*DeploymentProgress, erro
 	if progress.JobID != jobID {
 		return nil, fmt.Errorf("deployment progress response named job %q, requested %q", progress.JobID, jobID)
 	}
+	if progress.Failure != nil {
+		progress.Failure.Message = plainLine(progress.Failure.Message)
+	}
+	for i, name := range progress.RemovesDomains {
+		progress.RemovesDomains[i] = plainLine(name)
+	}
 	return &progress, nil
+}
+
+// plainLine replaces every control character, so a text of the server
+// can neither start a new line nor move the cursor of a terminal.
+func plainLine(s string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
+			return ' '
+		}
+		return r
+	}, s)
 }
