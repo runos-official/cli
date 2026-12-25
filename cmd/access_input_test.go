@@ -362,10 +362,10 @@ func TestGrantBodyCarriesConditionsAndExpiry(t *testing.T) {
 	}
 }
 
-// grantBody must build the canonical account_api_key subject from --key,
-// never inventing a client-side role restriction: FPL413 requires the
-// server to be the one that refuses a role on a machine subject, so
-// grantBody passes --role through unchanged for the server to decide.
+// grantBody must build the canonical account_api_key subject from --key. An
+// Account API Key takes explicit actions only, so --key with --role is
+// refused here, before any request (FCR 2628). That no request goes out is
+// in TestGrantCreateWithKeyAndRoleSendsNoRequest.
 func TestGrantBodyBuildsAccountAPIKeySubjectFromKeyFlag(t *testing.T) {
 	now := time.Date(2026, 10, 16, 12, 0, 0, 0, time.UTC)
 	f := grantFlags{keyID: "key_abc123", actions: []string{"apps.deploy"}, scope: "cluster/c1"}
