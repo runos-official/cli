@@ -291,12 +291,7 @@ func runRun(cmd *cobra.Command, args []string) (rerr error) {
 
 	resp, err := svc.Run(appID, sha, command, timeoutSeconds)
 	if err != nil {
-		// Surface conductor 409 (already in flight) verbatim; the body
-		// names the in-flight jobId so the user can attach to it.
-		var apiErr *deploy.APIError
-		if errors.As(err, &apiErr) && apiErr.StatusCode == http.StatusConflict {
-			return fmt.Errorf("another run is already in progress for this app: %s", strings.TrimSpace(string(apiErr.Body)))
-		}
+		// The server's sentence names the cause of a 409, and the job of a run in flight.
 		return fmt.Errorf("failed to trigger run: %w", err)
 	}
 

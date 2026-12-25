@@ -40,7 +40,7 @@ func (s *Service) GetNetworkAccess(appID string) ([]NetworkAccess, error) {
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, string(body))
+		return nil, &APIError{StatusCode: resp.StatusCode, Body: body}
 	}
 
 	return decodeNetworkAccess(body)

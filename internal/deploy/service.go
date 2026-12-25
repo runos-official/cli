@@ -27,17 +27,27 @@ type Service struct {
 // conductor responds with a non-2xx status. Callers that need to
 // branch on the status code (e.g. suppressing a 404 warning when the
 // AppDocument hasn't been minted yet on first deploy) errors.As to
-// reach the typed value. The Error() string format is identical to
-// the historic plain-error shape so callers that only print get the
-// same message.
+// reach the typed value.
 type APIError struct {
 	StatusCode int
 	Body       []byte
 }
 
-// Error renders the same one-liner the historic GET methods emitted.
+// Error is the message of the server, with the status and the code when it
+// has one, as the manifest commands print it. A body without a message is
+// shown as it came: it is the only clue.
 func (e *APIError) Error() string {
-	return fmt.Sprintf("API error (%d): %s", e.StatusCode, string(e.Body))
+	var envelope struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if json.Unmarshal(e.Body, &envelope) != nil || envelope.Error == "" {
+		return fmt.Sprintf("API error (%d): %s", e.StatusCode, string(e.Body))
+	}
+	if envelope.Code != "" {
+		return fmt.Sprintf("%s (HTTP %d, %s)", envelope.Error, e.StatusCode, envelope.Code)
+	}
+	return fmt.Sprintf("%s (HTTP %d)", envelope.Error, e.StatusCode)
 }
 
 // PrepareResponse is the response from the prepare-cli-deployment endpoint.
@@ -464,7 +474,7 @@ func (s *Service) FindAppByName(appName string) (*AppInfo, error) {
 	}
 
 	if resp.StatusCode >= 400 {
-		return nil, fmt.Errorf("API error (%d): %s", resp.StatusCode, string(body))
+		return nil, &APIError{StatusCode: resp.StatusCode, Body: body}
 	}
 
 	// I26-O / I26-U: conductor 16.0.0 wrapped /apps in an `{apps: [...]}`

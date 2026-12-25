@@ -17,8 +17,8 @@ func TestARefusedUploadShowsNoSecret(t *testing.T) {
 		once  = "upload-marker-0123456789"
 	)
 	for _, row := range []struct{ name, body, keeps string }{
-		{"the address", `{"error":"no upload at URL","code":"deploy.upload_refused"}`, `"code":"deploy.upload_refused"`},
-		{"the path and the query", `{"error":"no upload at /upload/` + path + `?signature=` + query + `","code":"deploy.upload_refused"}`, `"code":"deploy.upload_refused"`},
+		{"the address", `{"error":"no upload at URL","code":"deploy.upload_refused"}`, "deploy.upload_refused"},
+		{"the path and the query", `{"error":"no upload at /upload/` + path + `?signature=` + query + `","code":"deploy.upload_refused"}`, "deploy.upload_refused"},
 		{"a part of the path", `{"code":"x","detail":{"tried":["` + path + `"],"n":12345678901234567890}}`, `"n":12345678901234567890`},
 		{"the token", `{"error":"Bearer ` + once + ` is used","code":"x"}`, "is used"},
 		{"a field for a secret", `{"code":"x","token":"other-marker","upload_url":"https://x.example.test/other-marker"}`, `"code":"x"`},
@@ -44,7 +44,7 @@ func TestARefusedUploadShowsNoSecret(t *testing.T) {
 	}
 }
 
-// A refusal without a secret stays as the server sent it.
+// A refusal without a secret keeps the body as the server sent it, and shows its message.
 func TestAnOrdinaryUploadRefusalIsUnchanged(t *testing.T) {
 	const body = `{ "error": "the upload is closed",  "code": "deploy.upload_closed" }`
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
@@ -53,7 +53,11 @@ func TestAnOrdinaryUploadRefusalIsUnchanged(t *testing.T) {
 	}))
 	defer srv.Close()
 	err := NewService(srv.URL, "tok", "c1", "a1").UploadTarball("/upload/abc", "t", strings.NewReader("x"))
-	if err == nil || err.Error() != "API error (409): "+body {
-		t.Errorf("err = %v, want the body as it came", err)
+	var refused *APIError
+	if !errors.As(err, &refused) || string(refused.Body) != body {
+		t.Fatalf("err = %v, want the body as it came", err)
+	}
+	if want := "the upload is closed (HTTP 409, deploy.upload_closed)"; err.Error() != want {
+		t.Errorf("text = %q, want %q", err.Error(), want)
 	}
 }
