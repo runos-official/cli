@@ -242,9 +242,16 @@ func Execute() {
 	// Captured before cobra runs, because the raw line is what names the
 	// command the operator meant.
 	typed := os.Args[1:]
+	if expectedEnvRefusal != nil && !allowedInUnexpectedEnv(typed, expectedEnvRefusal) {
+		fmt.Fprintln(os.Stderr, "Error:", expectedEnvRefusal)
+		os.Exit(1)
+	}
 	installGateObserver(rootCmd)
 	executed, err := rootCmd.ExecuteC()
 	if err != nil {
+		if expectedEnvRefusal != nil {
+			exitWithoutExplaining(executed, err)
+		}
 		if printGateRefusal(executed, rootCmd, err, os.Stderr) {
 			os.Exit(1)
 		}
@@ -285,7 +292,7 @@ func Execute() {
 	// This costs no request when cobra DID run a command. The probe
 	// returns before any I/O unless cobra resolved a command that is not
 	// runnable and left tokens over, which is the shape a gate leaves.
-	if explainUnresolvedParentSurvivor(rootCmd, typed) {
+	if expectedEnvRefusal == nil && explainUnresolvedParentSurvivor(rootCmd, typed) {
 		os.Exit(1)
 	}
 }
@@ -340,6 +347,10 @@ func init() {
 	// guard sees `build-image` and skips the manifest duplicate, while still
 	// reusing this harbor parent for the manifest-driven harbor verbs.
 	wireStaticHarborSubtree()
+
+	// Decided before anything below can reach the API: the load of the command list, and the kube
+	// credential run that skips it. Execute refuses the command.
+	expectedEnvRefusal = config.CheckExpectedEnv()
 
 	if skipsStartupManifest(os.Args) {
 		strictenParentExitCodes(rootCmd)

@@ -47,6 +47,10 @@ func shouldBootstrapManifest(cmdName, parentName string, manifestPresent bool) b
 }
 
 func registerDynamicCommands() error {
+	// The load below can call the API of the environment that nobody expects.
+	if expectedEnvRefusal != nil {
+		return expectedEnvRefusal
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err

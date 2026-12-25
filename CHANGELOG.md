@@ -4,6 +4,7 @@
 
 ### Added
 
+- `RUNOS_EXPECT_ENV` names the environment that a script or an agent must use. When the CLI is configured for another one, or not at all, the command stops with exit code 1 before any request. Nothing changes when the variable is not set.
 - `runos access grants list` takes `--action` and `--reaches`. Together they list the grants that may give an action on a scope, for example Kubernetes access on one cluster: `--action 'k8s.*' --reaches cluster/<id>`. The list holds candidates: a grant can have ended, or have a condition.
 - `runos deploy --follow` with an Account API Key or a Personal Access Token now says why the deploy failed, when the server names the reason, and warns before the build which custom domains a deploy from a repository removes, in GitHub Actions also as an annotation. For another failure it names the job to open in the Console. `--json` has the same in `failure` and `removesDomains`. When the deploy fails, `removesDomains` is what it planned to remove: the domains can still be there. It needs an API that sends these fields; with an older one the CLI only names the job.
 

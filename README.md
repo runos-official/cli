@@ -141,7 +141,28 @@ Set `RUNOS_ENVIRONMENTS_FILE` to an absolute JSON file to use a private environm
 | `RUNOS_API_URL` | Override the API endpoint |
 | `CONSOLE_URL` | Override the web console URL |
 | `RUNOS_CLUSTER_ID` | Default cluster ID for cluster-scoped commands |
+| `RUNOS_EXPECT_ENV` | Name of the environment that this shell must use. A command stops when the configuration is for another one (see below) |
 | `RUNOS_CREDENTIAL_PASSPHRASE` | Keep identity service sign-in secrets in an encrypted file on a host with no OS credential store |
+
+### Guard against the wrong environment
+
+A script or an agent often selects an environment with its own `HOME` or `RUNOS_CONFIG_DIR`. When that step fails, the next command uses the configuration of the person, which can be production. Set `RUNOS_EXPECT_ENV` in an earlier and separate step, so that both can not fail together:
+
+```bash
+export RUNOS_EXPECT_ENV=beta
+export RUNOS_CONFIG_DIR=/path/to/beta-config
+```
+
+With the variable set, a command runs only when the configuration records that its addresses are the ones of that environment. In each other case it prints the reason and stops with exit code 1, before any request and without a change of a file:
+
+- The configuration is for another environment, there is no configuration, or it can not be read.
+- An address was set by hand, or comes from `RUNOS_API_URL` or `CONSOLE_URL`. The environment is then `custom`. `RUNOS_EXPECT_ENV=custom` accepts every such address, so it does not protect against production.
+- An old configuration has the name of the environment but no record of its addresses.
+- The variable is empty.
+
+`runos help`, `runos version`, `runos config get` and `runos config env` without a name always run. In a directory without a configuration, `runos config env <name>` and `runos config set` for `api-url`, `console-url` and `auth-issuer` run too. To change the environment of an existing configuration, unset the variable first.
+
+When the variable is not set, nothing changes.
 
 ### Custom URLs
 

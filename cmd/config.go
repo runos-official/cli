@@ -18,7 +18,12 @@ import (
 var configCmd = &cobra.Command{
 	Use:   "config",
 	Short: "Manage CLI configuration",
-	Long:  `View and modify CLI configuration settings.`,
+	Long: `View and modify CLI configuration settings.
+
+A script or an agent can set RUNOS_EXPECT_ENV to the environment that it means, for example
+beta. When the configuration is for another environment, or there is none, a command then
+stops with exit code 1 before any request. When the variable is not set, nothing changes.
+'runos config get env' shows the environment in force.`,
 }
 
 var configEnvCmd = &cobra.Command{
