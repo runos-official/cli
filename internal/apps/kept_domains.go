@@ -119,6 +119,14 @@ func (k KeptDomains) leaveOutChosen(server *PulledApp, raw map[string]any, archi
 	if class == "" && chosen != "" {
 		stay = append(stay, "resourceRequirementClassId "+chosen)
 	}
+	if chosen == "custom" { // no class says what these are
+		for _, name := range []string{"replicas", "cpuRequestMc", "cpuLimitMc", "memoryRequestMb", "memoryLimitMb"} {
+			has, ok := asInt(raw[name])
+			if _, said := stated[name]; ok && !said {
+				stay = append(stay, fmt.Sprintf("%s %d", name, has))
+			}
+		}
+	}
 	server.ResourceRequirementClassID = class
 	value := func(name string) *int {
 		v, ok := stated[name]

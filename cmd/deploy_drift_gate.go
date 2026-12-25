@@ -194,6 +194,10 @@ func preDeployDriftCheck(src *deployStatePhase, c *deploy.DeployConfig, aid, cid
 			printDiffReport(report)
 			fmt.Println()
 			emitDeletionWarning()
+		} else {
+			for _, note := range report.Chosen {
+				fmt.Fprintf(os.Stderr, "Note: %s\n", note)
+			}
 		}
 		return nil
 	}

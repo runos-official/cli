@@ -130,8 +130,11 @@ type DiffReport struct {
 	// silently set class=custom because cpu/mem/replicas overrides
 	// disagreed with the named class), so users don't read the resulting
 	// `class` drift as a fresh problem on every sync.
-	Notes []string    `json:"notes,omitempty"`
-	YAML  SectionDiff `json:"yaml"`
+	Notes []string `json:"notes,omitempty"`
+	// Chosen is the note of Notes on what the server chose for a new app. The
+	// deploy gate prints it also when nothing differs.
+	Chosen []string    `json:"-"`
+	YAML   SectionDiff `json:"yaml"`
 	// SecretEnv compares the local sensitive (Secret-backed) env file
 	// against the K8s Secret. Values are redacted in display by the
 	// diff command's --redact-secrets flag.

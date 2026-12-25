@@ -215,6 +215,7 @@ func BuildDiffReportKeepingDomains(svc DiffSource, localApp *PulledApp, yamlPath
 		AppID:                serverState.ID,
 		AppName:              serverState.App,
 		Notes:                slices.Concat(buildClassFlapNotes(localApp, raw), stayingDomainsNotes(stays), stayingTagsNotes(tagsStay), chosenNotes(chosen)),
+		Chosen:               chosenNotes(chosen),
 		YAML:                 yamlDiff,
 		SecretEnv:            secretEnvDiff,
 		Env:                  envDiff,
