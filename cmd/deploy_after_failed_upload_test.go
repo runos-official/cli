@@ -55,19 +55,22 @@ func yamlAfterAFailedUpload(t *testing.T, w *stateWorld, yaml string) string {
 // app. The drift check stopped that deploy, because the server had chosen a
 // resource class that runos.yaml does not name.
 func TestTheDeployAfterAFailedFirstUploadUsesTheNewApp(t *testing.T) {
+	const class = "resourceRequirementClassId app.sl1.beff"
+	const custom = "cpuRequestMc 100, cpuLimitMc 500, memoryRequestMb 128, memoryLimitMb 256"
 	failedBuild := []any{map[string]any{"cliUploadId": "up-1", "pushTime": "2026-01-01T00:00:00Z", "buildStatus": "failed"}}
 	for _, tc := range []struct {
 		name, lines string
 		chosen      map[string]any
 		archives    []any
+		note        string // the values that the CLI names, because the yaml does not
 	}{
-		{name: "no resources in the yaml"},
-		{name: "the replicas of the class", lines: "replicas: 1\n"},
-		{name: "other replicas", lines: "replicas: 2\n", chosen: map[string]any{"replicas": 2, "resourceRequirementClassId": "custom"}},
-		{name: "a class with other replicas", lines: "resourceRequirementClassId: app.sl1.beff\nreplicas: 2\n", chosen: map[string]any{"replicas": 2, "resourceRequirementClassId": "custom"}},
-		{name: "a cluster domain", chosen: map[string]any{"clusterDomainId": "dom01"}},
-		{name: "a class and a cluster domain", lines: "resourceRequirementClassId: app.sl1.beff\n", chosen: map[string]any{"clusterDomainId": "dom01"}},
-		{name: "a build that failed", lines: "replicas: 1\n", archives: failedBuild},
+		{name: "no resources in the yaml", note: class},
+		{name: "the replicas of the class", lines: "replicas: 1\n", note: class},
+		{name: "other replicas", lines: "replicas: 2\n", chosen: map[string]any{"replicas": 2, "resourceRequirementClassId": "custom"}, note: "resourceRequirementClassId custom, " + custom},
+		{name: "a class with other replicas", lines: "resourceRequirementClassId: app.sl1.beff\nreplicas: 2\n", chosen: map[string]any{"replicas": 2, "resourceRequirementClassId": "custom"}, note: custom},
+		{name: "a cluster domain", chosen: map[string]any{"clusterDomainId": "dom01"}, note: class + ", clusterDomainId dom01"},
+		{name: "a class and a cluster domain", lines: "resourceRequirementClassId: app.sl1.beff\n", chosen: map[string]any{"clusterDomainId": "dom01"}, note: "clusterDomainId dom01"},
+		{name: "a build that failed", lines: "replicas: 1\n", archives: failedBuild, note: class},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			w := newAppWorld(t, tc.chosen)
@@ -81,6 +84,9 @@ func TestTheDeployAfterAFailedFirstUploadUsesTheNewApp(t *testing.T) {
 			}
 			if n := w.count(routeUpload); n != 2 {
 				t.Errorf("%d uploads, want the failed one and a new one", n)
+			}
+			if want := "Note: chosen by the server, not in runos.yaml: " + tc.note + ". This deploy keeps it.\n"; !strings.Contains(run.stderr, want) {
+				t.Errorf("stderr does not say %q:\n%s", want, run.stderr)
 			}
 		})
 	}
