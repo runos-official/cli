@@ -766,8 +766,8 @@ func domainCheckExitGate(respBody []byte) error {
 //
 // Detection otherwise: any element containing `=` that doesn't parse as
 // JSON trips the gate.
-func refuseAmbiguousKeyValueArray(flagName string, raw []string, itemType string) error {
-	if itemType == "string" {
+func refuseAmbiguousKeyValueArray(flagName string, raw []string, field manifest.Field) error {
+	if field.ItemType == "string" {
 		return nil
 	}
 	for _, elem := range raw {
@@ -778,7 +778,11 @@ func refuseAmbiguousKeyValueArray(flagName string, raw []string, itemType string
 		if err := json.Unmarshal([]byte(elem), &probe); err == nil {
 			continue
 		}
-		return fmt.Errorf("--%s: element %q looks like `key=value` shape, but this field expects structured objects. Pass JSON instead, e.g. --%s '{\"port\":3000,\"standardHttps\":true}' (single object) or --%s '[{...},{...}]' (array). Repeat the flag to add multiple elements, or put the whole body in a YAML file and pass -f <file>.", flagName, elem, flagName, flagName)
+		example := listItemExample(field)
+		if len(field.ItemFields) == 0 {
+			example = `{"port":3000,"standardHttps":true}` // the list this refusal was first written for
+		}
+		return fmt.Errorf("--%s: element %q looks like `key=value` shape, but this field expects structured objects. Pass JSON instead, e.g. --%s '%s' (single object) or --%s '[{...},{...}]' (array). Repeat the flag to add multiple elements, or put the whole body in a YAML file and pass -f <file>.", flagName, elem, flagName, example, flagName)
 	}
 	return nil
 }
@@ -1170,7 +1174,7 @@ func collectInput(cmd *cobra.Command, args []string, cmdDef manifest.Command) (m
 				if field.Format == "key_value" {
 					result[field.Name] = parseKeyValueTags(val)
 				} else {
-					if err := refuseAmbiguousKeyValueArray(flagName, val, field.ItemType); err != nil {
+					if err := refuseAmbiguousKeyValueArray(flagName, val, field); err != nil {
 						return nil, err
 					}
 					result[field.Name] = coerceArrayFlagValue(val, field.ItemType)

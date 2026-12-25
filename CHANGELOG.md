@@ -14,6 +14,7 @@
 ### Fixed
 
 - A refusal by the server of `runos deploy`, `runos run`, `runos apps build` and the reads that they make now shows the message, the HTTP status and the code. Before, it printed the raw JSON answer. `--json` is unchanged, except when `runos run` is refused with a 409: there it now has the message and the fields of the server, such as `inFlightJobId`, and no longer the JSON inside a text.
+- The help of a flag that takes a list of objects, such as `--hosts` and `--zones` of `runos clusters dns-apply`, now shows a value that works, and says that `'[]'` is the empty list. The refusal of `key=value` for such a flag names the fields of that list. Before, it showed the fields of a port mapping for every flag.
 - The installer for Linux and macOS now stops when the GitHub CLI (`gh`) is present and does not confirm the signature of the release. Before, it stopped only for some of the answers of `gh`, and installed with a warning after "no attestations found" or a signature of another repository. It still goes on with a warning when the check could not run: `gh` absent, too old or not signed in, no network, a rate limit, or a server error.
 - The installer for Windows now asks `gh` for the signature too, by the same rule. Before, it compared only the digest and did not say so.
 - Both installers now say "Verified digest" after they compared only the digest. A full disk no longer leaves a broken `runos`, no digest is taken over plain HTTP, and an installer script that arrives cut off ends with an error.

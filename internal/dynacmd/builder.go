@@ -1308,7 +1308,7 @@ func addFieldFlags(cmd *cobra.Command, fields []manifest.Field, cmdPath string) 
 			// JSON-coerces the elements so a single `--flag '[{...},{...}]'`
 			// expands to the full array on the wire, while
 			// `--flag a --flag b` stays a string list as before.
-			cmd.Flags().StringArray(flagName, nil, description)
+			cmd.Flags().StringArray(flagName, nil, description+arrayFlagUsage(flagName, field))
 
 		case "boolean":
 			defaultVal := false

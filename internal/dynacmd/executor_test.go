@@ -336,7 +336,7 @@ func TestParseKeyValueTags(t *testing.T) {
 func TestRefuseAmbiguousKeyValueArray(t *testing.T) {
 	t.Parallel()
 	t.Run("bare key=value element refused", func(t *testing.T) {
-		err := refuseAmbiguousKeyValueArray("service-port-mappings", []string{"port=3000"}, "object")
+		err := refuseAmbiguousKeyValueArray("service-port-mappings", []string{"port=3000"}, manifest.Field{ItemType: "object"})
 		if err == nil {
 			t.Fatal("expected pre-network refusal")
 		}
@@ -347,36 +347,36 @@ func TestRefuseAmbiguousKeyValueArray(t *testing.T) {
 		}
 	})
 	t.Run("multiple comma-separated k=v elements refused", func(t *testing.T) {
-		err := refuseAmbiguousKeyValueArray("foo", []string{"port=3000,standardHttps=true"}, "object")
+		err := refuseAmbiguousKeyValueArray("foo", []string{"port=3000,standardHttps=true"}, manifest.Field{ItemType: "object"})
 		if err == nil {
 			t.Fatal("expected pre-network refusal")
 		}
 	})
 	t.Run("JSON object element passes", func(t *testing.T) {
-		err := refuseAmbiguousKeyValueArray("foo", []string{`{"port":3000,"standardHttps":true}`}, "object")
+		err := refuseAmbiguousKeyValueArray("foo", []string{`{"port":3000,"standardHttps":true}`}, manifest.Field{ItemType: "object"})
 		if err != nil {
 			t.Errorf("JSON should pass, got: %v", err)
 		}
 	})
 	t.Run("JSON array element passes", func(t *testing.T) {
-		err := refuseAmbiguousKeyValueArray("foo", []string{`[{"port":3000}]`}, "object")
+		err := refuseAmbiguousKeyValueArray("foo", []string{`[{"port":3000}]`}, manifest.Field{ItemType: "object"})
 		if err != nil {
 			t.Errorf("JSON array should pass, got: %v", err)
 		}
 	})
 	t.Run("bare string list with no = passes", func(t *testing.T) {
-		err := refuseAmbiguousKeyValueArray("tags", []string{"one", "two"}, "object")
+		err := refuseAmbiguousKeyValueArray("tags", []string{"one", "two"}, manifest.Field{ItemType: "object"})
 		if err != nil {
 			t.Errorf("bare strings should pass, got: %v", err)
 		}
 	})
 	t.Run("empty slice passes", func(t *testing.T) {
-		if err := refuseAmbiguousKeyValueArray("foo", nil, "object"); err != nil {
+		if err := refuseAmbiguousKeyValueArray("foo", nil, manifest.Field{ItemType: "object"}); err != nil {
 			t.Errorf("nil should pass, got: %v", err)
 		}
 	})
 	t.Run("mixed JSON + k=v refused on the k=v element", func(t *testing.T) {
-		err := refuseAmbiguousKeyValueArray("foo", []string{`{"port":3000}`, "port=9090"}, "object")
+		err := refuseAmbiguousKeyValueArray("foo", []string{`{"port":3000}`, "port=9090"}, manifest.Field{ItemType: "object"})
 		if err == nil {
 			t.Fatal("expected refusal for mixed input")
 		}
@@ -399,26 +399,26 @@ func TestRefuseAmbiguousKeyValueArray_SSHKeys(t *testing.T) {
 
 	t.Run("itemType string never gates", func(t *testing.T) {
 		for _, key := range []string{rsa, ecdsa, "port=3000"} {
-			if err := refuseAmbiguousKeyValueArray("ssh-keys", []string{key}, "string"); err != nil {
+			if err := refuseAmbiguousKeyValueArray("ssh-keys", []string{key}, manifest.Field{ItemType: "string"}); err != nil {
 				t.Errorf("itemType string must never gate, got: %v", err)
 			}
 		}
 	})
 	t.Run("whitespace before = passes even without itemType", func(t *testing.T) {
 		for _, key := range []string{rsa, ecdsa} {
-			if err := refuseAmbiguousKeyValueArray("ssh-keys", []string{key}, ""); err != nil {
+			if err := refuseAmbiguousKeyValueArray("ssh-keys", []string{key}, manifest.Field{ItemType: ""}); err != nil {
 				t.Errorf("a key with whitespace before = must pass, got: %v", err)
 			}
 		}
 	})
 	t.Run("k=v with no whitespace before = still refused", func(t *testing.T) {
-		err := refuseAmbiguousKeyValueArray("disks", []string{"name=root"}, "object")
+		err := refuseAmbiguousKeyValueArray("disks", []string{"name=root"}, manifest.Field{ItemType: "object"})
 		if err == nil {
 			t.Fatal("expected refusal for a genuine key=value element")
 		}
 	})
 	t.Run("refusal names the -f route", func(t *testing.T) {
-		err := refuseAmbiguousKeyValueArray("disks", []string{"name=root"}, "object")
+		err := refuseAmbiguousKeyValueArray("disks", []string{"name=root"}, manifest.Field{ItemType: "object"})
 		if err == nil {
 			t.Fatal("expected refusal")
 		}
