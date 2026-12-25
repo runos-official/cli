@@ -130,6 +130,21 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 		return false, retiredEnvironmentCaptureError(ctx, &before, cleanupErr)
 	}
 
+	moveTo := func(current *config.Config) {
+		current.ApplyEnvironment(rc.Default, target.Domains.Console, target.Domains.APIURL())
+		if err := current.ApplyEnvironmentAuth(target.Auth); err != nil {
+			current.AuthIssuer = ""
+		}
+	}
+	// Ask the gate about the new profile while the saved one and its sign-in are still
+	// there. A catalog entry with URLs of two environments changes nothing.
+	candidate := before.Clone()
+	moveTo(&candidate)
+	if mm := config.CheckEnvironmentConsistency(&candidate, config.ConsistencyFull); mm != nil {
+		mm.Fix = "try again later; the RunOS catalog is wrong, and this profile was not changed"
+		return false, mm
+	}
+
 	moved, err := cfg.UpdateLocalContext(ctx, func(current *config.Config) bool {
 		env := current.GetEnv()
 		if env != retiredEnvironment && (env != config.EnvCustom || !onRetiredEntry(current, rc)) {
@@ -141,10 +156,7 @@ func moveOffRetiredEnvironment(cmd *cobra.Command, cfg *config.Config, report si
 		retired := current.Roid
 		current.ClearSession()
 		current.Roid = retired
-		current.ApplyEnvironment(rc.Default, target.Domains.Console, target.Domains.APIURL())
-		if err := current.ApplyEnvironmentAuth(target.Auth); err != nil {
-			current.AuthIssuer = ""
-		}
+		moveTo(current)
 		return true
 	})
 	if err != nil {

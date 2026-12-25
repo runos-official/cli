@@ -98,6 +98,7 @@
 - A refusal that tells you to set an input, such as `acceptControlPlaneOutage=true`, now names the flag to type, `--accept-control-plane-outage`. `--json` and the MCP tools keep the message of the server.
 - `runos account switch` and `runos account add` now refuse a browser sign-in when the API and the Console of the profile belong to different environments, as `runos login` does. Before, they sent you to the Console of the other environment with a code it does not know.
 - `runos config set api-url` and `runos config set console-url` now print the address that the new one replaces. When `RUNOS_API_URL` or `CONSOLE_URL` is set, they say that commands in this shell still use that address.
+- `runos login` now changes nothing when the list of RunOS environments gives a sign-in issuer of another environment than its addresses. Before, it refused the sign-in, but it had already saved the wrong issuer, or had ended the sign-in of the old beta environment.
 
 ### Security
 

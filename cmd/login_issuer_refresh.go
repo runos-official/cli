@@ -144,6 +144,11 @@ func refreshEmptyAuthIssuer(cfg *config.Config, report signInReporter, notice io
 		*cfg = before
 		return
 	}
+	if config.CheckEnvironmentConsistency(cfg, config.ConsistencyFull) != nil {
+		// The entry names URLs of two environments. The gate after this refuses the profile, and
+		// the saved one keeps its empty issuer, so a corrected catalog repairs it.
+		return
+	}
 	if err := cfg.Save(); err != nil {
 		*cfg = before
 		return

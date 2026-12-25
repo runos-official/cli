@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -138,6 +139,10 @@ func interactiveLoginReportingWith(cmd *cobra.Command, report signInReporter, ch
 		return err
 	}
 	if _, err := moveOffRetiredEnvironment(cmd, cfg, report); err != nil {
+		var mm *config.EnvironmentMismatch
+		if errors.As(err, &mm) {
+			return failEnvironmentMismatch(cmd, report, mm)
+		}
 		report.Failed("credential_store", err.Error())
 		return err
 	}
