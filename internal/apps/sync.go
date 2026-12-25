@@ -873,6 +873,7 @@ func computeYAMLPatch(localApp *PulledApp, server map[string]any, serverRequires
 		}
 	}
 
+	serverRequires = withoutHandlerKeys(serverRequires, effective.Requires)
 	requiresDrift := requiresHaveDrift(effective, serverRequires)
 
 	if len(driftFields) == 0 && !requiresDrift {

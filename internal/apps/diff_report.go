@@ -99,6 +99,7 @@ func BuildDiffReportKeepingDomains(svc DiffSource, localApp *PulledApp, yamlPath
 	// also return empty Config/Env that the local yaml fills in. Merge
 	// covers both so the diff doesn't report false drift.
 	MergeRequiresUserAuthored(serverState, localApp)
+	serverState.Requires = withoutHandlerKeys(serverState.Requires, localApp.Requires)
 	serverState.SecretEnv = serverSecretEnvField(serverState, secretRead, secretEnvVars)
 	// secretEnv / env path fields are CLI-side bookkeeping; preserve
 	// the local yaml's authored paths so a user who renamed the file
