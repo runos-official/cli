@@ -108,6 +108,7 @@ func BuildDiffReportKeepingDomains(svc DiffSource, localApp *PulledApp, yamlPath
 	alignOmittedPortDefaults(serverState, localApp)
 	stays := kept.leaveOut(serverState)
 	tagsStay := kept.leaveOutTags(serverState)
+	chosen := kept.leaveOutChosen(serverState, raw, func() ([]CliArchive, error) { return svc.ListCliArchives(localApp.ID) })
 
 	yamlDir := filepath.Dir(yamlPath)
 	yamlDiff, err := ComputeYAMLDiff(yamlPath, serverState)
@@ -213,7 +214,7 @@ func BuildDiffReportKeepingDomains(svc DiffSource, localApp *PulledApp, yamlPath
 		CID:                  localApp.CID,
 		AppID:                serverState.ID,
 		AppName:              serverState.App,
-		Notes:                slices.Concat(buildClassFlapNotes(localApp, raw), stayingDomainsNotes(stays), stayingTagsNotes(tagsStay)),
+		Notes:                slices.Concat(buildClassFlapNotes(localApp, raw), stayingDomainsNotes(stays), stayingTagsNotes(tagsStay), chosenNotes(chosen)),
 		YAML:                 yamlDiff,
 		SecretEnv:            secretEnvDiff,
 		Env:                  envDiff,

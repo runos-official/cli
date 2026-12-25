@@ -2,6 +2,7 @@ package apps
 
 import (
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 
@@ -24,7 +25,8 @@ type KeptDomains struct {
 	ServerKeepsTags func() bool
 	// DeployAsks leaves out also what `runos deploy` names in a question of its
 	// own: the domains that an empty list removes, and the node tags that are
-	// not in the list of the yaml (FCR 4107). For that command only.
+	// not in the list of the yaml (FCR 4107). For that command only, which also
+	// passes what the server chose for an app that never ran (leaveOutChosen).
 	DeployAsks bool
 }
 
@@ -75,6 +77,72 @@ func (k KeptDomains) leaveOutTags(server *PulledApp) (stay []string) {
 		})
 	}
 	return nil
+}
+
+// leaveOutChosen takes the resources and the cluster domain that the server
+// chose for a new app out of server, and returns the ones that runos.yaml does
+// not state. Only for `runos deploy`, and only while nothing of the app runs:
+// its first upload or its builds failed, so the CLI did not write them into
+// runos.yaml yet. That deploy changes none of them, because the server keeps
+// what the yaml does not state. A value that the yaml states differently leaves
+// all of them in, and so does a list of archives that cannot be read.
+func (k KeptDomains) leaveOutChosen(server *PulledApp, raw map[string]any, archives func() ([]CliArchive, error)) (stay []string) {
+	if k.Yaml == nil || !k.DeployAsks || stringOr(raw, "deployType") != "cli" {
+		return nil
+	}
+	class, chosen := k.Yaml.ResourceRequirementClassID, server.ResourceRequirementClassID
+	domainChosen := k.Yaml.ClusterDomainID == "" && server.ClusterDomainID != ""
+	if class == chosen && !domainChosen {
+		return nil
+	}
+	stated := map[string]int{
+		"cpuRequestMc": k.Yaml.CPURequestMc, "cpuLimitMc": k.Yaml.CPULimitMc,
+		"memoryRequestMb": k.Yaml.MemoryRequestMb, "memoryLimitMb": k.Yaml.MemoryLimitMb,
+	}
+	maps.DeleteFunc(stated, func(_ string, v int) bool { return v == 0 })
+	if k.Yaml.Replicas != nil {
+		stated["replicas"] = *k.Yaml.Replicas
+	}
+	for name, v := range stated {
+		if has, ok := asInt(raw[name]); !ok || has != v {
+			return nil
+		}
+	}
+	// The server calls a class with another value beside it "custom".
+	if class != "" && class != chosen && (chosen != "custom" || len(stated) == 0) {
+		return nil
+	}
+	if found, err := archives(); err != nil || slices.ContainsFunc(found, func(a CliArchive) bool { return a.BuildStatus != "failed" }) {
+		return nil
+	}
+
+	if class == "" && chosen != "" {
+		stay = append(stay, "resourceRequirementClassId "+chosen)
+	}
+	server.ResourceRequirementClassID = class
+	value := func(name string) *int {
+		v, ok := stated[name]
+		if !ok {
+			return nil
+		}
+		return &v
+	}
+	server.CPURequestMc, server.CPULimitMc = value("cpuRequestMc"), value("cpuLimitMc")
+	server.MemoryRequestMb, server.MemoryLimitMb = value("memoryRequestMb"), value("memoryLimitMb")
+	server.Replicas = stated["replicas"]
+	if domainChosen {
+		stay = append(stay, "clusterDomainId "+server.ClusterDomainID)
+		server.ClusterDomainID = ""
+	}
+	return stay
+}
+
+// chosenNotes names what the server chose for a new app.
+func chosenNotes(stay []string) []string {
+	if len(stay) == 0 {
+		return nil
+	}
+	return []string{"chosen by the server, not in runos.yaml: " + strings.Join(stay, ", ") + ". This deploy keeps it."}
 }
 
 // stayingTagsNotes names the node tags that a deploy keeps.
