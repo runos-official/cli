@@ -97,6 +97,7 @@
 - A follow of a job, for example `runos deploy --follow`, now renews the sign-in when it runs out before the job ends. When it cannot, it says that the job goes on and names `runos jobs show <id>`, and the exit code stays non-zero. Before, it stopped with the raw 401 of the server.
 - A refusal that tells you to set an input, such as `acceptControlPlaneOutage=true`, now names the flag to type, `--accept-control-plane-outage`. `--json` and the MCP tools keep the message of the server.
 - `runos account switch` and `runos account add` now refuse a browser sign-in when the API and the Console of the profile belong to different environments, as `runos login` does. Before, they sent you to the Console of the other environment with a code it does not know.
+- `runos config set api-url` and `runos config set console-url` now print the address that the new one replaces. When `RUNOS_API_URL` or `CONSOLE_URL` is set, they say that commands in this shell still use that address.
 
 ### Security
 

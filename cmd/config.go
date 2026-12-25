@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/url"
+	"os"
 	"regexp"
 	"slices"
 	"sort"
@@ -281,7 +282,7 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		catalog = catalogForURLSetter()
 	}
 	var cfg config.Config
-	clearedIssuer := ""
+	clearedIssuer, previousURL := "", ""
 	if _, err := cfg.UpdateLocal(func(current *config.Config) bool {
 		previousIssuer := current.AuthIssuer
 		cleared := false
@@ -289,8 +290,10 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		case "cid":
 			current.DefaultClusterID = value
 		case "console-url":
+			previousURL = current.ConsoleURL
 			cleared = current.SetConsoleURL(value, catalog)
 		case "api-url":
+			previousURL = current.ConductorURL
 			cleared = current.SetAPIURL(value, catalog)
 		case "auth-issuer":
 			current.SetAuthIssuer(value)
@@ -308,6 +311,7 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		shown = config.PrintedAddress(value)
 	}
 	fmt.Printf("Set %s = %s\n", key, shown)
+	fmt.Print(urlChangeNotice(key, value, previousURL))
 	if clearedIssuer != "" {
 		fmt.Print(clearedIssuerNotice(clearedIssuer))
 	}
@@ -320,6 +324,24 @@ func runConfigSet(cmd *cobra.Command, args []string) error {
 		fmt.Println("Note: cluster id not verified against the server. Run 'runos clusters list' to confirm it exists in your account.")
 	}
 	return nil
+}
+
+// urlChangeNotice says what a new URL replaces, and names the variable that still
+// wins over it in this shell. Every session with the same config directory reads
+// the saved URL, so the change must show in the output of the one that made it.
+func urlChangeNotice(key, value, previous string) string {
+	variable := map[string]string{"api-url": "RUNOS_API_URL", "console-url": "CONSOLE_URL"}[key]
+	if variable == "" {
+		return ""
+	}
+	notice := ""
+	if previous != "" && previous != value {
+		notice = fmt.Sprintf("Before: %s\n", config.PrintedAddress(previous))
+	}
+	if inForce := os.Getenv(variable); inForce != "" && inForce != value {
+		notice += fmt.Sprintf("Note: %s is set, so commands in this shell still use %s.\n", variable, config.PrintedAddress(inForce))
+	}
+	return notice
 }
 
 func runConfigGet(cmd *cobra.Command, args []string) error {

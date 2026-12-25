@@ -190,3 +190,28 @@ func TestConfigSetOnAProfileWithProvenanceReadsNoCatalog(t *testing.T) {
 		t.Fatalf("config set read the catalog %d times", *reads)
 	}
 }
+
+// FCR 727: other sessions read the same file, so the output names the URL that the new one
+// replaces, and the variable that wins over it in this shell.
+func TestConfigSetURLNamesTheReplacedURL(t *testing.T) {
+	for key, urls := range map[string]struct{ variable, before, after string }{
+		"api-url":     {"RUNOS_API_URL", setPresetAPI, setDevAPI},
+		"console-url": {"CONSOLE_URL", setPresetConsole, setDevConsole},
+	} {
+		t.Run(key, func(t *testing.T) {
+			isolateConfigEnv(t)
+			stubPresetProfile(t)
+			out := configSet(t, key, urls.after)
+			if !strings.Contains(out, "Before: "+urls.before+"\n") || strings.Contains(out, urls.variable) {
+				t.Errorf("output = %q, want the URL before", out)
+			}
+			if out = configSet(t, key, urls.after); strings.Contains(out, "Before:") {
+				t.Errorf("output = %q for a value that did not change", out)
+			}
+			t.Setenv(urls.variable, urls.before)
+			if out = configSet(t, key, urls.after); !strings.Contains(out, urls.variable+" is set, so commands in this shell still use "+urls.before) {
+				t.Errorf("output = %q, want the variable that wins", out)
+			}
+		})
+	}
+}
