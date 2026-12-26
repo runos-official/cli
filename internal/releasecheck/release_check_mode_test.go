@@ -57,6 +57,10 @@ func newStubbedRelease(t *testing.T, failGoTest bool) *stubbedRelease {
 			t.Fatal(err)
 		}
 	}
+	// No work of git in the background, which would write into the folder while the test removes it.
+	if err := os.WriteFile(filepath.Join(s.home, ".gitconfig"), []byte("[maintenance]\n\tauto = false\n[gc]\n\tauto = 0\n[receive]\n\tautogc = false\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for name, body := range releaseStubs {
 		if err := os.WriteFile(filepath.Join(bin, name), []byte("#!/bin/sh\n"+body+"\n"), 0o755); err != nil {
 			t.Fatal(err)

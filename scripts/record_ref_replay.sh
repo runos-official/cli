@@ -49,6 +49,10 @@ git config --file "$GIT_CONFIG_GLOBAL" user.email replay@example.invalid
 git config --file "$GIT_CONFIG_GLOBAL" user.name  "record-ref replay"
 git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch dev
 git config --file "$GIT_CONFIG_GLOBAL" advice.detachedHead false
+# No work in the background after a commit or a push: it would write into $T while the replay removes it.
+git config --file "$GIT_CONFIG_GLOBAL" maintenance.auto false
+git config --file "$GIT_CONFIG_GLOBAL" gc.auto 0
+git config --file "$GIT_CONFIG_GLOBAL" receive.autogc false
 
 commit_on() { # commit_on <dir> <message>
   ( cd "$1" && echo "$2 $(date +%s%N)" >> log.txt && git add log.txt && git commit --quiet -m "$2" )
@@ -408,6 +412,14 @@ fixture k13d
 in_host record v1.0.0 dev dev deployed >"$F/out" 2>"$F/err"; rc=$?
 check "a final on a dev target records on its own record" "$rc" "0"
 check "a dev final leaves main alone" "$(osha main)" "$C1"
+
+# =============================================================================
+# After a commit or a push, git starts its maintenance as a program of its own, which goes on in the background. It would
+# write into the folder that this replay removes at its end.
+case_hdr "The replay itself: git does no work in the background"
+( export GIT_TRACE="$T/trace"; commit_on "$T/seed" "background" && cd "$T/seed" && git push --quiet origin HEAD:refs/heads/background )
+check "the trace shows the side that receives the push" "$(grep -q receive-pack "$T/trace" && echo yes)" "yes"
+check "no maintenance in the background" "$(grep -cE 'git (maintenance|gc)' "$T/trace")" "0"
 
 # =============================================================================
 printf '\n=== replay summary: %d passed, %d failed\n' "$PASS" "$FAIL"

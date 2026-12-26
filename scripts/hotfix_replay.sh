@@ -36,6 +36,10 @@ git config --file "$GIT_CONFIG_GLOBAL" user.email replay@example.invalid
 git config --file "$GIT_CONFIG_GLOBAL" user.name  "hotfix replay"
 git config --file "$GIT_CONFIG_GLOBAL" init.defaultBranch main
 git config --file "$GIT_CONFIG_GLOBAL" advice.detachedHead false
+# No work in the background after a commit or a push: it would write into $T while the replay removes it.
+git config --file "$GIT_CONFIG_GLOBAL" maintenance.auto false
+git config --file "$GIT_CONFIG_GLOBAL" gc.auto 0
+git config --file "$GIT_CONFIG_GLOBAL" receive.autogc false
 
 changelog() { # changelog <dir> <version...>: a CHANGELOG with these sections, newest first
   local dir="$1"; shift

@@ -73,7 +73,7 @@ func newCaller(t *testing.T) caller {
 	for _, args := range [][]string{
 		{"init", "--quiet", "--initial-branch=dev"},
 		{"add", "-A"},
-		{"-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "the work of the caller"},
+		{"-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "maintenance.auto=false", "commit", "--quiet", "-m", "the work of the caller"},
 	} {
 		cmd := exec.Command("git", args...)
 		cmd.Dir = work
