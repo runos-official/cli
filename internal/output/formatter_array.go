@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sort"
 	"strings"
 )
@@ -37,7 +38,7 @@ func (f *Formatter) formatArray(data []byte, fields []string) error {
 		data = pickArrayFromMultiKeyEnvelope(data, fields)
 		items, err = decodeArrayOfObjects(data)
 		if err != nil {
-			fmt.Println(string(data))
+			fmt.Println(LogText(os.Stdout, string(data)))
 			return nil
 		}
 	}
@@ -53,7 +54,7 @@ func (f *Formatter) formatArray(data []byte, fields []string) error {
 	}
 
 	if isLogShape(items) {
-		streamLogEntries(items)
+		PrintLogEntries(items)
 		return nil
 	}
 
@@ -106,14 +107,14 @@ func (f *Formatter) formatArray(data []byte, fields []string) error {
 	for i, field := range fields {
 		parts := strings.Split(field, ".")
 		displayName := parts[len(parts)-1]
-		headers[i] = headerLabel(displayName)
+		headers[i] = LogText(os.Stdout, headerLabel(displayName))
 		widths[i] = len(headers[i])
 	}
 	cells := make([][]string, len(items))
 	for rowIndex, item := range items {
 		row := make([]string, len(fields))
 		for fieldIndex, field := range fields {
-			value := truncateCell(formatCellValue(getNestedValue(item, field)), maxTextCellWidth)
+			value := subTableCell(getNestedValue(item, field))
 			row[fieldIndex] = value
 			if len(value) > widths[fieldIndex] {
 				widths[fieldIndex] = len(value)

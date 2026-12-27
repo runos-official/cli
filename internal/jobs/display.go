@@ -150,7 +150,7 @@ func emitJobLevel(w io.Writer, job *JobStatus, state *FollowState) {
 	if job.Status == "failed" && job.Error != "" {
 		line += ": " + job.Error
 	}
-	fmt.Fprintln(w, line)
+	fmt.Fprintln(w, output.LogText(w, line))
 	state.JobStatus = job.Status
 	state.JobProgress = job.Progress
 }
@@ -166,7 +166,7 @@ func emitItemStatus(w io.Writer, item WorkItem, state *FollowState) {
 			line += " (" + r + ")"
 		}
 	}
-	fmt.Fprintln(w, line)
+	fmt.Fprintln(w, output.LogText(w, line))
 	state.ItemStatus[item.ID] = item.Status
 }
 
@@ -181,7 +181,7 @@ func emitItemLogs(w io.Writer, svc *Service, jobID string, item WorkItem, state 
 	}
 	for _, entry := range resp.Logs {
 		line := strings.TrimRight(entry.Message, "\n")
-		fmt.Fprintf(w, "  %s\n", line)
+		fmt.Fprintf(w, "  %s\n", output.LogText(w, line))
 	}
 	if resp.NextCursor != nil {
 		state.ItemLogCursor[item.ID] = *resp.NextCursor

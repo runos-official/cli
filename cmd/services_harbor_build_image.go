@@ -15,6 +15,7 @@ import (
 	"github.com/runos-official/cli/internal/deploy"
 	"github.com/runos-official/cli/internal/harbor"
 	"github.com/runos-official/cli/internal/jobs"
+	"github.com/runos-official/cli/internal/output"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -256,7 +257,7 @@ func runServicesHarborBuildImage(cmd *cobra.Command, args []string) (rerr error)
 			_ = writeJSON(stdout, envelope)
 			jsonHandled = true
 		} else {
-			fmt.Fprintf(humanOut, "\nBuild failed: %s\n", msg)
+			fmt.Fprintf(humanOut, "\nBuild failed: %s\n", output.LogText(humanOut, msg))
 		}
 		return fmt.Errorf("build failed: %s", msg)
 	default:

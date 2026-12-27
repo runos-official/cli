@@ -11,6 +11,7 @@ import (
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/manifest"
+	"github.com/runos-official/cli/internal/output"
 	"github.com/runos-official/cli/internal/update"
 	"github.com/runos-official/cli/version"
 
@@ -247,6 +248,7 @@ func Execute() {
 		os.Exit(1)
 	}
 	installGateObserver(rootCmd)
+	rootCmd.SetErr(output.PlainStderr{})
 	executed, err := rootCmd.ExecuteC()
 	if err != nil {
 		if expectedEnvRefusal != nil {
@@ -259,7 +261,7 @@ func Execute() {
 		// swallows every error line. Print the suppressed line once,
 		// before the explainer helpers so today ordering survives.
 		if shouldPrintSuppressedError(rootCmd.SilenceErrors, executed, rootCmd) {
-			fmt.Fprintln(os.Stderr, "Error:", err.Error())
+			fmt.Fprintln(rootCmd.ErrOrStderr(), "Error:", err.Error())
 		}
 		// An unknown command is very often a stale cached command list rather than a command
 		// that does not exist, and the two are indistinguishable from the error alone. This

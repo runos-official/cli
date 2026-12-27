@@ -8,6 +8,7 @@ import (
 
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/manifest"
+	"github.com/runos-official/cli/internal/testterminal"
 	"github.com/spf13/cobra"
 )
 
@@ -15,7 +16,7 @@ import (
 // runs meanwhile, as a second shell would, and only then answers y.
 func answerYesAtTerminal(t *testing.T, leaf *cobra.Command, meanwhile func()) (stderr string, runErr error) {
 	t.Helper()
-	master, slave := evictionTestTerminal(t)
+	master, slave := testterminal.Open(t)
 	reader, writer, err := os.Pipe()
 	if err != nil {
 		t.Fatalf("pipe: %v", err)

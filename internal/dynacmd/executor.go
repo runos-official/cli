@@ -692,7 +692,8 @@ func isLogsNotice(entry map[string]any) bool {
 // printLogsNotice prints a notice that stands alone in an answer.
 func printLogsNotice(cmd *cobra.Command, notice string, jsonOutput bool) error {
 	if !jsonOutput {
-		fmt.Fprintln(cmd.OutOrStderr(), notice)
+		w := cmd.OutOrStderr()
+		fmt.Fprintln(w, output.LogText(w, notice))
 		return nil
 	}
 	// entries is the list of lines in the answer of the server, for a script that reads it.
@@ -906,7 +907,7 @@ func (e *Executor) followPodLogs(cmd *cobra.Command, cmdDef manifest.Command, ar
 
 		respBody, _, err := e.dispatch(cmdDef, args, pollBody, cid, cfg, token)
 		if err != nil {
-			fmt.Fprintf(os.Stderr, "Warning: follow poll failed: %v\n", err)
+			fmt.Fprintf(output.PlainStderr{}, "Warning: follow poll failed: %v\n", err)
 			continue
 		}
 		newRows := stream.unseen(respBody)
@@ -927,17 +928,7 @@ func (e *Executor) followPodLogs(cmd *cobra.Command, cmdDef manifest.Command, ar
 			fmt.Println(string(out))
 			continue
 		}
-		// Plain text: one line per entry, matching streamLogEntries' shape.
-		for _, it := range newRows {
-			ts, _ := it["timestamp"].(string)
-			pod, _ := it["podName"].(string)
-			msg, _ := it["message"].(string)
-			if pod != "" {
-				fmt.Printf("%s [%s] %s\n", ts, pod, msg)
-			} else {
-				fmt.Printf("%s %s\n", ts, msg)
-			}
-		}
+		output.PrintLogEntries(newRows)
 	}
 }
 

@@ -51,7 +51,7 @@ func (f *Formatter) formatTeardownEnvelope(data []byte, definition *manifest.Out
 			return true, err
 		}
 	}
-	fmt.Fprint(os.Stdout, outcomes.String())
+	fmt.Fprint(os.Stdout, LogText(os.Stdout, outcomes.String()))
 	return true, nil
 }
 

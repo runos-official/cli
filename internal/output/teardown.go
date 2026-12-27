@@ -65,7 +65,7 @@ func RenderTeardowns(writer io.Writer, data []byte) bool {
 	}
 	if len(records) == 0 {
 		if readErrorMessage != "" {
-			fmt.Fprintf(writer, "Teardown outcomes are unavailable: %s\n", readErrorMessage)
+			fmt.Fprintf(writer, "Teardown outcomes are unavailable: %s\n", LogText(writer, readErrorMessage))
 		} else if !recordsPresent {
 			fmt.Fprintln(writer, "Teardown outcome metadata is unavailable.")
 		} else {
@@ -79,7 +79,7 @@ func RenderTeardowns(writer io.Writer, data []byte) bool {
 			renderTeardownRecord(writer, record)
 		}
 		if readErrorMessage != "" {
-			fmt.Fprintf(writer, "\nAdditional teardown outcomes are unavailable: %s\n", readErrorMessage)
+			fmt.Fprintf(writer, "\nAdditional teardown outcomes are unavailable: %s\n", LogText(writer, readErrorMessage))
 		}
 	}
 
@@ -278,7 +278,7 @@ func writeTeardownField(writer io.Writer, label, value string) {
 	if value == "" {
 		return
 	}
-	lines := strings.Split(value, "\n")
+	lines := strings.Split(LogText(writer, value), "\n")
 	fmt.Fprintf(writer, "%s: %s\n", label, lines[0])
 	for _, line := range lines[1:] {
 		fmt.Fprintf(writer, "  %s\n", line)

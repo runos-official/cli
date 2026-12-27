@@ -16,6 +16,7 @@ import (
 	"github.com/runos-official/cli/internal/deploy"
 	"github.com/runos-official/cli/internal/git"
 	"github.com/runos-official/cli/internal/jobs"
+	"github.com/runos-official/cli/internal/output"
 
 	"github.com/spf13/cobra"
 )
@@ -353,12 +354,12 @@ func runRun(cmd *cobra.Command, args []string) (rerr error) {
 		}
 		if hasResult {
 			if !jsonOutput {
-				fmt.Fprintf(humanOut, "\nRun failed (exit code %d): %s\n", exitCode, msg)
+				fmt.Fprintf(humanOut, "\nRun failed (exit code %d): %s\n", exitCode, output.LogText(humanOut, msg))
 			}
 			return &exitCodeError{code: exitCode, msg: fmt.Sprintf("run failed with exit code %d: %s", exitCode, msg)}
 		}
 		if !jsonOutput {
-			fmt.Fprintf(humanOut, "\nRun failed before the command executed: %s\n", msg)
+			fmt.Fprintf(humanOut, "\nRun failed before the command executed: %s\n", output.LogText(humanOut, msg))
 		}
 		return fmt.Errorf("run failed: %s", msg)
 	default:

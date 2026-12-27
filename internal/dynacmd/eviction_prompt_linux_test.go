@@ -8,35 +8,8 @@ import (
 	"time"
 
 	"github.com/runos-official/cli/internal/config"
-	"golang.org/x/sys/unix"
-	"golang.org/x/term"
+	"github.com/runos-official/cli/internal/testterminal"
 )
-
-// Linux provides a PTY without adding a dependency to production builds.
-func evictionTestTerminal(t *testing.T) (*os.File, *os.File) {
-	t.Helper()
-	master, err := os.OpenFile("/dev/ptmx", os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { master.Close() })
-	if err := unix.IoctlSetPointerInt(int(master.Fd()), unix.TIOCSPTLCK, 0); err != nil {
-		t.Fatal(err)
-	}
-	number, err := unix.IoctlGetInt(int(master.Fd()), unix.TIOCGPTN)
-	if err != nil {
-		t.Fatal(err)
-	}
-	slave, err := os.OpenFile(fmt.Sprintf("/dev/pts/%d", number), os.O_RDWR|unix.O_NOCTTY, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { slave.Close() })
-	if !term.IsTerminal(int(slave.Fd())) {
-		t.Fatal("PTY slave is not a terminal")
-	}
-	return master, slave
-}
 
 func TestEvictionHostnameTimeoutOnBothSurfaces(t *testing.T) {
 	for _, interactive := range []bool{false, true} {
@@ -51,7 +24,7 @@ func TestEvictionHostnameTimeoutOnBothSurfaces(t *testing.T) {
 			defer wait()
 			var input *os.File
 			if interactive {
-				master, slave := evictionTestTerminal(t)
+				master, slave := testterminal.Open(t)
 				input = slave
 				if _, err := master.WriteString("n\n"); err != nil {
 					t.Fatal(err)
@@ -99,7 +72,7 @@ func TestEvictionHostnameInteractiveMatrix(t *testing.T) {
 			warnEnv(t, "https://api.example.test") // the question records the saved sign-in
 			requests := useEvictionCase(t, tc)
 			c := evictionLeaf(t)
-			master, slave := evictionTestTerminal(t)
+			master, slave := testterminal.Open(t)
 			previous := os.Stdin
 			os.Stdin = slave
 			defer func() { os.Stdin = previous }()

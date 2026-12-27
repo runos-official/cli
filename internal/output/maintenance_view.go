@@ -3,6 +3,7 @@ package output
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strings"
 
 	"github.com/runos-official/cli/internal/manifest"
@@ -275,7 +276,7 @@ func maintenanceValue(value any) string {
 	if strings.TrimSpace(rendered) == "" {
 		return absentMarker
 	}
-	return rendered
+	return LogText(os.Stdout, rendered)
 }
 
 // markedMap rewrites a decoded response so every leaf carries a

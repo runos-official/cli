@@ -162,7 +162,7 @@ func (f *Formatter) Format(data []byte, outputDef *manifest.Output) error {
 	}
 
 	if outputDef == nil {
-		fmt.Println(string(data))
+		fmt.Println(LogText(os.Stdout, string(data)))
 		return nil
 	}
 
@@ -179,7 +179,7 @@ func (f *Formatter) Format(data []byte, outputDef *manifest.Output) error {
 		RenderJobReference(os.Stdout, data)
 		return nil
 	default:
-		fmt.Println(string(data))
+		fmt.Println(LogText(os.Stdout, string(data)))
 	}
 
 	return nil
@@ -199,7 +199,7 @@ func (f *Formatter) formatObject(data []byte, fields []string) error {
 	decoder := json.NewDecoder(bytes.NewReader(data))
 	decoder.UseNumber()
 	if err := decoder.Decode(&item); err != nil {
-		fmt.Println(string(data))
+		fmt.Println(LogText(os.Stdout, string(data)))
 		return nil
 	}
 
@@ -240,7 +240,7 @@ func (f *Formatter) formatObject(data []byte, fields []string) error {
 	maxLen := 0
 	for i, field := range fields {
 		parts := strings.Split(field, ".")
-		displayNames[i] = parts[len(parts)-1]
+		displayNames[i] = LogText(os.Stdout, parts[len(parts)-1])
 		if len(displayNames[i]) > maxLen {
 			maxLen = len(displayNames[i])
 		}
@@ -297,7 +297,7 @@ func (f *Formatter) formatObject(data []byte, fields []string) error {
 			printIndentedObject(obj, "  ")
 			continue
 		}
-		val := formatValue(raw)
+		val := LogText(os.Stdout, formatValue(raw))
 		fmt.Printf("%-*s: %s\n", maxLen, displayNames[i], val)
 	}
 
@@ -341,12 +341,10 @@ func printIndentedObject(obj map[string]any, indent string) {
 	sort.Strings(keys)
 	maxKey := 0
 	for _, k := range keys {
-		if len(k) > maxKey {
-			maxKey = len(k)
-		}
+		maxKey = max(maxKey, len(LogText(os.Stdout, k)))
 	}
-	for _, k := range keys {
-		v := obj[k]
+	for _, key := range keys {
+		v, k := obj[key], LogText(os.Stdout, key)
 		if nested, ok := v.(map[string]any); ok && len(nested) > 0 {
 			fmt.Printf("%s%-*s:\n", indent, maxKey, k)
 			printIndentedObject(nested, indent+"  ")
@@ -361,7 +359,7 @@ func printIndentedObject(obj map[string]any, indent string) {
 			printIndentedSubTable(rows, indent+"  ")
 			continue
 		}
-		fmt.Printf("%s%-*s: %s\n", indent, maxKey, k, formatValue(v))
+		fmt.Printf("%s%-*s: %s\n", indent, maxKey, k, LogText(os.Stdout, formatValue(v)))
 	}
 }
 
@@ -391,8 +389,10 @@ func printIndentedSubTable(rows []map[string]any, indent string) {
 	sort.Strings(headers)
 
 	widths := make([]int, len(headers))
+	titles := make([]string, len(headers))
 	for i, h := range headers {
-		widths[i] = len(strings.ToUpper(h))
+		titles[i] = strings.ToUpper(LogText(os.Stdout, h))
+		widths[i] = len(titles[i])
 	}
 	for _, r := range rows {
 		for i, h := range headers {
@@ -404,8 +404,8 @@ func printIndentedSubTable(rows []map[string]any, indent string) {
 	}
 
 	headerLine := indent
-	for i, h := range headers {
-		headerLine += fmt.Sprintf("%-*s  ", widths[i], strings.ToUpper(h))
+	for i, title := range titles {
+		headerLine += fmt.Sprintf("%-*s  ", widths[i], title)
 	}
 	fmt.Println(strings.TrimRight(headerLine, " "))
 	fmt.Println(indent + strings.Repeat("-", len(headerLine)-len(indent)))
@@ -441,23 +441,6 @@ func isLogShape(items []map[string]any) bool {
 	return true
 }
 
-// streamLogEntries prints each log entry on its own line as
-// `<timestamp> [<pod>] <message>`. Container name is dropped from the
-// default render to keep lines short; `--json` exposes the full
-// structure for tooling that needs it.
-func streamLogEntries(items []map[string]any) {
-	for _, it := range items {
-		ts := formatValue(it["timestamp"])
-		pod := formatValue(it["podName"])
-		msg := formatValue(it["message"])
-		if pod != "" {
-			fmt.Printf("%s [%s] %s\n", ts, pod, msg)
-		} else {
-			fmt.Printf("%s %s\n", ts, msg)
-		}
-	}
-}
-
 // formatCellValue is the table-cell variant of formatValue. It
 // summarises arrays-of-objects (e.g. the `logs` column of `runos apps
 // builds`) as `[N entries]` rather than concatenating every nested
@@ -477,7 +460,7 @@ func streamLogEntries(items []map[string]any) {
 // The full text is still available through the JSON output, which is where
 // anything wanting to be parsed should be read from anyway.
 func subTableCell(v any) string {
-	return truncateCell(formatCellValue(v), maxTextCellWidth)
+	return LogText(os.Stdout, truncateCell(formatCellValue(v), maxTextCellWidth))
 }
 
 func formatCellValue(v any) string {

@@ -6,6 +6,7 @@ import (
 	"os"
 
 	"github.com/runos-official/cli/internal/config"
+	"github.com/runos-official/cli/internal/output"
 	"github.com/spf13/cobra"
 )
 
@@ -60,7 +61,7 @@ func choosesEnvironment(args []string) bool {
 // call the API and write the command list, and this shell must do neither.
 func exitWithoutExplaining(executed *cobra.Command, err error) {
 	if shouldPrintSuppressedError(rootCmd.SilenceErrors, executed, rootCmd) {
-		fmt.Fprintln(os.Stderr, "Error:", err.Error())
+		fmt.Fprintln(output.PlainStderr{}, "Error:", err.Error())
 	}
 	var ec interface{ ExitCode() int }
 	if errors.As(err, &ec) {
