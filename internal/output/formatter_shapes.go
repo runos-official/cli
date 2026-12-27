@@ -12,6 +12,7 @@ func (f *Formatter) formatKnownShape(data []byte, definition *manifest.Output) (
 		f.formatAgentsList,
 		f.formatBackupList,
 		f.formatBackupDeletion,
+		f.formatWireguardStats,
 	}
 	for _, hook := range hooks {
 		if handled, err := hook(data, definition); handled {
