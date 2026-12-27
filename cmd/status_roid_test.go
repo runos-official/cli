@@ -131,6 +131,7 @@ func TestRoidStatusUsesTheConfiguredProfileAuthority(t *testing.T) {
 
 			writeConfig(t, apiServer.URL, "aaaaa", false)
 			t.Setenv(auth.PassphraseEnvVar, "synthetic status passphrase")
+			prepareRoidStore(t)
 			cfg, err := config.Load()
 			if err != nil {
 				t.Fatal(err)

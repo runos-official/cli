@@ -97,6 +97,7 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
+			prepareRoidStore(t)
 			store, err := securestore.NewEncryptedFile(filepath.Join(dir, "roid-credentials.enc"), []byte(passphrase))
 			if err != nil {
 				t.Fatal(err)
@@ -136,7 +137,9 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 			unblock := func() { resume.Do(func() { close(release) }) }
 			defer unblock()
 			previous, previousWait := prepareRetiredRoidSignIn, endSignInWait
-			endSignInWait = 5 * time.Second
+			// This test is about the order of the steps, not about the limit. The limit only ends
+			// a retirement that is stuck, and then finished tells it.
+			endSignInWait = time.Minute
 			prepareRetiredRoidSignIn = func(ctx context.Context, cfg *config.Config) (finishRetirement, error) {
 				finish, err := previous(ctx, cfg)
 				if err != nil {
@@ -150,17 +153,24 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 			}
 			t.Cleanup(func() { prepareRetiredRoidSignIn, endSignInWait = previous, previousWait })
 
-			done := make(chan error, 1)
+			var retireErr error
+			finished := make(chan struct{})
 			go func() {
+				defer close(finished)
 				cmd := &cobra.Command{}
 				cmd.SetErr(io.Discard)
-				_, err := moveOffRetiredEnvironment(cmd, old, textSignIn{out: io.Discard})
-				done <- err
+				_, retireErr = moveOffRetiredEnvironment(cmd, old, textSignIn{out: io.Discard})
 			}()
+			// The retirement reads the variables that the cleanup above restores, so it ends first.
+			t.Cleanup(func() {
+				unblock()
+				reply()
+				<-finished
+			})
 			select {
 			case <-started:
-			case <-time.After(5 * time.Second):
-				t.Fatal("retired cleanup did not start")
+			case <-finished:
+				t.Fatalf("retired cleanup did not start: %v", retireErr)
 			}
 			current, err := config.Load()
 			if err != nil || current.Env != rc.Default {
@@ -198,8 +208,8 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 			if test.slowRevocation {
 				select {
 				case <-revokeStarted:
-				case <-time.After(2 * time.Second):
-					t.Fatal("old-family revocation did not reach the issuer")
+				case <-finished:
+					t.Fatalf("old-family revocation did not reach the issuer: %v", retireErr)
 				}
 				refreshed := make(chan error, 1)
 				go func() {
@@ -214,20 +224,17 @@ func TestRetiredCleanupPreservesNewerRoidSignIn(t *testing.T) {
 					if err != nil {
 						t.Error(err)
 					}
-				case <-time.After(750 * time.Millisecond):
+				case <-finished:
+					// The issuer still holds its reply, so only the limit can end the retirement.
 					t.Error("replacement refresh waited for the old-family revocation")
 					reply()
 					<-refreshed
 				}
 				reply()
 			}
-			select {
-			case err := <-done:
-				if err != nil {
-					t.Fatal(err)
-				}
-			case <-time.After(5 * time.Second):
-				t.Fatal("retired cleanup did not finish")
+			<-finished
+			if retireErr != nil {
+				t.Fatal(retireErr)
 			}
 			issuerMu.Lock()
 			revokedRetiredOnly := slices.Equal(revoked, []string{retired})
@@ -378,6 +385,10 @@ func TestRetiredGenerationMismatchKeepsAConcurrentReplacement(t *testing.T) {
 		t.Fatal(err)
 	}
 	assertUnchanged := captureRetiredLoginFiles(t, filepath.Join(dir, "config.json"), storePath)
+	// This test is about the refusal, not about the limit, which also covers the open of the store.
+	previousWait := endSignInWait
+	endSignInWait = time.Minute
+	t.Cleanup(func() { endSignInWait = previousWait })
 	moved, err := moveOffRetiredEnvironment(&cobra.Command{}, stale, textSignIn{out: io.Discard})
 	if moved || err == nil || !strings.Contains(err.Error(), "saved sign-in changed") ||
 		!strings.Contains(err.Error(), "Run 'runos login' again to retry") || strings.Contains(err.Error(), "runos logout") {

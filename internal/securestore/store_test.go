@@ -9,6 +9,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/runos-official/cli/internal/credentialfixture"
 )
 
 func headless(string) (Store, bool) { return nil, false }
@@ -61,6 +63,10 @@ func TestEncryptedFileNeedsTheFlagAndWarns(t *testing.T) {
 	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", fi.Mode().Perm())
 	}
+	// Other tests start from a file with a lower cost, so the cost of a new file is checked here.
+	if data, err := readEncryptedFile(path); err != nil || data.Iter != 600_000 {
+		t.Fatalf("a new file derives its key with %d iterations (%v), want 600000", data.Iter, err)
+	}
 	bad, err := NewEncryptedFile(path, []byte("wrong passphrase"))
 	if err == nil {
 		if _, err := bad.Get("acct-a.refresh"); err == nil {
@@ -77,6 +83,7 @@ func TestEncryptedFileNeedsTheFlagAndWarns(t *testing.T) {
 
 func TestEncryptedFileDetectsTamperAndItemSwap(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "creds.enc")
+	credentialfixture.Prepare(t, path)
 	s, err := NewEncryptedFile(path, []byte("pass-pass-pass"))
 	if err != nil {
 		t.Fatal(err)

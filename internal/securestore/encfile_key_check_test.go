@@ -6,6 +6,8 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/runos-official/cli/internal/credentialfixture"
 )
 
 func TestEmptyEncryptedStoreKeepsItsPassphrase(t *testing.T) {
@@ -16,6 +18,9 @@ func TestEmptyEncryptedStoreKeepsItsPassphrase(t *testing.T) {
 			if state == "legacy empty" || state == "after deleting legacy items" {
 				seedLegacyFile(t, path, state == "legacy empty")
 				passphrase = []byte("synthetic legacy passphrase")
+			}
+			if state == "after last delete" {
+				credentialfixture.Prepare(t, path)
 			}
 			open := func() Store {
 				t.Helper()
@@ -81,6 +86,7 @@ func seedLegacyFile(t *testing.T, path string, empty bool) {
 			t.Fatal(err)
 		}
 		data.Items = map[string]encItem{}
+		data.Iter = 100_000 // The lowest accepted cost: this file holds nothing of its old key.
 		raw, err = json.Marshal(data)
 		if err != nil {
 			t.Fatal(err)

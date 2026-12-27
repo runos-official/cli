@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/runos-official/cli/internal/config"
+	"github.com/runos-official/cli/internal/credentialfixture"
 	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/runos-official/cli/internal/securestore"
 )
@@ -193,6 +194,7 @@ func seedLeftoverSignIn(t *testing.T, issuer string) securestore.Store {
 		Service: roidauth.StoreService, AllowEncryptedFile: true, Passphrase: []byte("test-only-passphrase"),
 		FilePath: filepath.Join(home, ".runos", "roid-credentials.enc"),
 	}
+	credentialfixture.Prepare(t, opts.FilePath)
 	store, err := securestore.Open(opts)
 	if err != nil {
 		t.Fatal(err)

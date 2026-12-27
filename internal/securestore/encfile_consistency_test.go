@@ -7,12 +7,15 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
+
+	"github.com/runos-official/cli/internal/credentialfixture"
 )
 
 const consistencyPassphrase = "synthetic file test passphrase"
 
 func openFileStore(t *testing.T, path string) Store {
 	t.Helper()
+	credentialfixture.Prepare(t, path)
 	store, err := NewEncryptedFile(path, []byte(consistencyPassphrase))
 	if err != nil {
 		t.Fatal(err)

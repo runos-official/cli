@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/runos-official/cli/internal/api"
+	"github.com/runos-official/cli/internal/credentialfixture"
 	"github.com/runos-official/cli/internal/securestore"
 )
 
@@ -102,6 +103,7 @@ func TestEncryptedSessionsUseTheCommittedRefreshAcrossProcesses(t *testing.T) {
 
 func openTestEncryptedStore(t *testing.T, path string) securestore.Store {
 	t.Helper()
+	credentialfixture.Prepare(t, path)
 	store, err := securestore.NewEncryptedFile(path, []byte(encryptedSessionPassphrase))
 	if err != nil {
 		t.Fatal(err)

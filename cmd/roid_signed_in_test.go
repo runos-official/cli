@@ -39,6 +39,7 @@ func signedInRoid(t *testing.T, accounts []string, next http.Handler) *config.Co
 	t.Setenv("RUNOS_API_URL", "")
 	t.Setenv("RUNOS_ACCOUNT_ID", "")
 	t.Setenv(auth.PassphraseEnvVar, "synthetic passphrase")
+	prepareRoidStore(t)
 	cfg, err := config.Load()
 	if err != nil {
 		t.Fatal(err)

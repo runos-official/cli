@@ -9,9 +9,20 @@ import (
 
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
+	"github.com/runos-official/cli/internal/credentialfixture"
 	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/runos-official/cli/internal/securestore"
 )
+
+// prepareRoidStore makes the encrypted credential file of the current config cheap to open.
+func prepareRoidStore(t *testing.T) {
+	t.Helper()
+	dir, err := config.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	credentialfixture.Prepare(t, filepath.Join(dir, "roid-credentials.enc"))
+}
 
 func storeRoidTestPair(t *testing.T, issuer, person, refresh string) string {
 	t.Helper()
@@ -19,6 +30,7 @@ func storeRoidTestPair(t *testing.T, issuer, person, refresh string) string {
 	if err != nil {
 		t.Fatal(err)
 	}
+	prepareRoidStore(t)
 	path := filepath.Join(dir, "roid-credentials.enc")
 	store, err := securestore.NewEncryptedFile(path, []byte(os.Getenv(auth.PassphraseEnvVar)))
 	if err != nil {
