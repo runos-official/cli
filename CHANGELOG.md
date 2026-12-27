@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.28.0
+
 ### Added
 
 - `RUNOS_EXPECT_ENV` names the environment that a script or an agent must use. When the CLI is configured for another one, or not at all, the command stops with exit code 1 before any request. Nothing changes when the variable is not set.
@@ -10,9 +12,11 @@
 
 ### Changed
 
+- `runos run` no longer ends with exit code 0 when the run failed and the server recorded no exit code of its command, for example because the image build failed. It now ends with 1 and says that the command did not start or that its exit code is not known. Before, a CI step could pass for a run that never happened. The exit code of a command that failed is still passed on, now also when the job was cancelled after it. With `--json`, `exitCode` is `null` when it is not known; before, it was 0.
 - `runos apps pull` now ends with exit code 1 when something that you asked for is missing: an app that the server refused, a secret file, an override, the file of a linked service, or the source with `--code`. It still writes everything else, and names what is missing. Before, it printed a warning and ended with 0. With `--json` the list `skipped` names each missing part, now also when the CLI could not load its command list for the linked services. The MCP tool `apps_pull` returns such a pull as an error with the same summary. `--no-services` leaves the linked services out.
 - MCP tools that return a password, key, token or app secret now hide it by default. The tool reads nothing and says how to ask; pass `reveal=true` to get the value. The right to read secrets is still needed. The same commands in the terminal, and their `--json` output, are unchanged.
 - The MCP tool `services_mysql_create-database` shows a password that it just made, and hides the password of a user that already existed, unless the call passes `reveal=true`. With an API that does not say which password it is, the password is hidden; read it with `services_mysql_user-credentials`.
+- The CLI builds with Go 1.26.12 and newer versions of two packages.
 
 ### Fixed
 
@@ -106,12 +110,6 @@
 - The text output of `runos services wireguard stats` now says whether the VPN interface on the server is up, down or not known. Before, it showed the same empty list for a VPN that nobody uses and for one that is down. A server that does not send the state gives the list as before. `--json` is unchanged.
 - The logs commands of apps and services show a notice of the server, for example that no pod was found, once and as a notice. `--follow` no longer prints the same notice every two seconds: it prints it again only after something else, and goes on with the lines when a pod appears. In text mode an answer that holds only a notice now goes to stderr, before it went to stdout. The exit code is unchanged. With `--json`, an answer that holds only a notice is `{"diagnostic": "...", "entries": [], "logs": []}`: `entries` no longer holds an entry with the container `<diagnostic>`.
 - Log lines are shown as plain text in a terminal: of apps, services, builds, jobs and nodes, and in the values and errors that a command prints. Colours, tabs and newlines stay, and other control characters are written out, for example as `\r`. Output to a file or a pipe, and `--json`, is unchanged.
-- `runos run` no longer ends with exit code 0 when the run failed and the server recorded no exit code of its command, for example because the image build failed. It now ends with 1 and says that the command did not start or that its exit code is not known. Before, a CI step could pass for a run that never happened. The exit code of a command that failed is still passed on, now also when the job was cancelled after it. With `--json`, `exitCode` is `null` when it is not known; before, it was 0.
-
-### Security
-
-- The CLI builds with Go 1.26.12 instead of Go 1.26.11, and golang.org/x/net moves from v0.60.0 to v0.64.0 (GO-2026-7037, GO-2026-7039, GO-2026-7049, GO-2026-7051, GO-2026-7052).
-- The YAML part of go-openapi/swag moves from v0.26.0 to v0.27.1 (GO-2026-7138).
 
 ## v1.27.0
 
