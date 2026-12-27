@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 
 	"github.com/runos-official/cli/internal/apps"
 	"github.com/runos-official/cli/internal/config"
@@ -60,6 +61,10 @@ Code rollback workflow:
   runos apps list-previous-uploads <yaml-file>
   runos apps pull <yaml-file> --code-version <cliUploadID> --force
   cd <yaml's directory> && runos deploy
+
+Exit code: 0 only when everything that you asked for was pulled. When an app,
+a file, a service or the source is missing, pull keeps what it could write,
+names what is missing and ends with 1.
 
 Safety: if any local file has been edited and would differ from the server
 state, pull prints a diff and refuses to overwrite that app. Reconcile
@@ -267,13 +272,20 @@ type pullSkipEntry struct {
 	Reason string `json:"reason"`
 }
 
+func (e pullSkipEntry) displayName() string {
+	if e.ID == "" {
+		return e.Name
+	}
+	return fmt.Sprintf("%s (%s)", e.Name, e.ID)
+}
+
 func runAppsPull(cmd *cobra.Command, args []string) (rerr error) {
 	jsonOutput, _ := cmd.Flags().GetBool("json")
 	// I4-G: route any non-nil return through the JSON envelope when
 	// --json is set so the failure path matches the success path's
 	// shape. Defer keeps the rest of the function readable.
 	defer func() {
-		var printed *sourceNotPulledError
+		var printed *pullIncompleteError
 		if jsonOutput && rerr != nil && !errors.As(rerr, &printed) {
 			rerr = emitJSONError(cmd, rerr)
 		}
@@ -355,12 +367,11 @@ func runAppsPull(cmd *cobra.Command, args []string) (rerr error) {
 	summary := pullSummary{CID: ctx.cid}
 	driftAbortSeen := false
 
-	// Services cascade machinery: lazily built on first hit so apps with
-	// no requires don't pay the manifest-load cost.
-	var (
-		servicesExec     *dynacmd.Executor
-		servicesManifest *manifest.Manifest
-	)
+	// The command list for the services cascade. It is read once, and only when an app needs a
+	// service file.
+	loadManifest := sync.OnceValues(func() (*manifest.Manifest, error) {
+		return loadLocalManifest(ctx.cfg.GetAPIURL())
+	})
 
 	for _, t := range targets {
 		// Server-controlled string flowing into a filesystem path —
@@ -406,34 +417,16 @@ func runAppsPull(cmd *cobra.Command, args []string) (rerr error) {
 
 		// Services cascade: pull a runos.service.<cid>.<sid>.yaml for
 		// every requires entry whose service id is set and whose yaml
-		// isn't already on disk. Lazy-build the executor + manifest
-		// the first time we hit this path so pulls without requires
-		// don't pay the cost. Skip entirely in codeOnly mode: no app
+		// isn't already on disk. Skip entirely in codeOnly mode: no app
 		// yaml was written, so the cascade has nothing to read and
 		// surfaces a spurious "open .../runos.yaml: no such file" skip
 		// entry that looks like a partial failure (I8-C).
 		if !noServices && !codeOnly {
-			if servicesExec == nil {
-				servicesExec = dynacmd.NewExecutor(ctx.cfg.GetAPIURL())
-			}
-			if servicesManifest == nil {
-				m, mErr := loadLocalManifest(ctx.cfg.GetAPIURL())
-				if mErr != nil {
-					if !jsonOutput {
-						fmt.Fprintf(os.Stderr, "Warning: services cascade disabled: %v\n", mErr)
-					}
-					noServices = true
-				} else {
-					servicesManifest = m
-				}
-			}
-			if servicesManifest != nil {
-				casSkips := cascadePulledServices(servicesExec, servicesManifest, appDir, ctx.cid, ctx.cfg.AccountID, t.ID)
-				summary.Skipped = append(summary.Skipped, casSkips...)
-				if !jsonOutput {
-					for _, sk := range casSkips {
-						fmt.Fprintf(os.Stderr, "Warning: %s: %s\n", displayTarget(t), sk.Reason)
-					}
+			casSkips := cascadePulledServices(dynacmd.NewExecutor(ctx.cfg.GetAPIURL()), loadManifest, appDir, ctx.cid, ctx.cfg.AccountID, t.ID)
+			summary.Skipped = append(summary.Skipped, casSkips...)
+			if !jsonOutput {
+				for _, sk := range casSkips {
+					fmt.Fprintf(os.Stderr, "Warning: %s: %s\n", displayTarget(t), sk.Reason)
 				}
 			}
 		}
@@ -464,10 +457,7 @@ func runAppsPull(cmd *cobra.Command, args []string) (rerr error) {
 		cmd.SilenceErrors = true
 		return fmt.Errorf("one or more apps had local drift; re-run with --force to overwrite (after a successful deploy this drift is expected and just brings server-applied defaults into the local yaml)")
 	}
-	if codeOnly {
-		return checkSourcePulled(cmd, summary, jsonOutput)
-	}
-	return nil
+	return checkPullComplete(cmd, summary, codeOnly, jsonOutput)
 }
 
 // pullPlan captures the resolved mode + per-target write location for a
@@ -1400,11 +1390,7 @@ func printPullSummary(s pullSummary) {
 	if len(s.Skipped) > 0 {
 		fmt.Printf("\nSkipped %d:\n", len(s.Skipped))
 		for _, sk := range s.Skipped {
-			name := sk.Name
-			if sk.ID != "" {
-				name = fmt.Sprintf("%s (%s)", sk.Name, sk.ID)
-			}
-			fmt.Printf("  %s: %s\n", name, sk.Reason)
+			fmt.Printf("  %s: %s\n", sk.displayName(), sk.Reason)
 		}
 	}
 }
@@ -1706,10 +1692,9 @@ func loadLocalManifest(conductorURL string) (*manifest.Manifest, error) {
 // set and whose service yaml isn't already on disk in appDir.
 //
 // Errors per requires entry are surfaced as skip records so a single
-// failed service pull doesn't abort the rest. Cascade is best-effort:
-// the app yaml is already on disk, the cascade just brings the
-// dependency yamls along.
-func cascadePulledServices(exec *dynacmd.Executor, m *manifest.Manifest, appDir, cid, aid, appID string) []pullSkipEntry {
+// failed service pull doesn't abort the rest. The app yaml is already on
+// disk and stays there; the pull then ends as not complete.
+func cascadePulledServices(exec *dynacmd.Executor, loadManifest func() (*manifest.Manifest, error), appDir, cid, aid, appID string) []pullSkipEntry {
 	var skips []pullSkipEntry
 	yamlLeaf, err := apps.YAMLFilename(appDir, cid, appID)
 	if err != nil {
@@ -1738,7 +1723,11 @@ func cascadePulledServices(exec *dynacmd.Executor, m *manifest.Manifest, appDir,
 		if existing := services.ExistingServiceYamlPath(repoRoot, appDir, cid, r.ID); existing != "" {
 			continue
 		}
-		pulled, err := services.Pull(exec, m, r.Type, cid, aid, r.ID)
+		var pulled *services.ServiceYAML
+		m, err := loadManifest()
+		if err == nil {
+			pulled, err = services.Pull(exec, m, r.Type, cid, aid, r.ID)
+		}
 		if err != nil {
 			skips = append(skips, pullSkipEntry{
 				ID:     appID,

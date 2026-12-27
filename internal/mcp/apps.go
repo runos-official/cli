@@ -47,6 +47,9 @@ Each app's directory contains runos.yaml, .env, .secret-files/, overrides/, and 
 the extracted source. Pass code=true to also pull the latest CLI-deploy archive, or
 code_version=<cliUploadID> for a specific older version (discover via apps_list_previous_uploads).
 
+A pull that misses an app, a file, a service or the source returns an error. The error holds the
+same summary: apps lists what was written and stays on disk, skipped names what is missing and why.
+
 Drift gate: if local files have diverged from the server, pull refuses without force=true.
 all and code/code_version are mutually exclusive (bulk runs do not pull code).
 all and yaml_file/app_id are mutually exclusive.`,

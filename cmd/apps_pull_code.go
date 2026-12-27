@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 
 	"github.com/runos-official/cli/internal/apps"
@@ -53,8 +54,7 @@ func localSourceDir(appDir, cid, appID string) string {
 
 // pullCode resolves the target archive (latest if codeVersion is empty),
 // streams it down, and extracts into appDir. Returns nil entry + a
-// non-nil skip on any failure short of "no archives recorded" (which is
-// a non-error skip in its own right).
+// non-nil skip when there is no source, also when none was ever uploaded.
 func pullCode(svc *apps.Service, appID, cid, appDir, sourceDir, codeVersion string) (*pulledCodeEntry, *pullSkipEntry) {
 	codeRoot, err := pulledCodeRoot(appDir, sourceDir)
 	if err != nil {
@@ -101,28 +101,34 @@ func pullCode(svc *apps.Service, appID, cid, appDir, sourceDir, codeVersion stri
 	}, nil
 }
 
-// sourceNotPulledError is a pull of one source archive that delivered
-// none (FCR 2814). The summary, which names the reason, is already
+// pullIncompleteError is a pull that did not deliver all it was asked for
+// (FCR 2814, 4233). The summary, which names the reasons, is already
 // printed, so --json prints no second document for it.
-type sourceNotPulledError struct{ reason string }
+type pullIncompleteError struct{ text string }
 
-func (e *sourceNotPulledError) Error() string {
-	return "the source archive was not pulled: " + strings.TrimPrefix(e.reason, "code: ")
-}
+func (e *pullIncompleteError) Error() string { return e.text }
 
-// checkSourcePulled fails a source-only pull whose summary holds no
-// pulled source.
-func checkSourcePulled(cmd *cobra.Command, summary pullSummary, jsonOutput bool) error {
-	for _, app := range summary.Apps {
-		if app.Code != nil {
-			return nil
-		}
-	}
-	reason := "no source was delivered"
-	if len(summary.Skipped) > 0 {
-		reason = summary.Skipped[0].Reason
+// checkPullComplete fails a pull whose summary holds a skipped part, and a
+// source-only pull without source.
+func checkPullComplete(cmd *cobra.Command, summary pullSummary, sourceOnly, jsonOutput bool) error {
+	noSource := sourceOnly && !slices.ContainsFunc(summary.Apps, func(app pulledAppEntry) bool { return app.Code != nil })
+	if !noSource && len(summary.Skipped) == 0 {
+		return nil
 	}
 	cmd.SilenceUsage = true
 	cmd.SilenceErrors = jsonOutput
-	return &sourceNotPulledError{reason: reason}
+	if noSource {
+		reason := "no source was delivered"
+		if len(summary.Skipped) > 0 {
+			reason = strings.TrimPrefix(summary.Skipped[0].Reason, "code: ")
+		}
+		return &pullIncompleteError{"the source archive was not pulled: " + reason}
+	}
+	var missing []string
+	for _, skipped := range summary.Skipped {
+		if name := skipped.displayName(); !slices.Contains(missing, name) {
+			missing = append(missing, name)
+		}
+	}
+	return &pullIncompleteError{"not everything was pulled: " + strings.Join(missing, ", ") + ". The reasons are in the list above."}
 }
