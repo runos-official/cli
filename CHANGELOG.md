@@ -102,6 +102,7 @@
 - `runos config set api-url` and `runos config set console-url` now print the address that the new one replaces. When `RUNOS_API_URL` or `CONSOLE_URL` is set, they say that commands in this shell still use that address.
 - `runos login` now changes nothing when the list of RunOS environments gives a sign-in issuer of another environment than its addresses. Before, it refused the sign-in, but it had already saved the wrong issuer, or had ended the sign-in of the old beta environment.
 - The text output of `runos services wireguard stats` now says whether the VPN interface on the server is up, down or not known. Before, it showed the same empty list for a VPN that nobody uses and for one that is down. A server that does not send the state gives the list as before. `--json` is unchanged.
+- The logs commands of apps and services show a notice of the server, for example that no pod was found, once and as a notice. `--follow` no longer prints the same notice every two seconds: it prints it again only after something else, and goes on with the lines when a pod appears. In text mode an answer that holds only a notice now goes to stderr, before it went to stdout. The exit code is unchanged. With `--json`, an answer that holds only a notice is `{"diagnostic": "...", "entries": [], "logs": []}`: `entries` no longer holds an entry with the container `<diagnostic>`.
 
 ### Security
 

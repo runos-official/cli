@@ -2138,6 +2138,12 @@ func TestExtractLogsDiagnostic(t *testing.T) {
 			wantHit: true,
 		},
 		{
+			name:    "single diagnostic entry in the envelope of the server",
+			body:    `{"entries":[{"containerName":"<diagnostic>","message":"No pod was found.","podName":"app1","timestamp":"2026-05-11T00:00:00Z"}]}`,
+			wantMsg: "No pod was found.",
+			wantHit: true,
+		},
+		{
 			name:    "real log entry (no diagnostic marker)",
 			body:    `[{"containerName":"app","message":"hello","podName":"pod-1","timestamp":"2026-05-11T00:00:00Z"}]`,
 			wantHit: false,
@@ -2253,19 +2259,19 @@ func TestParseDurationOrInt(t *testing.T) {
 	}
 }
 
-// TestFilterUnseenLogEntries pins the I14-E follow-loop dedup: poll
+// TestPodLogStreamUnseen pins the I14-E follow-loop dedup: poll
 // responses overlap by design (the second poll's window includes
 // some entries from the first), so the seen-set keys on the four
 // fields the conductor populates per entry. The first call seeds;
 // subsequent calls return only entries with new keys.
-func TestFilterUnseenLogEntries(t *testing.T) {
-	seen := make(map[string]struct{})
+func TestPodLogStreamUnseen(t *testing.T) {
+	stream := newPodLogStream()
 
 	first := []byte(`[
 		{"timestamp":"2026-05-12T10:00:00Z","podName":"p1","containerName":"app","message":"hello"},
 		{"timestamp":"2026-05-12T10:00:01Z","podName":"p1","containerName":"app","message":"world"}
 	]`)
-	gotFirst := filterUnseenLogEntries(first, seen)
+	gotFirst := stream.unseen(first)
 	if len(gotFirst) != 2 {
 		t.Fatalf("first call: got %d entries, want 2", len(gotFirst))
 	}
@@ -2275,7 +2281,7 @@ func TestFilterUnseenLogEntries(t *testing.T) {
 		{"timestamp":"2026-05-12T10:00:01Z","podName":"p1","containerName":"app","message":"world"},
 		{"timestamp":"2026-05-12T10:00:02Z","podName":"p1","containerName":"app","message":"new"}
 	]`)
-	gotSecond := filterUnseenLogEntries(second, seen)
+	gotSecond := stream.unseen(second)
 	if len(gotSecond) != 1 {
 		t.Fatalf("second call: got %d entries, want 1 (only the new one)", len(gotSecond))
 	}
@@ -2287,7 +2293,7 @@ func TestFilterUnseenLogEntries(t *testing.T) {
 	third := []byte(`[
 		{"timestamp":"2026-05-12T10:00:02Z","podName":"p1","containerName":"app","message":"new"}
 	]`)
-	gotThird := filterUnseenLogEntries(third, seen)
+	gotThird := stream.unseen(third)
 	if len(gotThird) != 0 {
 		t.Errorf("third call: got %d entries, want 0", len(gotThird))
 	}
@@ -2297,13 +2303,13 @@ func TestFilterUnseenLogEntries(t *testing.T) {
 	fourth := []byte(`[
 		{"timestamp":"2026-05-12T10:00:00Z","podName":"p2","containerName":"app","message":"hello"}
 	]`)
-	gotFourth := filterUnseenLogEntries(fourth, seen)
+	gotFourth := stream.unseen(fourth)
 	if len(gotFourth) != 1 {
 		t.Errorf("fourth call: same message on a different pod should emit; got %d entries", len(gotFourth))
 	}
 
 	// Malformed body returns empty without panicking.
-	if got := filterUnseenLogEntries([]byte(`not-json`), seen); len(got) != 0 {
+	if got := stream.unseen([]byte(`not-json`)); len(got) != 0 {
 		t.Errorf("malformed body: got %v, want empty", got)
 	}
 }

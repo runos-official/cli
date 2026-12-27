@@ -539,20 +539,14 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 	// in text mode (skipping the table renderer entirely). Regression
 	// targets: I11-S (apps/logs), I17-F (services/<type>/logs parity).
 	if isPodLogsCommand(cmdDef.Command) {
-		if diagMsg, ok := extractLogsDiagnostic(respBody); ok {
-			if jsonOutput {
-				envelope := map[string]any{
-					"diagnostic": diagMsg,
-					"logs":       []any{},
-				}
-				out, err := json.MarshalIndent(envelope, "", "  ")
-				if err != nil {
-					return err
-				}
-				fmt.Println(string(out))
-				return nil
+		if notice, ok := extractLogsDiagnostic(respBody); ok {
+			if err := printLogsNotice(cmd, notice, jsonOutput); err != nil {
+				return err
 			}
-			fmt.Fprintln(cmd.OutOrStderr(), diagMsg)
+			// The pod that the notice misses can still come.
+			if follow, _ := cmd.Flags().GetBool("follow"); follow {
+				return e.followPodLogs(cmd, cmdDef, args, body, cid, cfg, token, respBody, jsonOutput)
+			}
 			return nil
 		}
 	}
@@ -668,21 +662,18 @@ func jobsCancelExitGate(respBody []byte) error {
 
 // extractLogsDiagnostic recognises the conductor's synthetic
 // diagnostic entry that apps/logs returns when --previous is set but no
-// previous container instance is available. The shape is a single-entry
-// array with `containerName == "<diagnostic>"`; everything else is a
-// real log line. Returns the message and true on a match; ("", false)
+// previous container instance is available, or when no pod can give a
+// line. The shape is a single-entry array, bare or in the envelope of
+// the server, with `containerName == "<diagnostic>"`; everything else is
+// a real log line. Returns the message and true on a match; ("", false)
 // for any other body so the normal log formatter path runs.
 // Regression target: I11-S.
 func extractLogsDiagnostic(respBody []byte) (string, bool) {
 	var items []map[string]any
-	if err := json.Unmarshal(respBody, &items); err != nil {
+	if err := json.Unmarshal(unwrapArrayEnvelope(respBody), &items); err != nil {
 		return "", false
 	}
-	if len(items) != 1 {
-		return "", false
-	}
-	container, _ := items[0]["containerName"].(string)
-	if container != "<diagnostic>" {
+	if len(items) != 1 || !isLogsNotice(items[0]) {
 		return "", false
 	}
 	msg, _ := items[0]["message"].(string)
@@ -690,6 +681,27 @@ func extractLogsDiagnostic(respBody []byte) (string, bool) {
 		return "", false
 	}
 	return msg, true
+}
+
+// isLogsNotice reports whether a log entry is a notice of the server and not a line of a pod.
+func isLogsNotice(entry map[string]any) bool {
+	container, _ := entry["containerName"].(string)
+	return container == "<diagnostic>"
+}
+
+// printLogsNotice prints a notice that stands alone in an answer.
+func printLogsNotice(cmd *cobra.Command, notice string, jsonOutput bool) error {
+	if !jsonOutput {
+		fmt.Fprintln(cmd.OutOrStderr(), notice)
+		return nil
+	}
+	// entries is the list of lines in the answer of the server, for a script that reads it.
+	out, err := json.MarshalIndent(map[string]any{"diagnostic": notice, "entries": []any{}, "logs": []any{}}, "", "  ")
+	if err != nil {
+		return err
+	}
+	fmt.Println(string(out))
+	return nil
 }
 
 // domainCheckExitGate parses the tools/domain-check response and
@@ -846,6 +858,9 @@ func is401UpstreamProxyCommand(cmdDef manifest.Command) bool {
 	return strings.HasPrefix(cmdDef.Command, "integrations/add/")
 }
 
+// podLogPollInterval is the time between two reads of `--follow`. A test shortens it.
+var podLogPollInterval = 2 * time.Second
+
 // followPodLogs implements `--follow` as a poll-and-stream loop on top
 // of the single-shot pod-logs endpoints: `/:aid/:cid/apps/:id/logs` and
 // `/:aid/:cid/services/<type>/:id/logs`. The conductor doesn't expose a
@@ -856,15 +871,14 @@ func is401UpstreamProxyCommand(cmdDef manifest.Command) bool {
 // apps/logs; I17-F extended it to every service-type logs reader so the
 // surface is uniform.
 //
-// initialResp carries the first batch (already printed by the
-// formatter above), so the seen-set starts seeded with those keys to
-// avoid double-emitting on the first poll's overlap window.
+// initialResp carries the first batch, which is already printed, so
+// the stream starts with it to avoid double-emitting on the first
+// poll's overlap window.
 func (e *Executor) followPodLogs(cmd *cobra.Command, cmdDef manifest.Command, args []string, body map[string]any, cid string, cfg *config.Config, token string, initialResp []byte, jsonOutput bool) error {
-	const pollInterval = 2 * time.Second
-	const pollOverlapSeconds = 3 // small window > pollInterval so we don't miss bursts
+	const pollOverlapSeconds = 3 // small window > podLogPollInterval so we don't miss bursts
 
-	seen := make(map[string]struct{})
-	seedSeenSet(initialResp, seen)
+	stream := newPodLogStream()
+	stream.unseen(initialResp)
 
 	// Subsequent polls use a fresh, small `since` window so the conductor
 	// returns only the recent slice. Replace the user's --tail / --since
@@ -880,7 +894,7 @@ func (e *Executor) followPodLogs(cmd *cobra.Command, cmdDef manifest.Command, ar
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt)
 	defer cancel()
 
-	ticker := time.NewTicker(pollInterval)
+	ticker := time.NewTicker(podLogPollInterval)
 	defer ticker.Stop()
 
 	for {
@@ -895,8 +909,14 @@ func (e *Executor) followPodLogs(cmd *cobra.Command, cmdDef manifest.Command, ar
 			fmt.Fprintf(os.Stderr, "Warning: follow poll failed: %v\n", err)
 			continue
 		}
-		newRows := filterUnseenLogEntries(respBody, seen)
+		newRows := stream.unseen(respBody)
 		if len(newRows) == 0 {
+			continue
+		}
+		if notice, ok := extractLogsDiagnostic(respBody); ok {
+			if err := printLogsNotice(cmd, notice, jsonOutput); err != nil {
+				return err
+			}
 			continue
 		}
 		if jsonOutput {
@@ -951,39 +971,42 @@ func unwrapArrayEnvelope(data []byte) []byte {
 	return data
 }
 
-// seedSeenSet records each log entry's dedup key in `seen` so the
-// follow loop's first poll doesn't re-emit lines from the initial
-// batch. Silently skips malformed bodies — at worst the first poll
-// double-prints, which is recoverable.
-func seedSeenSet(respBody []byte, seen map[string]struct{}) {
-	respBody = unwrapArrayEnvelope(respBody)
-	var items []map[string]any
-	if err := json.Unmarshal(respBody, &items); err != nil {
-		return
-	}
-	for _, it := range items {
-		seen[logEntryKey(it)] = struct{}{}
-	}
+// podLogStream knows which entries the follow loop already printed.
+type podLogStream struct {
+	lines map[string]struct{}
+	// notices holds the notices of the last answer that printed something.
+	notices map[string]struct{}
 }
 
-// filterUnseenLogEntries returns the subset of respBody's entries that
-// haven't been emitted before, and records the new ones in `seen`.
-// Order is preserved. Used by followPodLogs's poll loop. Robust to
-// malformed bodies: returns an empty slice rather than erroring.
-func filterUnseenLogEntries(respBody []byte, seen map[string]struct{}) []map[string]any {
-	respBody = unwrapArrayEnvelope(respBody)
+func newPodLogStream() *podLogStream {
+	return &podLogStream{lines: map[string]struct{}{}, notices: map[string]struct{}{}}
+}
+
+// unseen returns the entries of respBody that are new, in their order,
+// and records them. A line is new once. A notice is new again after
+// something else was printed without it, because the server repeats it in
+// each answer for as long as it holds. A malformed body gives nothing.
+func (s *podLogStream) unseen(respBody []byte) []map[string]any {
 	var items []map[string]any
-	if err := json.Unmarshal(respBody, &items); err != nil {
+	if err := json.Unmarshal(unwrapArrayEnvelope(respBody), &items); err != nil {
 		return nil
 	}
 	out := make([]map[string]any, 0, len(items))
+	notices := map[string]struct{}{}
 	for _, it := range items {
-		key := logEntryKey(it)
-		if _, ok := seen[key]; ok {
+		key, printed := logEntryKey(it), s.lines
+		if isLogsNotice(it) {
+			notices[key] = struct{}{}
+			printed = s.notices
+		}
+		if _, ok := printed[key]; ok {
 			continue
 		}
-		seen[key] = struct{}{}
+		printed[key] = struct{}{}
 		out = append(out, it)
+	}
+	if len(out) > 0 {
+		s.notices = notices
 	}
 	return out
 }
@@ -993,9 +1016,13 @@ func filterUnseenLogEntries(respBody []byte, seen map[string]struct{}) []map[str
 // from the same pod at the same instant collide (rare but possible,
 // and de-duping them on accident is the safe error: missing a real
 // duplicate is just one repeated line, while emitting a duplicate
-// looks like a bug to the user).
+// looks like a bug to the user). The time of a notice is the time of
+// the answer, so it is no part of the identity.
 func logEntryKey(it map[string]any) string {
 	ts, _ := it["timestamp"].(string)
+	if isLogsNotice(it) {
+		ts = ""
+	}
 	pod, _ := it["podName"].(string)
 	ctr, _ := it["containerName"].(string)
 	msg, _ := it["message"].(string)
