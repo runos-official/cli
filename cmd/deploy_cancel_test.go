@@ -23,6 +23,13 @@ func answerInTerminal(t *testing.T, answer string) {
 	t.Cleanup(func() { os.Stdin, stdinIsTerminal = stdin, isTerminal; r.Close() })
 }
 
+// answerYesTwiceInTerminal answers the question about a removal and the one about the deploy. The
+// CLI reads up to 4096 bytes for a question, so the first answer fills them.
+func answerYesTwiceInTerminal(t *testing.T) {
+	t.Helper()
+	answerInTerminal(t, "y"+strings.Repeat(" ", 4094)+"\ny")
+}
+
 // FCR 4065: after the answer "n" the command ended with exit code 1 and
 // printed nothing. cobra prints a returned error unless the command
 // silences it.

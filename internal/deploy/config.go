@@ -134,6 +134,8 @@ type ServicePortMapping struct {
 // All fields use omitempty so minimal configs and pulled yamls both
 // round-trip cleanly.
 type DeployConfig struct {
+	withoutValue listsWithoutValue // set by LoadConfig
+
 	// --- AppSpec block (PulledApp-aligned) ---
 	App        string `yaml:"app" json:"app"`
 	DeployType string `yaml:"deployType,omitempty" json:"deployType,omitempty"`
@@ -381,6 +383,7 @@ func LoadConfig(path string) (*DeployConfig, error) {
 	if err := config.Validate(); err != nil {
 		return nil, err
 	}
+	config.findListsWithoutValue(data)
 
 	return &config, nil
 }
@@ -795,6 +798,23 @@ func (c *DeployConfig) NoDomainsAt(port int) (unsaid, empty bool) {
 		return true, false
 	}
 	return false, false
+}
+
+// NamesDomainAt reports whether the yaml names a domain for port. A top-level
+// `domain:` belongs to the first port. Port 0 is a port that the server did not
+// say, and stands for the whole app.
+func (c *DeployConfig) NamesDomainAt(port int) bool {
+	first := c.Port
+	if len(c.ServicePortMappings) > 0 {
+		first = c.ServicePortMappings[0].Port
+	}
+	named := func(name string) bool { return strings.TrimSpace(name) != "" }
+	if (port == 0 || port == first) && slices.ContainsFunc(c.Domain, named) {
+		return true
+	}
+	return slices.ContainsFunc(c.ServicePortMappings, func(m ServicePortMapping) bool {
+		return (port == 0 || port == m.Port) && slices.ContainsFunc(m.Domains, func(d MappingDomain) bool { return named(d.Fqdn) })
+	})
 }
 
 // NodeTagsThatGo returns the node tags of the server that the yaml does not

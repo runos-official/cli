@@ -101,7 +101,8 @@ func TestADeployReadsTheStateAgainAfterAShortFault(t *testing.T) {
 		t.Run(kind.name, func(t *testing.T) {
 			w := domainDriftWorld(t, keepsOnUpload())
 			w.stateFaults = 2
-			stderr, err := kind.run(t, w, emptyAt3000, map[string]string{"yes": "true"})
+			answerYesTwiceInTerminal(t)
+			stderr, err := kind.run(t, w, emptyAt3000, nil)
 			if err != nil || w.count(kind.route) != 1 {
 				t.Fatalf("err = %v, deploys sent = %d, want one deploy\n%s", err, w.count(kind.route), stderr)
 			}

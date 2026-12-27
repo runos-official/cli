@@ -45,16 +45,20 @@ func TestVCSDeployNamesTheDomainsItRemoves(t *testing.T) {
 			w.capabilities = tc.capabilities
 			w.refusePerReaders(http.StatusForbidden)
 			w.appDomains = []map[string]any{{"fqdn": web, "port": 3000}, {"fqdn": admin, "port": 4000}}
-			stderr := runVCSYamlDeploy(t, w, tc.yaml)
+			stderr, err := tryVCSYamlDeploy(t, w, tc.yaml, map[string]string{"yes": "true"})
+			deploys := 1
+			if tc.removes != nil { // each of these leaves a port without a domain
+				deploys = 0
+			}
+			if (err == nil) != (deploys == 1) || w.count(routeVCSDeploy) != deploys {
+				t.Errorf("err = %v, deploy requests = %d, want %d", err, w.count(routeVCSDeploy), deploys)
+			}
 
 			if got := namedUnder(stderr, "WARNING: this deploy will REMOVE"); got != strings.Join(tc.removes, " ") {
 				t.Errorf("removed domains = %q, want %q\n%s", got, tc.removes, stderr)
 			}
 			if got := namedUnder(stderr, "WARNING: this deploy may REMOVE"); got != strings.Join(tc.may, " ") {
 				t.Errorf("possibly removed domains = %q, want %q\n%s", got, tc.may, stderr)
-			}
-			if n := w.count(routeVCSDeploy); n != 1 {
-				t.Errorf("deploy requests = %d, want 1: --yes shows the warning and goes on", n)
 			}
 		})
 	}
@@ -158,8 +162,8 @@ func TestUploadDeployNamesTheDomainsItRemoves(t *testing.T) {
 			srv := w.serve()
 			c := &deploy.DeployConfig{ID: worldAppID, ServicePortMappings: tc.ports}
 			stderr := captureStderr(t, func() {
-				if err := preDeployDomainRemovalGate(testStatePhase(deploy.NewService(srv.URL, "tok", "k1", "acc1"), srv.URL), c, false, false, true); err != nil {
-					t.Fatalf("got: %v", err)
+				if err := preDeployDomainRemovalGate(testStatePhase(deploy.NewService(srv.URL, "tok", "k1", "acc1"), srv.URL), c, false, false, true); (err != nil) != (tc.removes != nil) {
+					t.Errorf("err = %v, want a stop only when a port loses its last domain", err)
 				}
 			})
 			if got := namedUnder(stderr, "WARNING: this deploy will REMOVE"); got != strings.Join(tc.removes, " ") {

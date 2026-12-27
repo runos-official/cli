@@ -56,6 +56,11 @@ func TestADeployNamesTheNodeTagsThatItRemoves(t *testing.T) {
 							t.Errorf("err = %v, deploys sent = %d; want the drift gate to stop", err, sent)
 						}
 						return
+					} else if len(strings.Fields(tc.removes)) == 2 && flag != "force" {
+						if err == nil || !strings.Contains(err.Error(), "without a node tag") || sent != 0 || namedUnder(stderr, tagsGo) != tc.removes {
+							t.Errorf("err = %v, deploys sent = %d; want a stop that names both tags\n%s", err, sent, stderr)
+						}
+						return
 					} else if upload && sent == 1 {
 						body := w.prepareBodies[0]
 						if tc.sent == "" && strings.Contains(body, "nodeAffinityTags") || !strings.Contains(body, tc.sent) {
@@ -97,11 +102,17 @@ func TestADeployKeepsTheNodeTagsWithoutALineWhenTheServerSaysSo(t *testing.T) {
 					w := nodeTagWorld(t)
 					w.capabilities["nodeTagsPreserved"] = true
 					stderr, err := kind.run(t, w, silentPorts+tc.line, map[string]string{flag: "true"})
-					if err != nil || w.count(kind.route) != 1 {
-						t.Fatalf("err = %v, deploys sent = %d, want one deploy\n%s", err, w.count(kind.route), stderr)
-					}
 					if got := namedUnder(stderr, tagsGo); got != tc.removes {
 						t.Errorf("named = %q, want %q\n%s", got, tc.removes, stderr)
+					}
+					if stops := tc.name == "empty list" && flag == "yes"; stops {
+						if err == nil || w.count(kind.route) != 0 {
+							t.Errorf("err = %v, deploys sent = %d, want a stop", err, w.count(kind.route))
+						}
+						return
+					}
+					if err != nil || w.count(kind.route) != 1 {
+						t.Fatalf("err = %v, deploys sent = %d, want one deploy\n%s", err, w.count(kind.route), stderr)
 					}
 					if strings.Contains(stderr, "nodeAffinityTags (") {
 						t.Errorf("the drift part speaks of the tags\n%s", stderr)

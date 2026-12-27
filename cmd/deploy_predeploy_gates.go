@@ -141,6 +141,10 @@ func comparableFqdn(fqdn string) string {
 //   - otherwise: warning prints, prompts y/N, anything other than
 //     y/yes aborts
 //
+// With --yes and without a TTY it aborts when the removal looks like a
+// mistake: the app or a port has no domain afterwards, or an entry of a list
+// has no value (FCR 4296). A template whose variable is empty writes both.
+//
 // When the names cannot be read, domainsUnread decides (FCR 4067).
 //
 // Returns nil to proceed; a non-nil error aborts the deploy: the names
@@ -161,6 +165,7 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, v
 		local[comparableFqdn(fqdn)] = struct{}{}
 	}
 	var removals, possible []string
+	doubt := ""
 	for _, d := range serverDomains {
 		if _, kept := local[comparableFqdn(d.Fqdn)]; kept {
 			continue
@@ -172,10 +177,16 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, v
 			possible = append(possible, d.Fqdn)
 		default:
 			removals = append(removals, d.Fqdn)
+			if !c.NamesDomainAt(d.Port) {
+				doubt = "the app, or a port of it, is then without a custom domain"
+			}
 		}
 	}
 	if len(removals)+len(possible) == 0 {
 		return nil
+	}
+	if doubt == "" && len(removals) > 0 && c.DomainWithoutValue() {
+		doubt = "an entry of the domain list in runos.yaml has no value"
 	}
 
 	// Always surface the warning. Skipping the prompt does not skip
@@ -202,13 +213,22 @@ func preDeployDomainRemovalGate(src *deployStatePhase, c *deploy.DeployConfig, v
 		fmt.Fprintln(os.Stderr, "This check read the runos.yaml in this directory. The deploy reads the one in the commit.")
 	}
 
-	return askRemoval("custom domain(s)", force, skipPrompt)
+	return askRemoval("custom domain(s)", removals, doubt, force, skipPrompt)
 }
 
 // askRemoval asks whether the deploy may remove what the warning above it
 // named. --force, --yes and a stdin that is not a terminal go on without the
 // question. The answer no is an error that ends the deploy.
-func askRemoval(what string, force, skipPrompt bool) error {
+//
+// doubt says why the removal of names can be a mistake in runos.yaml, or is "".
+// With a doubt only a person who says yes, or --force, lets the deploy go on.
+func askRemoval(what string, names []string, doubt string, force, skipPrompt bool) error {
+	if doubt != "" && !force && (skipPrompt || !stdinIsTerminal()) {
+		return fmt.Errorf("this deploy removes the %s %s, and %s.\n"+
+			"Nobody was asked, so it stopped; nothing changed.\n"+
+			"A variable without a value in a template can cause this. Name in runos.yaml what the app keeps, or leave the line out.\n"+
+			"--force deploys and removes them; --yes does not", what, strings.Join(names, ", "), doubt)
+	}
 	if force || skipPrompt {
 		fmt.Fprintln(os.Stderr)
 		switch {
@@ -285,7 +305,13 @@ func preDeployNodeTagGate(src *deployStatePhase, c *deploy.DeployConfig, vcs, dr
 	if dryRun {
 		return nil
 	}
-	return askRemoval("node tag(s)", force, skipPrompt)
+	doubt := ""
+	if len(c.NodeAffinityTags) == 0 {
+		doubt = "the app is then without a node tag"
+	} else if c.NodeTagWithoutValue() {
+		doubt = "an entry of nodeAffinityTags in runos.yaml has no value"
+	}
+	return askRemoval("node tag(s)", gone, doubt, force, skipPrompt)
 }
 
 // domainsUnread decides about a deploy when the CLI could not read which

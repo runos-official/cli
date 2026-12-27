@@ -96,7 +96,11 @@ func TestDomainsThatTheYamlDoesNotListAreNotDriftWhenTheServerKeepsThem(t *testi
 				}
 				return
 			}
-			if run.err != nil || w.count(routePrepare) != 1 {
+			if nobodyAsked := tc.removes != "" && !tc.force; nobodyAsked {
+				if run.err == nil || !strings.Contains(run.err.Error(), "Nobody was asked") || w.count(routePrepare) != 0 {
+					t.Fatalf("err = %v, %d deploy requests; want a stop, because --yes asks nobody", run.err, w.count(routePrepare))
+				}
+			} else if run.err != nil || w.count(routePrepare) != 1 {
 				t.Fatalf("err = %v, %d deploy requests; want a deploy\n%s%s", run.err, w.count(routePrepare), run.stdout, run.stderr)
 			}
 			if got := namedUnder(run.stderr, "WARNING: this deploy will REMOVE"); got != tc.removes {
