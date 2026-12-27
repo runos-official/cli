@@ -48,8 +48,10 @@ func (j JobStatus) MarshalJSON() ([]byte, error) {
 // RunResult is the shape of jobs.result for type=app.run jobs.
 // exitCode is the container's real terminated exit code (0 on success,
 // non-zero on failure, 124 on timeout per the cluster-agent contract).
+// It is nil when the server recorded none: a job that failed before its
+// command ended has the result null or {}, and that is not an exit code 0.
 type RunResult struct {
-	ExitCode   int    `json:"exitCode"`
+	ExitCode   *int   `json:"exitCode"`
 	DurationMs int64  `json:"durationMs,omitempty"`
 	ImageTag   string `json:"imageTag,omitempty"`
 }

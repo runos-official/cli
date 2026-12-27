@@ -28,7 +28,7 @@ func TestTheTextOfAFailedJobIsPlainTextOnATerminal(t *testing.T) {
 	}{
 		{"follow", "", []string{"follow", jobID}, 1, []string{"Error: job failed: " + plain}},
 		{"run that did not start", "", append(append([]string{"run"}, pinned...), "--", "true"), 1,
-			[]string{"Run failed before the command executed: " + plain, "Error: run failed: " + plain}},
+			[]string{"Run failed. Its command did not start, or its exit code is not known: " + plain, "Error: run failed: " + plain}},
 		{"run", `,"result":{"exitCode":3}`, append(append([]string{"run"}, pinned...), "--", "true"), 3,
 			[]string{"Run failed (exit code 3): " + plain, "Error: run failed with exit code 3: " + plain}},
 		{"build", "", append([]string{"apps", "build", "--follow"}, pinned...), 1,

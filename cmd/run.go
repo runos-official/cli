@@ -43,7 +43,14 @@ type exitCodeError struct {
 func (e *exitCodeError) Error() string { return e.msg }
 
 // ExitCode returns the process exit code the CLI should terminate with.
-func (e *exitCodeError) ExitCode() int { return e.code }
+// An error never ends as success: a code that the system would report as 0
+// (it keeps the low 8 bits, so 256 is 0 too) becomes 1.
+func (e *exitCodeError) ExitCode() int {
+	if e.code&0xff == 0 {
+		return 1
+	}
+	return e.code
+}
 
 var runCmd = &cobra.Command{
 	Use:   "run [flags] [--] <script-or-command> [args...]",
@@ -333,39 +340,52 @@ func runRun(cmd *cobra.Command, args []string) (rerr error) {
 	if jsonOutput {
 		envelope := runJSONResponse{
 			JobID: resp.JobID, OSID: resp.OSID, AppID: appID, SHA: sha,
-			Status: final.Status, ExitCode: exitCode,
+			Status: final.Status,
+		}
+		if hasResult {
+			envelope.ExitCode = &exitCode
 		}
 		_ = writeJSON(os.Stdout, envelope)
 	}
 
 	switch {
-	case followErr == nil && final.Status == "completed":
+	case followErr == nil && final.Status == "completed" && exitCode == 0:
 		if !jsonOutput {
 			fmt.Fprintln(humanOut, "\nRun completed successfully.")
 		}
 		return nil
-	case final.Status == "failed":
-		// Treat a recorded exit code as authoritative. A failed job
-		// without a result envelope means the run never reached the
-		// container (build/dispatch error); return generic exit 1.
+	case final.Status == "failed" || (followErr == nil && exitCode != 0):
+		// A recorded exit code other than 0 is the one of the CLI. With
+		// none, or with 0, the job failed around the command (build,
+		// dispatch, a lost connection), and the CLI ends with 1.
 		msg := final.Error
 		if msg == "" && followErr != nil {
 			msg = followErr.Error()
 		}
-		if hasResult {
+		if msg == "" {
+			msg = "the job ended with status " + final.Status
+		}
+		if exitCode != 0 {
 			if !jsonOutput {
 				fmt.Fprintf(humanOut, "\nRun failed (exit code %d): %s\n", exitCode, output.LogText(humanOut, msg))
 			}
 			return &exitCodeError{code: exitCode, msg: fmt.Sprintf("run failed with exit code %d: %s", exitCode, msg)}
 		}
+		command := "Its command did not start, or its exit code is not known"
+		if hasResult {
+			command = "Its command ended with exit code 0"
+		}
 		if !jsonOutput {
-			fmt.Fprintf(humanOut, "\nRun failed before the command executed: %s\n", output.LogText(humanOut, msg))
+			fmt.Fprintf(humanOut, "\nRun failed. %s: %s\n", command, output.LogText(humanOut, msg))
 		}
 		return fmt.Errorf("run failed: %s", msg)
 	default:
-		// Defensive: non-terminal final status returned from GetStatus
-		// after a context-cancelled follow. Surface the cancel.
+		// A cancelled or timed out job, or a follow that did not see the
+		// end. The command can have ended before that, with its own code.
 		if followErr != nil {
+			if exitCode != 0 {
+				return &exitCodeError{code: exitCode, msg: followErr.Error()}
+			}
 			return followErr
 		}
 		return fmt.Errorf("run ended in unexpected status %q", final.Status)
@@ -373,16 +393,15 @@ func runRun(cmd *cobra.Command, args []string) (rerr error) {
 }
 
 // runJSONResponse is the --json envelope written on stdout when a run
-// reaches a terminal state (success or failure). ExitCode reflects the
-// container's real exit code when the conductor recorded a result; 0
-// otherwise (with Status='failed' as the signal).
+// reaches a terminal state (success or failure). ExitCode is the
+// container's real exit code, and null when the conductor recorded none.
 type runJSONResponse struct {
 	JobID    string `json:"jobId"`
 	OSID     string `json:"osid,omitempty"`
 	AppID    string `json:"appId"`
 	SHA      string `json:"sha"`
 	Status   string `json:"status"`
-	ExitCode int    `json:"exitCode"`
+	ExitCode *int   `json:"exitCode"`
 }
 
 // parseRunTimeout converts a user-supplied duration ("30m", "1h", "90s")
@@ -428,19 +447,19 @@ func enforceVCSDeployType(deployType string) error {
 }
 
 // extractRunExitCode reads jobs.result.exitCode from a finished
-// JobStatus. Returns (code, true) when the result envelope is present
-// and decodable, (0, false) when no result was recorded yet (e.g. the
-// orchestration failed before the container ran) so the caller can pick
-// a generic exit-1 path instead of pretending a successful 0.
+// JobStatus. Returns (code, true) when the result names an exit code,
+// and (0, false) when it does not (no result, null, {} or another shape,
+// e.g. the orchestration failed before the container ran), so the caller
+// can end with 1 instead of a successful 0.
 func extractRunExitCode(j *jobs.JobStatus) (int, bool) {
 	if j == nil {
 		return 0, false
 	}
 	r, err := j.RunResult()
-	if err != nil || r == nil {
+	if err != nil || r == nil || r.ExitCode == nil {
 		return 0, false
 	}
-	return r.ExitCode, true
+	return *r.ExitCode, true
 }
 
 // joinCommand renders a command slice for display. Keeps each token as
