@@ -12,7 +12,8 @@ const (
 	// LeaveNoAccount means the person left the active account and has no default account to move to.
 	// Their sign-in stays.
 	LeaveNoAccount
-	// LeaveSignedOut means the active credential was an API key of the account that was left.
+	// LeaveSignedOut means the active credential was an API key of the account that was left, and no
+	// person is signed in.
 	LeaveSignedOut
 )
 
@@ -22,13 +23,18 @@ LeaveAccount updates the config after the signed-in person left an account.
 A stored API key for that account is kept in the list of known accounts: it is not the sign-in.
 
 When the person left the ACTIVE account, their sign-in moves to defaultAccountID. A sign-in belongs to
-a person and not to an account, so leaving the last account does not end it.
+a person and not to an account, so leaving the last account does not end it. It also takes over when
+the active credential was an API key of the account that was left.
 */
 func (c *Config) LeaveAccount(leftAccountID, defaultAccountID, usedAt string) LeaveOutcome {
 	if c == nil || leftAccountID == "" || c.AccountID != leftAccountID {
 		return LeaveKeptActive
 	}
-	signedIn := c.APIKey == "" && c.HasRoidSignIn()
+	c.APIKey, c.SignedInAt = "", ""
+	signedIn := c.HasRoidSignIn()
+	if signedIn {
+		c.SignedInAt = c.Roid.SignedInAt
+	}
 	if signedIn && defaultAccountID != "" && defaultAccountID != leftAccountID {
 		c.ActivateAccount(defaultAccountID, usedAt)
 		return LeaveMovedToDefault
@@ -38,6 +44,5 @@ func (c *Config) LeaveAccount(leftAccountID, defaultAccountID, usedAt string) Le
 	if signedIn {
 		return LeaveNoAccount
 	}
-	c.APIKey, c.SignedInAt = "", ""
 	return LeaveSignedOut
 }

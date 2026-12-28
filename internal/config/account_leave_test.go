@@ -20,6 +20,12 @@ func TestLeaveAccount(t *testing.T) {
 		cfg.DefaultClusterID = "cluster1"
 		return cfg
 	}
+	// keyOverSignIn is a signed-in person who switched to the API key of kkkkk.
+	keyOverSignIn := func() *Config {
+		cfg := signedIn()
+		cfg.ActivateStoredAccount("kkkkk", t2)
+		return cfg
+	}
 	cases := []struct {
 		name         string
 		start        func() *Config
@@ -35,6 +41,8 @@ func TestLeaveAccount(t *testing.T) {
 		{"a default account equal to the left one is no default", signedIn, "aaaaa", "aaaaa", LeaveNoAccount, "", "", true},
 		{"leaving an account with a stored API key keeps the active account", signedIn, "kkkkk", "aaaaa", LeaveKeptActive, "aaaaa", "cluster1", true},
 		{"an API key opens only its own account", withKey, "kkkkk", "aaaaa", LeaveSignedOut, "", "", false},
+		{"leaving the account of an API key goes on with the person's sign-in", keyOverSignIn, "kkkkk", "aaaaa", LeaveMovedToDefault, "aaaaa", "", true},
+		{"leaving the account of an API key without a default account keeps the sign-in", keyOverSignIn, "kkkkk", "", LeaveNoAccount, "", "", true},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

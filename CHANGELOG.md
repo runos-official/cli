@@ -28,6 +28,8 @@
 
 ### Fixed
 
+- `runos account forget` of the active account also ends the sign-in. Before, it removed only the record of it.
+- `runos account switch` and `runos account add` name the person who signed in.
 - An answer without a token no longer replaces the stored sign-in. Before, one such answer could sign you out.
 - `runos vpn status` after a sign-in now says to run `runos vpn up`. Before, it said to sign in again first.
 - A refusal by the server of `runos deploy`, `runos run`, `runos apps build` and the reads that they make now shows the message, the HTTP status and the code. Before, it printed the raw JSON answer. `--json` is unchanged, except when `runos run` is refused with a 409: there it now has the message and the fields of the server, such as `inFlightJobId`, and no longer the JSON inside a text.

@@ -212,6 +212,29 @@ func TestABrowserSignInOpensTheRequestedMemberAccount(t *testing.T) {
 	if got := readConfig(t)["account_id"]; got != "bbbbb" {
 		t.Fatalf("active account = %v, want the requested bbbbb", got)
 	}
+	if out := command.OutOrStdout().(*bytes.Buffer).String(); !strings.Contains(out, "Signed in as "+fakePerson) {
+		t.Errorf("the switch must name the person who approved, got %q", out)
+	}
+}
+
+// `runos account add` keeps the active account when its person is still a member of it. The output says
+// so, and how to use another account.
+func TestAccountAddSaysThatTheActiveAccountDidNotChange(t *testing.T) {
+	conductor := newFakeConductor(t)
+	daemon := newFakeDaemon(t)
+	signInWithTheBrowserAtOnce(t)
+	writeConfig(t, conductor.server.URL, "aaaaa", true)
+	conductor.memberships = []string{"aaaaa", "bbbbb"}
+	command := switchTestCommand()
+	_ = command.Flags().Set("socket", daemon.path)
+
+	if err := authenticateAndSwitchAccount(command, ""); err != nil {
+		t.Fatalf("add: %v", err)
+	}
+
+	if out := command.OutOrStdout().(*bytes.Buffer).String(); !strings.Contains(out, "runos account switch <account-id>") {
+		t.Errorf("the output must name the next step, got %q", out)
+	}
 }
 
 // The person who approves may not be a member of the requested account. Then nothing changes: the

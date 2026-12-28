@@ -43,7 +43,7 @@ func applyAccountLeave(cfg *config.Config, respBody []byte, notice io.Writer) er
 	}
 	switch outcome {
 	case config.LeaveMovedToDefault:
-		fmt.Fprintf(notice, "Left account %s. Active account: %s (your default account, with the same sign-in).\n", left, defaultAccount)
+		fmt.Fprintf(notice, "Left account %s. Active account: %s (your default account, with your sign-in).\n", left, defaultAccount)
 	case config.LeaveNoAccount:
 		fmt.Fprintf(notice, "Left account %s. You have no default account now. You are still signed in; 'runos account switch <account-id>' opens an account you are a member of.\n", left)
 	case config.LeaveSignedOut:

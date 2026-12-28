@@ -120,6 +120,12 @@ func authenticateAndSwitchAccount(cmd *cobra.Command, requestedAccountID string)
 		return errors.New("you are signed in, but you are not a member of any account yet")
 	}
 	forgetCommandListChecks(cfg)
+	if cfg.Roid != nil {
+		fmt.Fprintf(progress, "Signed in as %s.\n", cfg.Roid.PersonID)
+	}
+	if requestedAccountID == "" && previousAccountID == cfg.AccountID {
+		fmt.Fprintln(progress, "The active account did not change. Run 'runos account switch <account-id>' to use another one.")
+	}
 
 	result := accountSwitchResult{SchemaVersion: accountSwitchSchemaVersion, AccountID: cfg.AccountID, AccountChanged: previousAccountID != cfg.AccountID, VPN: vpnResult}
 	return emitAccountResult(cmd, result, func() {
@@ -299,6 +305,12 @@ func runAccountForget(cmd *cobra.Command, args []string) error {
 	}
 	accountID := args[0]
 	wasActive := cfg.AccountID == accountID
+	if wasActive {
+		// The record of the sign-in goes below, so the sign-in ends first, as `runos logout` does it.
+		if err := endRoidSignIn(cmd, cfg); err != nil {
+			return err
+		}
+	}
 	removed := cfg.ForgetAccount(accountID)
 	if wasActive {
 		/*
