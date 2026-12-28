@@ -362,6 +362,7 @@ func runCursorGuardScript(t *testing.T, scriptPath, payload string) map[string]a
 	t.Helper()
 	guard := exec.Command("bash", scriptPath)
 	guard.Stdin = strings.NewReader(payload)
+	guard.Env = cursorGuardEnv(t.TempDir())
 	var stdout, stderr bytes.Buffer
 	guard.Stdout, guard.Stderr = &stdout, &stderr
 
@@ -432,10 +433,7 @@ func TestCursorGuard_DoesNotRunTheRootBootstrap(t *testing.T) {
 	guard.Stdin = strings.NewReader(`{"mcp_server_name":"runos-write","tool_input":{}}`)
 	// An unroutable address, so any network call the command makes hangs
 	// rather than succeeding quietly.
-	guard.Env = append(os.Environ(),
-		"HOME="+home,
-		"RUNOS_API_URL=http://192.0.2.1:1",
-	)
+	guard.Env = cursorGuardEnv(home, "RUNOS_API_URL=http://192.0.2.1:1")
 	var stdout, stderr bytes.Buffer
 	guard.Stdout, guard.Stderr = &stdout, &stderr
 
@@ -467,7 +465,7 @@ func TestCursorGuard_DoesNotRunTheRootBootstrap(t *testing.T) {
 func TestCursorGuard_AnswersWithABrokenAuthEnvironment(t *testing.T) {
 	guard := exec.Command(cursorGuardBinary(t), "mcp", "cursor-guard")
 	guard.Stdin = strings.NewReader(`{"mcp_server_name":"runos","tool_input":{}}`)
-	guard.Env = append(os.Environ(), "RUNOS_API_KEY=")
+	guard.Env = cursorGuardEnv(t.TempDir(), "RUNOS_API_KEY=")
 	var stdout, stderr bytes.Buffer
 	guard.Stdout, guard.Stderr = &stdout, &stderr
 

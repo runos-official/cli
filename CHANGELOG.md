@@ -28,6 +28,7 @@
 
 ### Fixed
 
+- The guard that Cursor starts before every MCP call no longer loads the command list. It sends no request and writes no file, so it answers faster.
 - `runos account forget` of the active account also ends the sign-in. Before, it removed only the record of it.
 - `runos account switch` and `runos account add` name the person who signed in.
 - An answer without a token no longer replaces the stored sign-in. Before, one such answer could sign you out.

@@ -12,12 +12,13 @@ func isAuthenticationCommand(cmd *cobra.Command) bool {
 }
 
 // Startup must reach authentication and credential recovery before a manifest can use the old sign-in.
+// The Cursor guard sends no request and writes no file: Cursor starts it before every MCP call.
 func skipsStartupManifest(argv []string) bool {
 	if isKubeCredentialRun(argv) {
 		return true
 	}
 	cmd, _, _ := rootCmd.Find(argv[1:])
-	return isAuthenticationCommand(cmd)
+	return isAuthenticationCommand(cmd) || cmd == mcpCursorGuardCmd
 }
 
 // shouldBootstrapManifest reports whether PersistentPreRunE should

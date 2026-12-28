@@ -13,6 +13,8 @@ func TestStartupManifestSkipsStaticAuthenticationCommands(t *testing.T) {
 	}{
 		{"runos login --json --no-browser", true},
 		{"runos logout", true},
+		{"runos mcp cursor-guard", true},
+		{"runos mcp serve", false},
 		{"runos help login", false},
 		{"runos apps login", false},
 		{"runos deploy", false},
