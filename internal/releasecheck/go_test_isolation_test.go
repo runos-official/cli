@@ -9,10 +9,15 @@ import (
 )
 
 // The release gate runs the suite on the machine of a person. The tests must not see that person's
-// home folder, RUNOS_ variables or KUBECONFIG, and Go must still find its caches.
+// home folder, RUNOS_ variables, KUBECONFIG or umask, and Go must still find its caches.
 func TestTheReleaseGateHidesThePersonFromTheTests(t *testing.T) {
 	s := newStubbedRelease(t, false)
-	personal := []string{"RUNOS_API_KEY=synthetic-key", "RUNOS_CONFIG_DIR=/personal/.runos", "RUNOS_TEST_KEYCHAIN=1", "KUBECONFIG=/personal/.kube/config"}
+	// The shell of this person makes every new file private.
+	if err := os.WriteFile(filepath.Join(s.home, "shell.sh"), []byte("umask 077\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	personal := []string{"RUNOS_API_KEY=synthetic-key", "RUNOS_CONFIG_DIR=/personal/.runos", "RUNOS_TEST_KEYCHAIN=1", "KUBECONFIG=/personal/.kube/config",
+		"BASH_ENV=" + filepath.Join(s.home, "shell.sh")}
 	if out, err := s.run("release.sh", personal, "", "--check"); err != nil {
 		t.Fatalf("release.sh: %v\n%s", err, out)
 	}
@@ -39,6 +44,9 @@ func TestTheReleaseGateHidesThePersonFromTheTests(t *testing.T) {
 	}
 	if _, err := os.Stat(home); !os.IsNotExist(err) {
 		t.Errorf("the home folder of the tests is still there: %v", err)
+	}
+	if env["umask"] != "0022" {
+		t.Errorf("go test got the umask %q, want 0022", env["umask"])
 	}
 	for _, name := range []string{"GOENV", "GOPATH", "GOCACHE", "GOMODCACHE"} {
 		if env[name] != "/stub/"+name {

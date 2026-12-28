@@ -11,7 +11,10 @@
 # The home lies BESIDE the temp folder and not inside it. A test that forgets its own HOME is still
 # refused, and does not pass in silence. /tmp keeps the paths of the test sockets short enough for macOS.
 #
+# Some tests compare the mode of a new file, so the tests get the usual umask and not that of the shell.
+#
 set -euo pipefail
+umask 022
 
 # The caches and settings of Go lie under HOME by default. Keep them where they are.
 for name in GOENV GOPATH GOCACHE GOMODCACHE; do

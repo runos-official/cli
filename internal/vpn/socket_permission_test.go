@@ -44,6 +44,11 @@ func TestAPermissionDeniedSocketIsNotReportedAsNotRunning(t *testing.T) {
 		t.Fatalf("listen: %v", err)
 	}
 	defer listener.Close()
+	// On macOS a new file gets the group of its folder, and /tmp belongs to wheel. This test is about
+	// a socket with the group of the person.
+	if err := os.Chown(path, -1, os.Getgid()); err != nil {
+		t.Fatalf("chown: %v", err)
+	}
 	if err := os.Chmod(path, 0o000); err != nil {
 		t.Fatalf("chmod: %v", err)
 	}

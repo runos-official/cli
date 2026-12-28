@@ -406,8 +406,8 @@ A test can never reach the real VPN daemon, the real config or the real credenti
 opener checks `testing.Testing()` (`internal/testguard`), so the guards cost a release binary
 nothing. A `runos` that a test builds and starts has the same guards. Build it only with
 `testprogram.BuildCommand`; a test fails when another test builds the program by itself. The release gate
-and `make test` run the suite through `scripts/go_test.sh`, with an empty home folder and without your
-`RUNOS_` variables.
+and `make test` run the suite through `scripts/go_test.sh`, with an empty home folder, the usual umask and
+without your `RUNOS_` variables.
 
 The guards:
 
