@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"testing"
@@ -61,7 +62,7 @@ func TestEncryptedFileNeedsTheFlagAndWarns(t *testing.T) {
 	if bytes.Contains(raw, secret) {
 		t.Fatal("secret in plain text in the encrypted file")
 	}
-	if fi, _ := os.Stat(path); fi.Mode().Perm() != 0o600 {
+	if fi, _ := os.Stat(path); runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode %v", fi.Mode().Perm())
 	}
 	// Other tests start from a file with a lower cost, so the cost of a new file is checked here.
@@ -114,7 +115,7 @@ func TestWriteFileAtomicReplacesALooserMode(t *testing.T) {
 		t.Fatal(err)
 	}
 	fi, _ := os.Stat(path)
-	if fi.Mode().Perm() != 0o600 {
+	if runtime.GOOS != "windows" && fi.Mode().Perm() != 0o600 {
 		t.Fatalf("mode after atomic write %v, want 0600", fi.Mode().Perm())
 	}
 	if b, _ := os.ReadFile(path); string(b) != "new" {

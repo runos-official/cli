@@ -1,0 +1,50 @@
+name: Windows
+
+# Most packages with code of their own for Windows, and the sign-in, on Windows itself. No secret. The
+# rest of the suite is written for Linux and macOS: many tests set HOME, which Windows does not use.
+# So the window size of `runos shell` and the update that replaces runos.exe are not tested here.
+# The installer has its own job, installer-windows.yml.
+on:
+  push:
+    branches: [main, dev]
+    paths: ["**.go", "go.mod", "go.sum", ".github/workflows/windows.yml"]
+  pull_request:
+    branches: [main, dev]
+    paths: ["**.go", "go.mod", "go.sum", ".github/workflows/windows.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: Test on Windows
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
+
+      - name: Set up Go
+        uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+        with:
+          go-version-file: go.mod
+
+      - name: Build runos.exe and start it
+        shell: bash
+        run: |
+          go build -o runos.exe .
+          ./runos.exe --version
+
+      # The machine is thrown away after the job, so the test of the Credential Manager may write there.
+      - name: Test
+        shell: bash
+        env:
+          RUNOS_TEST_KEYCHAIN: "1"
+        run: >-
+          go test -count=1 -v -timeout 20m
+          ./internal/apps ./internal/filelock ./internal/roidauth ./internal/securestore ./internal/vpn
+
+      # The rules for the folder of pulled code work with paths, and Windows has paths of its own.
+      - name: Test the folder of pulled code
+        shell: bash
+        run: go test -count=1 -v -timeout 10m -run '^TestPulledCodeRoot' ./cmd

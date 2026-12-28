@@ -31,6 +31,9 @@ user cannot reach it.
 */
 
 func TestAPermissionDeniedSocketIsNotReportedAsNotRunning(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("needs unix file modes: on Windows chmod takes nobody's access to a socket away")
+	}
 	// A real socket this process cannot connect to. Mode 000 denies everyone, including its owner,
 	// which is what makes this reproducible without a second user account.
 	// macOS caps a unix socket path at 104 bytes and t.TempDir() paths are far longer, so this
@@ -123,6 +126,12 @@ func TestThePermissionMessageNamesTheGroupTheSocketActuallyHas(t *testing.T) {
 
 	name := socketGroupName(path)
 
+	if runtime.GOOS == "windows" {
+		if name != "" {
+			t.Fatalf("Windows has no group of a socket, got %q", name)
+		}
+		return
+	}
 	if name == "" {
 		t.Fatal("the group of an existing socket must be readable")
 	}

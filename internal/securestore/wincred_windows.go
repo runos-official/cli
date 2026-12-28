@@ -62,7 +62,19 @@ func (w *WinCred) target(item string) (*uint16, error) {
 	return syscall.UTF16PtrFromString(w.Service + ":" + item)
 }
 
+// refuseInTest keeps a test binary out of the Credential Manager, except under a throwaway test
+// service name with RUNOS_TEST_KEYCHAIN=1 (testguard.go).
+func (w *WinCred) refuseInTest() error {
+	if realStoreAllowed(w.Service) {
+		return nil
+	}
+	return errRealStoreInTest("the Credential Manager is off limits under service " + w.Service)
+}
+
 func (w *WinCred) Set(item string, secret []byte) error {
+	if err := w.refuseInTest(); err != nil {
+		return err
+	}
 	tn, err := w.target(item)
 	if err != nil {
 		return err
@@ -80,6 +92,9 @@ func (w *WinCred) Set(item string, secret []byte) error {
 }
 
 func (w *WinCred) Get(item string) ([]byte, error) {
+	if err := w.refuseInTest(); err != nil {
+		return nil, err
+	}
 	tn, err := w.target(item)
 	if err != nil {
 		return nil, err
@@ -99,6 +114,9 @@ func (w *WinCred) Get(item string) ([]byte, error) {
 }
 
 func (w *WinCred) Delete(item string) error {
+	if err := w.refuseInTest(); err != nil {
+		return err
+	}
 	tn, err := w.target(item)
 	if err != nil {
 		return err

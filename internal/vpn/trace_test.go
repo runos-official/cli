@@ -4,6 +4,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 )
@@ -33,7 +34,7 @@ func TestTraceRecordsTheLastAttemptOnly(t *testing.T) {
 	if !strings.Contains(string(data), "step=enrol status=ok") {
 		t.Errorf("the current attempt is missing:\n%s", data)
 	}
-	if info, _ := os.Stat(path); info != nil && info.Mode().Perm()&0o077 != 0 {
+	if info, _ := os.Stat(path); runtime.GOOS != "windows" && info != nil && info.Mode().Perm()&0o077 != 0 {
 		t.Errorf("mode %v: the trace belongs to the person who ran it", info.Mode().Perm())
 	}
 }

@@ -2450,6 +2450,7 @@ func TestSaveYAMLSuffixed_ConcurrentWritesDoNotRace(t *testing.T) {
 // authored field and silently fan out to two env files on disk.
 func TestResolveLocalEnvPath(t *testing.T) {
 	appDir := "/tmp/runos.k1.ab12c"
+	absolute := filepath.Join(t.TempDir(), "secret.env")
 	cases := []struct {
 		name         string
 		authored     string
@@ -2480,10 +2481,10 @@ func TestResolveLocalEnvPath(t *testing.T) {
 		},
 		{
 			name:         "absolute authored path returned verbatim",
-			authored:     "/etc/runos/secret.env",
+			authored:     absolute,
 			canonical:    ".runos.k1.ab12c.env",
-			wantLeaf:     "/etc/runos/secret.env",
-			wantFullPath: "/etc/runos/secret.env",
+			wantLeaf:     absolute,
+			wantFullPath: absolute,
 		},
 	}
 	for _, c := range cases {
