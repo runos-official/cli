@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/runos-official/cli/internal/credentialfixture"
 )
@@ -184,5 +185,36 @@ func TestTheRefusalNamesAWayThatWorks(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "--allow-encrypted-file") {
 		t.Fatalf("refusal %v names a flag no command has", err)
+	}
+}
+
+// Windows refuses to replace a file while somebody reads it. The end of the wait gives the error back.
+func TestRenameWaitsOnlyForAFileInUse(t *testing.T) {
+	inUse, other := errors.New("in use"), errors.New("other")
+	for _, c := range []struct {
+		name    string
+		answers []error // the last one repeats
+		want    error
+		tries   int // 0: more than one
+	}{
+		{"free", []error{nil}, nil, 1},
+		{"free after a while", []error{inUse, inUse, nil}, nil, 3},
+		{"another error", []error{other}, other, 1},
+		{"another error after a while", []error{inUse, other}, other, 2},
+		{"never free", []error{inUse}, inUse, 0},
+	} {
+		tries := 0
+		rename := func(string, string) error {
+			tries++
+			return c.answers[min(tries, len(c.answers))-1]
+		}
+		start := time.Now()
+		err := renameWhenFree("a", "b", rename, func(err error) bool { return err == inUse }, 50*time.Millisecond)
+		if err != c.want || (c.tries != 0 && tries != c.tries) || (c.tries == 0 && tries < 2) {
+			t.Errorf("%s: %v after %d tries, want %v after %d", c.name, err, tries, c.want, c.tries)
+		}
+		if waited := time.Since(start); waited > 2*time.Second {
+			t.Errorf("%s: waited %s", c.name, waited)
+		}
 	}
 }
