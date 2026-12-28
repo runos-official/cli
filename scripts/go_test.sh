@@ -1,0 +1,28 @@
+#!/usr/bin/env bash
+#
+# go test, out of reach of the sign-in of the person who runs it.
+#
+# Usage: scripts/go_test.sh ./...        # the arguments go to `go test`
+#
+# The release gate and `make test` run the suite on the machine of a person who uses this CLI. The code
+# refuses the real config, credential store and VPN service in a test (internal/testguard). This script
+# is the second line: the tests get an empty home folder, and neither the RUNOS_ variables nor the KUBECONFIG of the shell.
+#
+# The home lies BESIDE the temp folder and not inside it. A test that forgets its own HOME is still
+# refused, and does not pass in silence. /tmp keeps the paths of the test sockets short enough for macOS.
+#
+set -euo pipefail
+
+# The caches and settings of Go lie under HOME by default. Keep them where they are.
+for name in GOENV GOPATH GOCACHE GOMODCACHE; do
+  value="$(go env "$name")"
+  if [[ -n "$value" ]]; then export "$name=$value"; fi
+done
+
+root="$(mktemp -d /tmp/runos-test.XXXXXX)"
+trap 'rm -rf -- "$root"' EXIT
+mkdir "$root/home" "$root/tmp"
+
+for name in "${!RUNOS_@}" KUBECONFIG; do unset "$name"; done
+export HOME="$root/home" TMPDIR="$root/tmp"
+go test "$@"

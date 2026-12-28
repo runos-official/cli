@@ -404,7 +404,12 @@ make test
 
 A test can never reach the real VPN daemon, the real config or the real credential store. Each
 opener checks `testing.Testing()` (`internal/testguard`), so the guards cost a release binary
-nothing:
+nothing. A `runos` that a test builds and starts has the same guards. Build it only with
+`testprogram.BuildCommand`; a test fails when another test builds the program by itself. The release gate
+and `make test` run the suite through `scripts/go_test.sh`, with an empty home folder and without your
+`RUNOS_` variables.
+
+The guards:
 
 - `vpn.NewClient` with no path, or with the real socket path, dials a path that cannot exist. The
   call ends with the ordinary "not running" error. `vpn.Serve` refuses the real socket path.

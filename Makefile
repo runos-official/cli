@@ -36,7 +36,7 @@ build:
 .PHONY: test
 test:
 	@echo "$(GRAY)[`date '+%H:%M:%S'`]$(NC) $(BLUE)Running tests...$(NC)"
-	@go test ./...
+	@scripts/go_test.sh ./...
 	@echo "$(GRAY)[`date '+%H:%M:%S'`]$(NC) $(GREEN)Tests passed$(NC)"
 
 .PHONY: clean
@@ -79,7 +79,7 @@ leakcheck-test:
 # error text it shows, and the version it compares. Only these tests run, so it takes seconds.
 .PHONY: desktopcontract
 desktopcontract:
-	@go test ./internal/desktopcontract/ ./internal/vpn/ ./cmd/ -run '^TestDesktopContract'
+	@scripts/go_test.sh ./internal/desktopcontract/ ./internal/vpn/ ./cmd/ -run '^TestDesktopContract'
 
 # Replay the release record-ref rule in a scratch bare repo: two consecutive
 # releases, a stale local copy, both refusals, the objective-scoped exemption,

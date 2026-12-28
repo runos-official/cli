@@ -20,7 +20,9 @@ type stubbedRelease struct {
 const stubLogLine = `printf '%s %s\n' "$(basename "$0")" "$*" >> "$STUB_LOG"`
 
 var releaseStubs = map[string]string{
-	"go":      stubLogLine + "\n" + `if [ "$1" = test ] && [ -n "$STUB_FAIL_GO_TEST" ]; then exit 1; fi`,
+	// `go env` answers with a made-up path and is no gate. `go test` writes down its environment.
+	"go": `if [ "$1" = env ]; then echo "/stub/$2"; exit; fi` + "\n" + stubLogLine + "\n" +
+		`if [ "$1" = test ]; then env > "$STUB_LOG.env"; if [ -n "$STUB_FAIL_GO_TEST" ]; then exit 1; fi; fi`,
 	"make":    stubLogLine,
 	"python3": stubLogLine + "\necho 'stub: clean'",
 	// gh is present, but its sign-in check fails: the release preflight must refuse.
@@ -48,7 +50,7 @@ func newStubbedRelease(t *testing.T, failGoTest bool) *stubbedRelease {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"release.sh", "record_ref.sh"} {
+	for _, name := range []string{"release.sh", "record_ref.sh", "go_test.sh"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", name))
 		if err != nil {
 			t.Fatal(err)

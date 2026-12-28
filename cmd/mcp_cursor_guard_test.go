@@ -11,6 +11,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/runos-official/cli/internal/testprogram"
 )
 
 // These tests RUN the guard. The suite they replace only grepped the generated
@@ -396,7 +398,7 @@ func cursorGuardBinary(t *testing.T) string {
 			return
 		}
 		out := filepath.Join(cursorGuardBinaryDir, "runos")
-		build := exec.Command("go", "build", "-o", out, "github.com/runos-official/cli")
+		build := testprogram.BuildCommand(out)
 		build.Dir = cursorTestPackageDir
 		if output, err := build.CombinedOutput(); err != nil {
 			cursorGuardBinaryErr = fmt.Errorf("go build: %w\n%s", err, output)

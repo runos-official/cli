@@ -102,8 +102,9 @@ func TestExpectedEnvRefusesBeforeAnyRequest(t *testing.T) {
 	w := newExpectEnvWorld(t)
 	w.configure("prod")
 	before := w.files()
+	noDaemon := filepath.Join(t.TempDir(), "missing.sock")
 	for _, line := range []string{
-		"", "apps list", "apps delete app1", "apps --help", "deploy", "login --api-key k --account-id acct", "logout",
+		"", "apps list", "apps delete app1", "apps --help", "deploy", "login --api-key k --account-id acct --socket " + noDaemon, "logout --socket " + noDaemon,
 		"manifest update", "whoami", "update", "mcp serve", "kube credential --cluster c1", "no-such-command", "--cid c1 apps list",
 		"config env beta", "config set api-url " + w.api, "config set cid abc123", "config --help env beta",
 	} {

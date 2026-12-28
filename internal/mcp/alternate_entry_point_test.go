@@ -14,6 +14,7 @@ import (
 
 	"github.com/runos-official/cli/internal/dynacmd"
 	"github.com/runos-official/cli/internal/manifest"
+	"github.com/runos-official/cli/internal/testprogram"
 )
 
 // Story 347 criterion 3 (finding 1467): one row per alternate entry
@@ -330,8 +331,7 @@ func buildRunosBinaryForTest(t *testing.T) string {
 	if runtime.GOOS == "windows" {
 		binPath += ".exe"
 	}
-	build := exec.Command("go", "build", "-o", binPath, ".")
-	build.Dir = "../.." // internal/mcp -> repo root
+	build := testprogram.BuildCommand(binPath)
 	out, err := build.CombinedOutput()
 	if err != nil {
 		t.Fatalf("failed to build the runos binary for the subprocess test: %v\n%s", err, out)

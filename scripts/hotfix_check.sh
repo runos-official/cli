@@ -35,12 +35,12 @@ hotfix_say "$(printf '%s' "$SCAN_OUTPUT" | tail -1)"
 
 hotfix_say "go build"; go build ./... || hotfix_die "go build failed"
 hotfix_say "go vet";   go vet ./...   || hotfix_die "go vet failed"
-hotfix_say "go test";  go test ./...  || hotfix_die "go test failed"
+hotfix_say "go test";  scripts/go_test.sh ./... || hotfix_die "go test failed"
 
 # The release binary, built where nothing is installed.
 SCRATCH="$(mktemp -d "${TMPDIR:-/tmp}/runos-hotfix-check.XXXXXX")"
 go build -ldflags="-X github.com/runos-official/cli/version.Version=${VERSION#v}" -o "$SCRATCH/runos" . || hotfix_die "go build of the release binary failed"
-BUILT="$(HOME="$SCRATCH/home" "$SCRATCH/runos" version 2>/dev/null || true)"
+BUILT="$(env -i PATH="$PATH" HOME="$SCRATCH/home" "$SCRATCH/runos" version 2>/dev/null || true)"
 [[ "$BUILT" == "${VERSION#v}" ]] || hotfix_die "the built binary reports '$BUILT', not ${VERSION#v}"
 hotfix_say "built ${VERSION#v} in a scratch directory (nothing installed)"
 

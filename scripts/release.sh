@@ -126,7 +126,7 @@ run_code_gates() {
   ok "go vet"
 
   step "Test"
-  go test ./... || die "go test failed"
+  "$REPO_ROOT/scripts/go_test.sh" ./... || die "go test failed"
   ok "go test"
 
   step "make local (build and install)"
