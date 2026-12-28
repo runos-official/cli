@@ -2,36 +2,24 @@ package cmd
 
 import (
 	"bytes"
-	"io"
+	"errors"
 	"net/http"
-	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 
-	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 )
 
 /*
-One login, several accounts, against the fake conductor and the fake Google.
+One person, several accounts, against the fake conductor and the fake identity service.
 
-Conductor authorises a signed-in request by membership, so one refresh token opens every account
-its login is a member of. These tests hold the CLI to three things: a sign-in stores the session for
-every member account, a switch to a member account needs no browser, and a stored credential whose
-login left the account does not switch.
+Conductor authorises a signed-in request by membership, so one sign-in opens every account its person
+is a member of. These tests hold the CLI to three things: a switch to a member account needs no
+browser, a browser sign-in opens the account that was asked for or changes nothing, and a stored API
+key that lost its account does not switch.
 */
-
-// refusingFirebase makes every token refresh fail, which is the dead-credential path.
-func refusingFirebase(t *testing.T) {
-	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respondJSON(w, http.StatusBadRequest, `{"error":{"message":"TOKEN_EXPIRED"}}`)
-	}))
-	t.Cleanup(server.Close)
-	auth.SetEndpointsForTest(t, server.URL+"/signin", server.URL+"/token")
-}
 
 // membershipTestConfig is an in-memory config pointed at the fake conductor, under a temp HOME so a
 // Save lands nowhere real.
@@ -44,38 +32,22 @@ func membershipTestConfig(t *testing.T, apiURL string) *config.Config {
 	return &config.Config{ConductorURL: apiURL}
 }
 
-// stubBrowserSignIn runs the real device-code flow against the fake conductor without opening a
-// browser.
-func stubBrowserSignIn(t *testing.T) {
+// signInWithTheBrowserAtOnce lets a command that opens a browser run without one, and without the
+// pause before it.
+func signInWithTheBrowserAtOnce(t *testing.T) {
 	t.Helper()
-	previous := authenticateInBrowser
-	authenticateInBrowser = func(cfg *config.Config, _ io.Writer) (browserSession, error) {
-		return browserAuthenticateReporting(cfg, textSignIn{out: io.Discard}, false)
-	}
-	t.Cleanup(func() { authenticateInBrowser = previous })
+	previousDelay, previousOpen := browserOpenDelay, openBrowser
+	browserOpenDelay = 0
+	openBrowser = func(string) error { return errors.New("no browser in a test") }
+	t.Cleanup(func() { browserOpenDelay, openBrowser = previousDelay, previousOpen })
 }
 
-// savedAccounts maps each stored account id to its saved record.
-func savedAccounts(t *testing.T) map[string]map[string]any {
-	t.Helper()
-	out := map[string]map[string]any{}
-	list, _ := readConfig(t)["known_accounts"].([]any)
-	for _, raw := range list {
-		record, _ := raw.(map[string]any)
-		id, _ := record["account_id"].(string)
-		out[id] = record
-	}
-	return out
-}
-
-func TestAStoredSignInForAMemberAccountSwitchesWithoutABrowser(t *testing.T) {
+func TestAStoredAPIKeyOfAMemberAccountSwitchesWithoutABrowser(t *testing.T) {
 	conductor := newFakeConductor(t)
-	fakeFirebase(t)
-	conductor.memberships = []string{"aaaaa", "bbbbb"}
+	conductor.memberships = []string{"bbbbb"}
 	cfg := membershipTestConfig(t, conductor.server.URL)
-	cfg.ApplySessionLogin("bbbbb", &config.FirebaseConfig{APIKey: "KEY-B", ProjectID: "project-b"}, "REFRESH-B", "2026-01-01T00:00:00Z")
-	cfg.ApplySessionLogin("aaaaa", &config.FirebaseConfig{APIKey: "KEY-A", ProjectID: "project-a"}, "REFRESH-A", "2026-01-02T00:00:00Z")
-
+	cfg.ApplyAPIKeyLogin("bbbbb", "key-b", "2026-01-01T00:00:00Z")
+	cfg.ApplyAPIKeyLogin("aaaaa", "key-a", "2026-01-02T00:00:00Z")
 	command, daemon := switchTestCommandWithDaemon(t)
 
 	switched, err := switchWithStoredCredential(command, cfg, "bbbbb", "aaaaa")
@@ -84,38 +56,32 @@ func TestAStoredSignInForAMemberAccountSwitchesWithoutABrowser(t *testing.T) {
 		t.Fatalf("expected a switch, got switched=%v err=%v", switched, err)
 	}
 	assertHasCall(t, daemon.recorded(), "down")
-	if cfg.AccountID != "bbbbb" || cfg.RefreshToken != "REFRESH-B" {
-		t.Fatalf("active = %q with token %q", cfg.AccountID, cfg.RefreshToken)
-	}
-	if cfg.Firebase == nil || cfg.Firebase.ProjectID != "project-b" {
-		t.Fatalf("the switch kept the previous account's Firebase project: %+v", cfg.Firebase)
+	if cfg.AccountID != "bbbbb" || cfg.APIKey != "key-b" {
+		t.Fatalf("active = %q with key %q", cfg.AccountID, cfg.APIKey)
 	}
 	assertHasCall(t, conductor.recorded(), "user-accounts")
 	assertNoCall(t, conductor.recorded(), "device-auth")
 }
 
-/*
-A refresh token belongs to the login, not to the account, so a login removed from an account keeps
-a token that still refreshes. The switch used to report success, and the next command was refused.
-*/
-func TestAStoredSignInWhoseLoginLeftTheAccountDoesNotSwitch(t *testing.T) {
+// A key that lost its account still authenticates. The switch used to report success, and the next
+// command was refused.
+func TestAStoredAPIKeyThatLostItsAccountDoesNotSwitch(t *testing.T) {
 	conductor := newFakeConductor(t)
-	fakeFirebase(t)
 	conductor.memberships = []string{"aaaaa"}
 	cfg := membershipTestConfig(t, conductor.server.URL)
-	cfg.ApplySessionLogin("bbbbb", &config.FirebaseConfig{APIKey: "KEY"}, "REFRESH-B", "2026-01-01T00:00:00Z")
-	cfg.ApplySessionLogin("aaaaa", &config.FirebaseConfig{APIKey: "KEY"}, "REFRESH-A", "2026-01-02T00:00:00Z")
+	cfg.ApplyAPIKeyLogin("bbbbb", "key-b", "2026-01-01T00:00:00Z")
+	cfg.ApplyAPIKeyLogin("aaaaa", "key-a", "2026-01-02T00:00:00Z")
 
 	switched, err := switchWithStoredCredential(switchTestCommand(), cfg, "bbbbb", "aaaaa")
 
-	if !switched || err == nil || !strings.Contains(err.Error(), "no longer a member") {
+	if !switched || err == nil || !strings.Contains(err.Error(), "no longer opens that account") {
 		t.Fatalf("expected a clear refusal, got switched=%v err=%v", switched, err)
 	}
-	if !strings.Contains(err.Error(), "runos account add") {
+	if !strings.Contains(err.Error(), "runos account forget bbbbb --yes") {
 		t.Errorf("the refusal must name the way forward, got %q", err)
 	}
-	if cfg.AccountID != "aaaaa" || cfg.RefreshToken != "REFRESH-A" {
-		t.Fatalf("the refused switch changed the active account to %q (token %q)", cfg.AccountID, cfg.RefreshToken)
+	if cfg.AccountID != "aaaaa" || cfg.APIKey != "key-a" {
+		t.Fatalf("the refused switch changed the active account to %q (key %q)", cfg.AccountID, cfg.APIKey)
 	}
 	for _, account := range cfg.KnownAccounts {
 		if account.Active != (account.AccountID == "aaaaa") {
@@ -136,7 +102,6 @@ Account API Key is scoped to.
 */
 func TestASwitchToATypedCredentialsOwnAccountIsNotTreatedAsNonMember(t *testing.T) {
 	conductor := newFakeConductor(t)
-	fakeFirebase(t)
 	conductor.membershipsOmitted = "typed_credential"
 	cfg := membershipTestConfig(t, conductor.server.URL)
 	cfg.ApplyAPIKeyLogin("aaaaa", "key-a", "2026-01-01T00:00:00Z")
@@ -157,27 +122,21 @@ func TestASwitchToATypedCredentialsOwnAccountIsNotTreatedAsNonMember(t *testing.
 	}
 }
 
-/*
-Finding 1592: shareActiveSessionWith also branches on the membership list (through hasMembership),
-and is gated to CredentialInteractive, so an omitted list is not reachable through any contract
-today. The documented, safe outcome either way is the same: it answers false (no session shared),
-never true, so a conductor that ever did omit the list here could not make this function wrongly
-claim a confirmed membership.
-*/
-func TestShareActiveSessionWithAnOmittedListDoesNotShare(t *testing.T) {
+// Finding 1592: an omitted list never confirms a membership, so the switch goes to the browser and
+// changes nothing.
+func TestASignInWithAnOmittedListConfirmsNoMembership(t *testing.T) {
 	conductor := newFakeConductor(t)
-	fakeFirebase(t)
 	conductor.membershipsOmitted = "typed_credential"
-	cfg := membershipTestConfig(t, conductor.server.URL)
-	cfg.ApplySessionLogin("aaaaa", &config.FirebaseConfig{APIKey: "KEY"}, "REFRESH", "2026-01-01T00:00:00Z")
-
-	shared := shareActiveSessionWith(cfg, "bbbbb")
-
-	if shared {
-		t.Fatal("an omitted list must never be read as a confirmed membership")
+	writeConfig(t, conductor.server.URL, "aaaaa", true)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
 	}
-	if cfg.HasStoredCredential("bbbbb") {
-		t.Fatal("shareActiveSessionWith stored a session for an account it could not confirm membership of")
+
+	switched, err := switchWithStoredCredential(switchTestCommand(), cfg, "bbbbb", "aaaaa")
+
+	if switched || err != nil || cfg.AccountID != "aaaaa" {
+		t.Fatalf("switched=%v err=%v active=%q, want a deferral to the browser", switched, err, cfg.AccountID)
 	}
 }
 
@@ -185,11 +144,10 @@ func TestShareActiveSessionWithAnOmittedListDoesNotShare(t *testing.T) {
 // conductor without the list has nothing to read.
 func TestAnUnreadableMembershipListDoesNotBlockTheSwitch(t *testing.T) {
 	conductor := newFakeConductor(t)
-	fakeFirebase(t)
 	conductor.membershipStatus = http.StatusNotFound
 	cfg := membershipTestConfig(t, conductor.server.URL)
-	cfg.ApplySessionLogin("bbbbb", &config.FirebaseConfig{APIKey: "KEY"}, "REFRESH-B", "2026-01-01T00:00:00Z")
-	cfg.ApplySessionLogin("aaaaa", &config.FirebaseConfig{APIKey: "KEY"}, "REFRESH-A", "2026-01-02T00:00:00Z")
+	cfg.ApplyAPIKeyLogin("bbbbb", "key-b", "2026-01-01T00:00:00Z")
+	cfg.ApplyAPIKeyLogin("aaaaa", "key-a", "2026-01-02T00:00:00Z")
 	command, daemon := switchTestCommandWithDaemon(t)
 
 	switched, err := switchWithStoredCredential(command, cfg, "bbbbb", "aaaaa")
@@ -206,16 +164,16 @@ func TestAnUnreadableMembershipListDoesNotBlockTheSwitch(t *testing.T) {
 	}
 }
 
-/*
-An invite accepted after the sign-in is a membership nothing was stored for. Switching to it opened a
-browser only to land on the same login.
-*/
+// An invite accepted after the sign-in is a membership this machine has never seen. Switching to it
+// opened a browser only to land on the same person.
 func TestAnAccountJoinedAfterSignInUsesTheCurrentSignIn(t *testing.T) {
 	conductor := newFakeConductor(t)
-	fakeFirebase(t)
 	conductor.memberships = []string{"aaaaa", "ccccc"}
-	cfg := membershipTestConfig(t, conductor.server.URL)
-	cfg.ApplySessionLogin("aaaaa", &config.FirebaseConfig{APIKey: "KEY", ProjectID: "proj"}, "REFRESH", "2026-01-01T00:00:00Z")
+	writeConfig(t, conductor.server.URL, "aaaaa", true)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
 	command, daemon := switchTestCommandWithDaemon(t)
 
 	switched, err := switchWithStoredCredential(command, cfg, "ccccc", "aaaaa")
@@ -224,53 +182,25 @@ func TestAnAccountJoinedAfterSignInUsesTheCurrentSignIn(t *testing.T) {
 		t.Fatalf("expected a switch, got switched=%v err=%v", switched, err)
 	}
 	assertHasCall(t, daemon.recorded(), "down")
-	if cfg.AccountID != "ccccc" || cfg.RefreshToken != "REFRESH" {
-		t.Fatalf("active = %q with token %q", cfg.AccountID, cfg.RefreshToken)
+	if saved := readConfig(t); saved["account_id"] != "ccccc" || saved["roid"] == nil {
+		t.Fatalf("saved account %v, sign-in %v", saved["account_id"], saved["roid"])
 	}
 	assertNoCall(t, conductor.recorded(), "device-auth")
-	// The membership was confirmed once, while deciding to share the session. A second read would
-	// spend a round trip on an answer already in hand.
 	if got := countCalls(conductor.recorded(), "user-accounts"); got != 1 {
 		t.Errorf("read the membership list %d times, want 1", got)
 	}
 	if out := command.OutOrStdout().(*bytes.Buffer).String(); !strings.Contains(out, "current sign-in") {
 		t.Errorf("the switch must say which credential it used, got %q", out)
 	}
-	if saved := savedAccounts(t)["ccccc"]; saved["refresh_token"] != "REFRESH" {
-		t.Errorf("the joined account's credential was not saved: %v", saved)
-	}
 }
 
-// A non-member with nothing stored still gets the browser: a sign-in with another login may reach
-// it.
-func TestANonMemberWithNothingStoredStillOffersTheBrowser(t *testing.T) {
-	conductor := newFakeConductor(t)
-	fakeFirebase(t)
-	conductor.memberships = []string{"aaaaa"}
-	cfg := membershipTestConfig(t, conductor.server.URL)
-	cfg.ApplySessionLogin("aaaaa", &config.FirebaseConfig{APIKey: "KEY"}, "REFRESH", "2026-01-01T00:00:00Z")
-
-	switched, err := switchWithStoredCredential(switchTestCommand(), cfg, "zzzzz", "aaaaa")
-
-	if switched || err != nil {
-		t.Fatalf("expected a deferral to the browser, got switched=%v err=%v", switched, err)
-	}
-	if cfg.AccountID != "aaaaa" || cfg.HasStoredCredential("zzzzz") {
-		t.Fatalf("the deferral changed the config: active %q, zzzzz stored %v", cfg.AccountID, cfg.HasStoredCredential("zzzzz"))
-	}
-}
-
-/*
-The sign-in lands on the login's default account. `account switch bbbbb` used to fail with "does not
-match" even though the login was a member of bbbbb.
-*/
-func TestABrowserSignInOnTheDefaultAccountOpensTheRequestedMemberAccount(t *testing.T) {
+// A sign-in goes to the first account of the person, unless the command asks for another one.
+func TestABrowserSignInOpensTheRequestedMemberAccount(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
-	stubBrowserSignIn(t)
+	signInWithTheBrowserAtOnce(t)
 	writeConfig(t, conductor.server.URL, "", false)
-	conductor.signInAccount = "aaaaa"
+	nameIdentityService(t, conductor.server.URL)
 	conductor.memberships = []string{"aaaaa", "bbbbb", "ccccc"}
 	command := switchTestCommand()
 	_ = command.Flags().Set("socket", daemon.path)
@@ -282,60 +212,57 @@ func TestABrowserSignInOnTheDefaultAccountOpensTheRequestedMemberAccount(t *test
 	if got := readConfig(t)["account_id"]; got != "bbbbb" {
 		t.Fatalf("active account = %v, want the requested bbbbb", got)
 	}
-	saved := savedAccounts(t)
-	for _, id := range []string{"aaaaa", "bbbbb", "ccccc"} {
-		if saved[id]["refresh_token"] != "REFRESH" {
-			t.Errorf("%s has no saved credential after the sign-in: %v", id, saved[id])
-		}
-	}
 }
 
-func TestABrowserSignInRefusesAnAccountTheLoginIsNotAMemberOf(t *testing.T) {
+// The person who approves may not be a member of the requested account. Then nothing changes: the
+// sign-in that was there stays, and so does its account.
+func TestABrowserSignInRefusesAnAccountThePersonIsNotAMemberOf(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
-	stubBrowserSignIn(t)
-	writeConfig(t, conductor.server.URL, "", false)
-	conductor.signInAccount = "aaaaa"
+	signInWithTheBrowserAtOnce(t)
+	writeConfig(t, conductor.server.URL, "aaaaa", true)
+	before := readConfig(t)
 	conductor.memberships = []string{"aaaaa"}
 	command := switchTestCommand()
 	_ = command.Flags().Set("socket", daemon.path)
 
 	err := authenticateAndSwitchAccount(command, "zzzzz")
 
-	if err == nil || !strings.Contains(err.Error(), "not a member of account \"zzzzz\"") {
+	var refused *notAMemberError
+	if !errors.As(err, &refused) || !strings.Contains(err.Error(), "not a member of account zzzzz, but of aaaaa") {
 		t.Fatalf("expected a membership refusal, got %v", err)
 	}
-	if got := readConfig(t)["account_id"]; got != "" {
-		t.Fatalf("the refused switch saved account %v", got)
+	after := readConfig(t)
+	if after["account_id"] != "aaaaa" || after["roid"].(map[string]any)["signed_in_at"] != before["roid"].(map[string]any)["signed_in_at"] {
+		t.Fatalf("the refused switch changed the sign-in: account %v, record %v", after["account_id"], after["roid"])
 	}
+	assertNoCall(t, daemon.recorded(), "down")
 }
 
-// `runos login` stores the session for every account the login is a member of, so the next switch
-// to any of them needs no browser.
-func TestLoginStoresTheSessionForEveryMemberAccount(t *testing.T) {
+// After `runos login` a switch to any account of the person needs no browser.
+func TestAfterLoginASwitchNeedsNoBrowser(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "", false)
-	conductor.signInAccount = "aaaaa"
+	nameIdentityService(t, conductor.server.URL)
 	conductor.memberships = []string{"aaaaa", "bbbbb"}
-
 	if err := runLogin(newLoginTestCommand(daemon.path), nil); err != nil {
 		t.Fatalf("login: %v", err)
 	}
-
 	if got := readConfig(t)["account_id"]; got != "aaaaa" {
-		t.Fatalf("login must land on the sign-in's account, got %v", got)
+		t.Fatalf("login landed on %v, want aaaaa", got)
 	}
-	saved := savedAccounts(t)
-	for _, id := range []string{"aaaaa", "bbbbb"} {
-		firebase, _ := saved[id]["firebase"].(map[string]any)
-		if saved[id]["refresh_token"] != "REFRESH" || firebase["api_key"] != "KEY" {
-			t.Errorf("%s was not stored with the session and its project: %v", id, saved[id])
-		}
+	command := switchTestCommand()
+	_ = command.Flags().Set("socket", daemon.path)
+
+	if err := authenticateAndSwitchAccount(command, "bbbbb"); err != nil {
+		t.Fatalf("switch: %v", err)
 	}
-	if saved["bbbbb"]["active"] == true {
-		t.Error("a member account was marked active by the sign-in")
+
+	if got := readConfig(t)["account_id"]; got != "bbbbb" {
+		t.Fatalf("active account = %v, want bbbbb", got)
+	}
+	if got := countCalls(conductor.recorded(), "device-auth initiate"); got != 1 {
+		t.Errorf("%d browser sign-ins, want only the one of the login", got)
 	}
 }

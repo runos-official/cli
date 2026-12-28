@@ -8,17 +8,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/runos-official/cli/internal/auth"
-
 	"github.com/spf13/cobra"
 )
 
 /*
-`runos status` end to end, against a fake conductor and a fake Google.
+`runos status` end to end, against a fake conductor and a fake identity service.
 
-WHY THIS IS SEPARATE FROM THE UNIT TESTS. `classifyAuthError`, `sessionProbeVerdict` and
-`redactAPIKey` all have tables of their own, and every one of those tables still passed when the
-CALL SITES were reverted to the old behaviour. Pure functions nobody calls are worth nothing, and
+WHY THIS IS SEPARATE FROM THE UNIT TESTS. `applyAuthError` and `sessionProbeVerdict`
+have tables of their own, and every one of those tables still passed when the CALL SITES were
+reverted to the old behaviour. Pure functions nobody calls are worth nothing, and
 that gap is exactly how a defect survives a green suite. These drive the real command and read the
 JSON a caller actually receives.
 */
@@ -46,15 +44,16 @@ func statusJSON(t *testing.T) map[string]any {
 	return parsed
 }
 
-// profileConductor answers the account-profile probe with one scripted reply.
+// profileConductor answers the account-profile probe with one scripted reply. It is the identity
+// service of a saved sign-in too.
 func profileConductor(t *testing.T, status int, body string, expiresAt string) *httptest.Server {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	server := httptest.NewServer(withFakeIdentity(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if expiresAt != "" {
 			w.Header().Set("X-RunOS-Session-Expires-At", expiresAt)
 		}
 		respondJSON(w, status, body)
-	}))
+	})))
 	t.Cleanup(server.Close)
 	return server
 }
@@ -62,20 +61,19 @@ func profileConductor(t *testing.T, status int, body string, expiresAt string) *
 /*
 MEASURED ON A LIVE MACHINE, 2026-08-31.
 
-An operator holding Firebase credentials from one project, pointed at a conductor that verifies
-another, got this from two commands seconds apart:
+An operator with a sign-in of one environment, pointed at the conductor of another, got this from
+two commands seconds apart:
 
 	$ runos clusters list
 	Error: authentication refused (401): Invalid token
 	$ runos status
 	Authentication: ✓ Logged in
 
-The refresh against Google succeeds, so the old code called it a working sign-in. Whether CONDUCTOR
-accepts the resulting token is a different question, and a 401 is the answer to it.
+The identity service still gives a token, so the old code called it a working sign-in. Whether
+CONDUCTOR accepts that token is a different question, and a 401 is the answer to it.
 */
 func TestStatusDoesNotClaimASignInConductorRefuses(t *testing.T) {
 	conductor := profileConductor(t, http.StatusUnauthorized, `{"error":"Invalid token"}`, "")
-	fakeFirebase(t)
 	writeConfig(t, conductor.URL, "aaaaa", true)
 
 	status := statusJSON(t)
@@ -93,8 +91,8 @@ func TestStatusDoesNotClaimASignInConductorRefuses(t *testing.T) {
 	/*
 	 AND IT MUST NOT CALL THIS AN EXPIRY.
 
-	 The live case that produced this test was a credential minted against one Firebase project used
-	 against a conductor that verifies another. Nothing about it had expired; it was refused. Both
+	 The live case that produced this test was a credential of one environment used against the
+	 conductor of another. Nothing about it had expired; it was refused. Both
 	 send the person to `runos login`, which is exactly why the distinction is easy to lose, and a
 	 flag named `sessionExpired` that fires for a token refused as invalid is a lie a client will
 	 later act on.
@@ -108,7 +106,6 @@ func TestStatusDoesNotClaimASignInConductorRefuses(t *testing.T) {
 func TestStatusFlagsAnAgedOutSessionDistinctly(t *testing.T) {
 	conductor := profileConductor(t, http.StatusUnauthorized,
 		`{"error":"Your session has expired. Run `+"`runos login`"+` to sign in again.","code":"auth.session_expired"}`, "")
-	fakeFirebase(t)
 	writeConfig(t, conductor.URL, "aaaaa", true)
 
 	status := statusJSON(t)
@@ -125,7 +122,6 @@ as being signed out sends somebody to a browser to fix a permission.
 */
 func TestStatusTreatsAForbiddenProbeAsSayingNothing(t *testing.T) {
 	conductor := profileConductor(t, http.StatusForbidden, `{"error":"not allowed"}`, "")
-	fakeFirebase(t)
 	writeConfig(t, conductor.URL, "aaaaa", true)
 
 	status := statusJSON(t)
@@ -141,7 +137,6 @@ func TestStatusTreatsAForbiddenProbeAsSayingNothing(t *testing.T) {
 // The happy path also carries WHEN the session ends, so a client can warn before it does.
 func TestStatusReportsWhenTheSessionEnds(t *testing.T) {
 	conductor := profileConductor(t, http.StatusOK, `{"companyName":"Example"}`, "2030-01-01T00:00:00Z")
-	fakeFirebase(t)
 	writeConfig(t, conductor.URL, "aaaaa", true)
 
 	status := statusJSON(t)
@@ -159,19 +154,19 @@ FCR160, wired up rather than unit tested.
 
 The screenshot showed this in the RunOS Desktop menu bar:
 
-	request failed: Post "https://securetoken.googleapis.com/v1/token?key=AIza...": context
-	deadline exceeded (Client.Timeout exceeded while awaiting headers)
+	request failed: Post "https://...": context deadline exceeded (Client.Timeout exceeded while
+	awaiting headers)
 
-Conductor is not in that path and never was, which is the first thing the report asked. It is the
-CLI's own refresh against Google, and it not completing says nothing about the sign-in.
+Conductor is not in that path, which is the first thing the report asked. It is the CLI's own request
+for a new token, and it not completing says nothing about the sign-in.
 */
 func TestStatusSeparatesAnUnreachableTokenServiceFromASignOut(t *testing.T) {
 	conductor := profileConductor(t, http.StatusOK, `{}`, "")
 	// A server that is closed immediately: every request fails in transport, like a dead link.
 	dead := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
 	dead.Close()
-	auth.SetEndpointsForTest(t, dead.URL+"/signin", dead.URL+"/token")
 	writeConfig(t, conductor.URL, "aaaaa", true)
+	moveSignInTo(t, dead.URL)
 
 	status := statusJSON(t)
 
@@ -187,25 +182,25 @@ func TestStatusSeparatesAnUnreachableTokenServiceFromASignOut(t *testing.T) {
 	if !strings.Contains(strings.ToLower(message), "reach") {
 		t.Errorf("must say the service could not be reached, got %q", message)
 	}
-	// The detail is kept for diagnosis, with the key taken out.
+	// The detail is kept for diagnosis, and it carries no credential.
 	detail, _ := status["authErrorDetail"].(string)
-	if detail == "" {
-		t.Error("the diagnostic detail must survive; it is what a bug report is built from")
+	if !strings.Contains(detail, strings.TrimPrefix(dead.URL, "http://")) {
+		t.Errorf("the address is what a bug report is built from, got %q", detail)
 	}
-	if strings.Contains(detail, "key=") && !strings.Contains(detail, "key=REDACTED") {
-		t.Errorf("an API key must never survive into the detail, got %q", detail)
+	if strings.Contains(detail, "rt_fixture") {
+		t.Errorf("a credential must never reach the detail, got %q", detail)
 	}
 }
 
-// Google refusing the refresh IS a sign-out, and it gets the browser remedy.
+// The identity service refusing a new token IS a sign-out, and it gets the browser remedy.
 func TestStatusReportsARefusedRefreshAsASignOut(t *testing.T) {
 	conductor := profileConductor(t, http.StatusOK, `{}`, "")
 	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respondJSON(w, http.StatusBadRequest, `{"error":{"message":"TOKEN_EXPIRED"}}`)
+		respondJSON(w, http.StatusBadRequest, `{"error":"invalid_grant"}`)
 	}))
 	t.Cleanup(refusing.Close)
-	auth.SetEndpointsForTest(t, refusing.URL+"/signin", refusing.URL+"/token")
 	writeConfig(t, conductor.URL, "aaaaa", true)
+	moveSignInTo(t, refusing.URL)
 
 	status := statusJSON(t)
 
@@ -217,7 +212,7 @@ func TestStatusReportsARefusedRefreshAsASignOut(t *testing.T) {
 	}
 }
 
-// A machine with no credentials at all says so plainly, and never reaches Google or conductor.
+// A machine with no credentials at all says so plainly, and asks nobody.
 func TestStatusOnASignedOutMachineSaysSoWithoutAskingAnyone(t *testing.T) {
 	var reached bool
 	conductor := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -225,7 +220,6 @@ func TestStatusOnASignedOutMachineSaysSoWithoutAskingAnyone(t *testing.T) {
 		respondJSON(w, http.StatusOK, `{}`)
 	}))
 	t.Cleanup(conductor.Close)
-	fakeFirebase(t)
 	writeConfig(t, conductor.URL, "aaaaa", false)
 
 	status := statusJSON(t)
@@ -274,24 +268,22 @@ func TestStatusNeverClaimsAnUnverifiedSecretCredentialNeverExpires(t *testing.T)
 	}
 }
 
-// A verified Firebase session (the server actually answered) keeps the original, unqualified
-// line: that path DOES make a network call, so "Expires: Never" is not an unverified guess there.
-func TestStatusFirebaseSessionKeepsTheUnqualifiedExpiryLine(t *testing.T) {
-	fakeFirebase(t)
+// A browser sign-in that the server just accepted keeps the original, unqualified line: that path
+// DOES make a network call, so "Expires: Never" is not an unverified guess there.
+func TestStatusBrowserSignInKeepsTheUnqualifiedExpiryLine(t *testing.T) {
 	writeConfig(t, profileConductor(t, http.StatusOK, `{}`, "").URL, "aaaaa", true)
 	out := statusText(t)
 	if !strings.Contains(out, "Expires:    Never") {
-		t.Errorf("expected the unqualified Expires line for a verified Firebase session, got:\n%s", out)
+		t.Errorf("expected the unqualified Expires line for a verified sign-in, got:\n%s", out)
 	}
 }
 
 /*
-FCR 1578. Conductor bounds a browser sign-in and stamps the end on every response, and probeSession
+FCR 1578. Conductor bounds a browser sign-in and stamps the end on every response, and status
 reads it. Only the JSON output carried it: the text Session block said "Expires: Never" beside a
 session that ends in hours. The text output must print the end that conductor reported.
 */
 func TestStatusTextPrintsTheSessionEndConductorReported(t *testing.T) {
-	fakeFirebase(t)
 	writeConfig(t, profileConductor(t, http.StatusOK, `{}`, "2030-01-01T00:00:00Z").URL, "aaaaa", true)
 	out := statusText(t)
 	if strings.Contains(out, "Expires:    Never") {

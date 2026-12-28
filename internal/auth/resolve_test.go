@@ -2,6 +2,9 @@ package auth
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/runos-official/cli/internal/config"
@@ -9,7 +12,7 @@ import (
 
 func TestResolveToken_PrefersAPIKeyEnv(t *testing.T) {
 	t.Setenv(APIKeyEnvVar, "pat_test_token_123")
-	// Pass a nil cfg to prove the env path doesn't dereference Firebase.
+	// Pass a nil cfg to prove the env path doesn't dereference it.
 	got, err := ResolveToken(nil)
 	if err != nil {
 		t.Fatalf("ResolveToken: %v", err)
@@ -19,18 +22,18 @@ func TestResolveToken_PrefersAPIKeyEnv(t *testing.T) {
 	}
 }
 
-func TestResolveToken_PartialFirebaseConfigStillUsesEnvFirst(t *testing.T) {
+func TestResolveToken_EnvWinsOverASignIn(t *testing.T) {
 	t.Setenv(APIKeyEnvVar, "pat_env_wins")
 	cfg := &config.Config{
-		Firebase:     &config.FirebaseConfig{APIKey: "fb-key"},
-		RefreshToken: "fb-refresh",
+		AuthIssuer: "https://id.example.com",
+		Roid:       &config.RoidSignIn{Issuer: "https://id.example.com", PersonID: "p_alice"},
 	}
 	got, err := ResolveToken(cfg)
 	if err != nil {
 		t.Fatalf("ResolveToken: %v", err)
 	}
 	if got != "pat_env_wins" {
-		t.Errorf("env should win over Firebase config, got %q", got)
+		t.Errorf("env should win over a sign-in, got %q", got)
 	}
 }
 
@@ -38,7 +41,7 @@ func TestResolveToken_NoCredsErrors(t *testing.T) {
 	t.Setenv(APIKeyEnvVar, "")
 	_, err := ResolveToken(&config.Config{})
 	if err == nil {
-		t.Fatal("expected error when neither env nor Firebase config is set")
+		t.Fatal("expected error when there is no credential")
 	}
 	// The first-run UX depends on classifying this as the expected
 	// "not signed in" state, not a hard failure.
@@ -80,20 +83,33 @@ func TestHasCredentials(t *testing.T) {
 			t.Error("whitespace-only stored PAT must not count as credentials")
 		}
 	})
-	t.Run("firebase refresh token", func(t *testing.T) {
+	t.Run("a sign-in", func(t *testing.T) {
 		t.Setenv(APIKeyEnvVar, "")
-		cfg := &config.Config{Firebase: &config.FirebaseConfig{APIKey: "fb"}, RefreshToken: "refresh"}
-		if !HasCredentials(cfg) {
-			t.Error("expected true for Firebase refresh-token credentials")
+		if !HasCredentials(roidConfig()) {
+			t.Error("expected true for a sign-in")
 		}
 	})
-	t.Run("firebase config without refresh token is not creds", func(t *testing.T) {
-		t.Setenv(APIKeyEnvVar, "")
-		cfg := &config.Config{Firebase: &config.FirebaseConfig{APIKey: "fb"}}
-		if HasCredentials(cfg) {
-			t.Error("Firebase config without a refresh token must not count as credentials")
-		}
-	})
+}
+
+// A profile of an older CLI is signed out, and the error says what to do.
+func TestASignInOfAnOlderCLIAsksForANewOne(t *testing.T) {
+	t.Setenv(APIKeyEnvVar, "")
+	dir := t.TempDir()
+	t.Setenv("RUNOS_CONFIG_DIR", dir)
+	old := `{"account_id":"aaaaa","refresh_token":"OLD","firebase":{"api_key":"k"}}`
+	if err := os.WriteFile(filepath.Join(dir, "config.json"), []byte(old), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.LoadLocal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if Kind(cfg) != CredentialNone || HasCredentials(cfg) {
+		t.Fatalf("the old sign-in counts as a credential: %q", Kind(cfg))
+	}
+	if _, err := ResolveToken(cfg); !errors.Is(err, ErrNotAuthenticated) || !strings.Contains(err.Error(), SignInAgain) {
+		t.Fatalf("err = %v, want it to say %q", err, SignInAgain)
+	}
 }
 
 func TestResolveToken_NilCfgWithoutEnvErrors(t *testing.T) {
@@ -125,25 +141,6 @@ func TestResolveToken_EnvWinsOverStoredAPIKey(t *testing.T) {
 	}
 	if got != "env-pat" {
 		t.Errorf("env var must win over stored PAT, got %q", got)
-	}
-}
-
-// A stored PAT must short-circuit before the Firebase exchange (which
-// would otherwise attempt a network call), proving stored-PAT >
-// Firebase in the precedence order.
-func TestResolveToken_StoredAPIKeyWinsOverFirebase(t *testing.T) {
-	t.Setenv(APIKeyEnvVar, "")
-	cfg := &config.Config{
-		APIKey:       "stored-pat",
-		Firebase:     &config.FirebaseConfig{APIKey: "fb-key"},
-		RefreshToken: "fb-refresh",
-	}
-	got, err := ResolveToken(cfg)
-	if err != nil {
-		t.Fatalf("ResolveToken: %v", err)
-	}
-	if got != "stored-pat" {
-		t.Errorf("stored PAT must win over Firebase, got %q", got)
 	}
 }
 

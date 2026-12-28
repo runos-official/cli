@@ -7,7 +7,8 @@ import (
 	"strings"
 )
 
-func openBrowser(url string) error {
+// openBrowser opens a page in the browser of this machine. A var so no test opens one.
+var openBrowser = func(url string) error {
 	// Only allow HTTPS URLs (or http://localhost for development)
 	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://localhost") {
 		return fmt.Errorf("refusing to open non-HTTPS URL: %s", url)

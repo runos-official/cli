@@ -57,7 +57,7 @@ type appsCmdContext struct {
 	svc         *apps.Service
 }
 
-// prepareAppsCmd loads config, fetches a fresh ID token, and reads --cid
+// prepareAppsCmd loads config, fetches a fresh token, and reads --cid
 // or the configured default. The returned context may have an empty cid
 // when neither was set: callers that have a yaml positional resolve cid
 // from the yaml itself via ctx.bindToYAML; callers that don't have a

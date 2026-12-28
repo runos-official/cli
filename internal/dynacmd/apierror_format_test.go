@@ -68,7 +68,7 @@ func TestFormatAuthError(t *testing.T) {
 	 credential they were not using, and the one command that would have helped was not among them.
 	*/
 	t.Run("401 on a browser sign-in never mentions a secret credential", func(t *testing.T) {
-		msg, ok := formatAuthError(&APIError{StatusCode: 401, Body: []byte(`{"error":"Invalid token"}`)}, auth.CredentialInteractive)
+		msg, ok := formatAuthError(&APIError{StatusCode: 401, Body: []byte(`{"error":"Invalid token"}`)}, auth.CredentialRoid)
 		if !ok {
 			t.Fatal("expected ok=true on 401")
 		}

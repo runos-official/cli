@@ -16,7 +16,7 @@ import (
 
 // The `runos vpn` commands drive a local root daemon (internal/vpn) over a unix socket: this
 // cannot be a manifest command because it talks to the daemon, not to an endpoint. The daemon
-// holds the device key and the session token; the CLI holds the person's Firebase credential and
+// holds the device key and the session token; the CLI holds the person's sign-in and
 // does the sign-in, enrolment and session mint. `vpn devices list|show|rename|revoke` are the
 // separate manifest commands that merge under this same parent.
 

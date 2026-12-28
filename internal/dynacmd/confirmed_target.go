@@ -43,16 +43,13 @@ func destinationOf(cmdDef manifest.Command, cfg *config.Config, clusterID string
 }
 
 // signedInAs tells one saved sign-in from another: the kind of the credential, and what the config
-// knows of its owner. That is the person of a sign-in through the RunOS identity service, the time
-// of a browser sign-in, which names no person, and a digest of a stored key. A renewed token of one
+// knows of its owner. That is the person of a sign-in, and a digest of a stored key. A renewed token of one
 // sign-in changes none of them.
 func signedInAs(cfg *config.Config) string {
 	kind, owner := auth.Kind(cfg), ""
 	switch kind {
 	case auth.CredentialRoid:
 		owner = cfg.Roid.PersonID
-	case auth.CredentialInteractive:
-		owner = cfg.SignedInAt
 	case auth.CredentialStoredKey:
 		owner = fmt.Sprintf("%x", sha256.Sum256([]byte(cfg.APIKey)))
 	}

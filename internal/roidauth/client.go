@@ -2,9 +2,6 @@
 // identity service: the device flow, the proof key that binds every token
 // to this install, refresh rotation, logout, and the transport that proves
 // possession of the key on each API call.
-//
-// It is used for an environment whose config names an auth issuer. Other
-// environments keep the Firebase sign-in in internal/auth.
 package roidauth
 
 import (

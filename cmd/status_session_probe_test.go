@@ -9,8 +9,8 @@ import (
 /*
 MEASURED ON A LIVE MACHINE, 2026-08-31, and it is the same split-brain one layer up.
 
-An operator pointed the CLI at a local conductor while holding Firebase credentials minted against
-a different project. Conductor refused every request:
+An operator pointed the CLI at a local conductor while holding a sign-in of another environment.
+Conductor refused every request:
 
 	$ runos clusters list
 	Error: authentication refused (401): Invalid token
@@ -18,9 +18,9 @@ a different project. Conductor refused every request:
 	$ runos status
 	Authentication: ✓ Logged in
 
-Both from the same credential, seconds apart. `runos status` asks Google whether the refresh token
-is good, and it is; whether CONDUCTOR accepts the resulting token is a different question, and
-`probeSession` was throwing the answer away. It reported a refusal only when the body carried
+Both from the same credential, seconds apart. `runos status` got a fresh token,
+so the sign-in was good; whether CONDUCTOR accepts that token is a different question, and the
+session probe was throwing the answer away. It reported a refusal only when the body carried
 `auth.session_expired`, and treated every OTHER 401 as "nothing learned".
 
 A 401 is not nothing learned. It is the credential being refused, which is exactly what the person

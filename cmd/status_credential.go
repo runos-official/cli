@@ -24,14 +24,13 @@ const (
 	authEnvKey    authMethod = "env-key"    // RUNOS_API_KEY
 	authStoredKey authMethod = "stored-key" // cfg.APIKey, set by `runos login --api-key`
 	authRoid      authMethod = "roid"       // browser sign-in through roid
-	authFirebase  authMethod = "firebase"   // interactive refresh-token session
 )
 
 // resolveAuthMethod reports which credential SOURCE the CLI would use,
 // mirroring auth.ResolveToken's priority (RUNOS_API_KEY -> stored
-// secret -> Firebase) without any network round-trip, so `runos status`
+// secret -> sign-in) without any network round-trip, so `runos status`
 // recognises a stored secret credential as authenticated instead of
-// only honouring the Firebase fields. apiKeyEnv is passed in (the
+// only honouring a sign-in. apiKeyEnv is passed in (the
 // RUNOS_API_KEY value) to keep the helper pure.
 func resolveAuthMethod(cfg *config.Config, apiKeyEnv string) authMethod {
 	if strings.TrimSpace(apiKeyEnv) != "" {
@@ -42,9 +41,6 @@ func resolveAuthMethod(cfg *config.Config, apiKeyEnv string) authMethod {
 	}
 	if cfg.HasRoidSignIn() {
 		return authRoid
-	}
-	if cfg != nil && cfg.RefreshToken != "" && cfg.Firebase != nil {
-		return authFirebase
 	}
 	return authNone
 }
@@ -62,7 +58,7 @@ func isSecretMethod(method authMethod) bool {
 // always CredentialTypeUnknown today. No endpoint this command calls
 // returns a trusted, verified semantic type for the credential in use,
 // so the honest answer is "unknown", never a guessed "personal_pat".
-// Returns "" for a non-secret method (roid, firebase, none), where the
+// Returns "" for a non-secret method (roid, none), where the
 // field is omitted entirely rather than printed as a meaningless
 // "unknown" for a credential that was never in question.
 func statusCredentialType(method authMethod) auth.CredentialType {
@@ -83,8 +79,6 @@ func authMethodLabel(v any) string {
 		return fmt.Sprintf(" (API credential via %s)", auth.APIKeyEnvVar)
 	case string(authStoredKey):
 		return " (API credential)"
-	case string(authFirebase):
-		return ""
 	default:
 		return ""
 	}

@@ -2,6 +2,8 @@ package cmd
 
 import (
 	"bytes"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 
 	"github.com/runos-official/cli/internal/config"
@@ -47,7 +49,6 @@ is for.
 */
 func TestSwitchingToTheCurrentAccountDoesNotSignInAgain(t *testing.T) {
 	cfg := &config.Config{}
-	cfg.ApplySessionLogin("aaaaa", &config.FirebaseConfig{APIKey: "fb"}, "token-a", "2026-01-01T00:00:00Z")
 	// A resolvable credential: a stored PAT needs no network to resolve.
 	cfg.ApplyAPIKeyLogin("aaaaa", "pat-a", "2026-01-01T00:00:00Z")
 
@@ -72,26 +73,29 @@ func TestSwitchingToTheCurrentAccountSignsInWhenItsCredentialIsDead(t *testing.T
 }
 
 /*
-A dead credential must leave the account UNCHANGED before falling back.
+A dead sign-in must leave the account UNCHANGED before falling back.
 
-Activating and then failing would mean the switch both failed and changed the
-account, so the next command would talk to the wrong one. The fake Google
-refuses every refresh, which is exactly the dead-credential path. The switch
-restores the stored Firebase project, so the refusal has to come from Google
-and not from a missing project.
+Activating and then failing would mean the switch both failed and changed the account, so the next
+command would talk to the wrong one. The identity service refuses every refresh here.
 */
-func TestADeadStoredCredentialDoesNotLeaveTheAccountChanged(t *testing.T) {
-	refusingFirebase(t)
-	t.Setenv("RUNOS_API_KEY", "")
-	cfg := &config.Config{}
-	cfg.ApplySessionLogin("aaaaa", &config.FirebaseConfig{APIKey: "fb"}, "token-a", "2026-01-01T00:00:00Z")
-	cfg.ApplySessionLogin("bbbbb", &config.FirebaseConfig{APIKey: "fb"}, "token-b", "2026-01-02T00:00:00Z")
+func TestADeadSignInDoesNotLeaveTheAccountChanged(t *testing.T) {
+	refusing := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		respondJSON(w, http.StatusBadRequest, `{"error":"invalid_grant"}`)
+	}))
+	t.Cleanup(refusing.Close)
+	writeConfig(t, newFakeConductor(t).server.URL, "bbbbb", true)
+	moveSignInTo(t, refusing.URL)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	switched, err := switchWithStoredCredential(switchTestCommand(), cfg, "aaaaa", "bbbbb")
+
 	if switched || err != nil {
 		t.Fatalf("expected a deferral to the browser, got switched=%v err=%v", switched, err)
 	}
-	if cfg.AccountID != "bbbbb" {
-		t.Fatalf("the failed switch changed the active account to %q", cfg.AccountID)
+	if saved := readConfig(t)["account_id"]; cfg.AccountID != "bbbbb" || saved != "bbbbb" {
+		t.Fatalf("the failed switch changed the active account to %q (saved %v)", cfg.AccountID, saved)
 	}
 }

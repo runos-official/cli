@@ -4,53 +4,49 @@ import "testing"
 
 func TestLeaveAccount(t *testing.T) {
 	const t1, t2, t3 = "2026-01-01T00:00:00Z", "2026-01-02T00:00:00Z", "2026-01-03T00:00:00Z"
-	firebase := &FirebaseConfig{APIKey: "fb"}
-	// signedIn is a login with a session on aaaaa that is also stored for bbbbb, plus an API key
-	// on kkkkk and another login's sign-in on ppppp.
+	const issuer = "https://id.example.com"
+	// signedIn is a person on aaaaa, with an API key stored for kkkkk.
 	signedIn := func() *Config {
-		cfg := &Config{}
-		cfg.ApplySessionLogin("ppppp", firebase, "other-login", t1)
+		cfg := &Config{AuthIssuer: issuer}
 		cfg.ApplyAPIKeyLogin("kkkkk", "pat-k", t1)
-		cfg.ApplySessionLogin("aaaaa", firebase, "session", t2)
-		cfg.ShareSessionWithAccounts([]string{"bbbbb"}, firebase, "session", t2)
+		cfg.ApplyRoidLogin(issuer, "p_alice", "aaaaa", t2)
+		cfg.DefaultClusterID = "cluster1"
+		return cfg
+	}
+	// withKey is the same machine on the API key of kkkkk.
+	withKey := func() *Config {
+		cfg := &Config{AuthIssuer: issuer}
+		cfg.ApplyAPIKeyLogin("kkkkk", "pat-k", t1)
 		cfg.DefaultClusterID = "cluster1"
 		return cfg
 	}
 	cases := []struct {
-		name          string
-		left, def     string
-		want          LeaveOutcome
-		wantActive    string
-		wantCluster   string
-		wantStored    map[string]bool
-		wantActiveKey string
+		name         string
+		start        func() *Config
+		left, def    string
+		want         LeaveOutcome
+		wantActive   string
+		wantCluster  string
+		wantSignedIn bool
 	}{
-		{"leaving a non-active account keeps the active one", "bbbbb", "aaaaa", LeaveKeptActive, "aaaaa", "cluster1",
-			map[string]bool{"aaaaa": true, "bbbbb": false, "kkkkk": true, "ppppp": true}, "session"},
-		{"leaving the active account moves the session to the default account", "aaaaa", "bbbbb", LeaveMovedToDefault, "bbbbb", "",
-			map[string]bool{"aaaaa": false, "bbbbb": true, "kkkkk": true, "ppppp": true}, "session"},
-		{"a default account the CLI never stored is added", "aaaaa", "ccccc", LeaveMovedToDefault, "ccccc", "",
-			map[string]bool{"aaaaa": false, "ccccc": true, "kkkkk": true, "ppppp": true}, "session"},
-		{"no default account signs out of this login only", "aaaaa", "", LeaveSignedOut, "", "",
-			map[string]bool{"aaaaa": false, "bbbbb": false, "kkkkk": true, "ppppp": true}, ""},
-		{"a default account equal to the left one is no default", "aaaaa", "aaaaa", LeaveSignedOut, "", "",
-			map[string]bool{"aaaaa": false, "bbbbb": false, "kkkkk": true, "ppppp": true}, ""},
-		{"leaving the account an API key opens keeps the key", "kkkkk", "aaaaa", LeaveKeptActive, "aaaaa", "cluster1",
-			map[string]bool{"aaaaa": true, "kkkkk": true}, "session"},
+		{"leaving a non-active account keeps the active one", signedIn, "bbbbb", "aaaaa", LeaveKeptActive, "aaaaa", "cluster1", true},
+		{"leaving the active account moves the sign-in to the default account", signedIn, "aaaaa", "bbbbb", LeaveMovedToDefault, "bbbbb", "", true},
+		{"no default account keeps the sign-in without an account", signedIn, "aaaaa", "", LeaveNoAccount, "", "", true},
+		{"a default account equal to the left one is no default", signedIn, "aaaaa", "aaaaa", LeaveNoAccount, "", "", true},
+		{"leaving an account with a stored API key keeps the active account", signedIn, "kkkkk", "aaaaa", LeaveKeptActive, "aaaaa", "cluster1", true},
+		{"an API key opens only its own account", withKey, "kkkkk", "aaaaa", LeaveSignedOut, "", "", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			cfg := signedIn()
+			cfg := tc.start()
 			if got := cfg.LeaveAccount(tc.left, tc.def, t3); got != tc.want {
 				t.Fatalf("outcome = %v, want %v", got, tc.want)
 			}
-			if cfg.AccountID != tc.wantActive || cfg.RefreshToken != tc.wantActiveKey || cfg.DefaultClusterID != tc.wantCluster {
-				t.Fatalf("active = %q token %q cluster %q", cfg.AccountID, cfg.RefreshToken, cfg.DefaultClusterID)
+			if cfg.AccountID != tc.wantActive || cfg.DefaultClusterID != tc.wantCluster || cfg.HasRoidSignIn() != tc.wantSignedIn || cfg.APIKey != "" {
+				t.Fatalf("active = %q, cluster %q, signed in %v, key %q", cfg.AccountID, cfg.DefaultClusterID, cfg.HasRoidSignIn(), cfg.APIKey)
 			}
-			for accountID, want := range tc.wantStored {
-				if got := cfg.HasStoredCredential(accountID); got != want {
-					t.Errorf("stored credential for %s = %v, want %v", accountID, got, want)
-				}
+			if !cfg.HasStoredCredential("kkkkk") {
+				t.Error("the stored API key is gone")
 			}
 			for _, account := range cfg.KnownAccounts {
 				if account.Active != (account.AccountID == tc.wantActive) {

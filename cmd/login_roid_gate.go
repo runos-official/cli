@@ -3,7 +3,6 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"io"
 	"time"
 
 	"github.com/runos-official/cli/internal/config"
@@ -25,53 +24,35 @@ var checkRoidIssuer = func(issuer string) error { return discoverIssuer(issuer, 
 // notice written there alone is never seen on a sign-in that succeeds.
 type signInNoticer interface{ Notice(reason, message string) }
 
+// errNoSignInService is the answer for a profile with no issuer. A published environment names its
+// issuer, and the refresh before this check fills it. So the profile is a custom one, or the refresh
+// could not read the environments.
+var errNoSignInService = errors.New("the CLI does not know the sign-in service of this environment. Check your connection and run 'runos login' again.\n" +
+	"For an environment of your own, name its issuer first: runos config set auth-issuer <issuer-url>")
+
 /*
-useRoidSignIn decides whether `runos login` signs in through roid or through Firebase. The caller
-has run the issuer refresh and the environment consistency gate first.
+checkSignInService decides whether a sign-in can start. The caller has run the issuer refresh and the
+environment consistency gate first.
 
-An environment can name an issuer in the CDN config before that issuer is live. Sending a person
-there gets them a sign-in that cannot finish, so a NEW sign-in first asks the issuer for its
-discovery document, and there are three outcomes:
+A NEW sign-in first asks the issuer for its discovery document, so a person is not sent to a sign-in
+that cannot finish. Any failure stops the sign-in and names the issuer. There is no other way to sign
+in, so nothing falls back.
 
-  - The issuer answers a valid document: roid.
-  - The issuer's host answers HTTP 404 or 410 for the document. The identity service is not
-    deployed there, which is prod until roid ships. The person is told, on stderr and in the JSON
-    stream, and signs in the standard way.
-  - Anything else (a timeout, a reset, a refused connection, a TLS error, a 5xx, a redirect, a
-    document that does not parse or does not match) is an error. The sign-in stops and names the
-    issuer. It does NOT fall back: a person on a filtered or hostile network must not be moved from
-    a proof-bound sign-in to a bearer Firebase refresh token because someone dropped packets to the
-    issuer. They retry later, or choose Firebase on purpose with `runos config set auth-issuer
-    firebase`.
-
-The check applies only where this machine holds no roid sign-in for the issuer. An established roid
-sign-in is never replaced by Firebase because the issuer is unreachable or answers badly. The
-login goes to roid and fails where the person can see it.
-
-The fallback changes the sign-in method and nothing else. It sends no credential to the issuer,
-takes none from it, and the server still decides what a Firebase token may do.
+The check applies only where this machine holds no roid sign-in for the issuer. An established one
+goes on, and fails where the person can see it.
 */
-func useRoidSignIn(cfg *config.Config, report signInReporter, notice io.Writer) (bool, error) {
+func checkSignInService(cfg *config.Config, report signInReporter) error {
 	if cfg.AuthIssuer == "" {
-		return false, nil
+		report.Failed("identity_service_unknown", errNoSignInService.Error())
+		return errNoSignInService
 	}
 	if cfg.HasRoidSignIn() {
-		return true, nil
+		return nil
 	}
-	err := checkRoidIssuer(cfg.AuthIssuer)
-	if err == nil {
-		return true, nil
+	if err := checkRoidIssuer(cfg.AuthIssuer); err != nil {
+		failure := fmt.Errorf("could not check the RunOS identity service at %s: %w.\nTry again later", config.CanonicalIssuer(cfg.AuthIssuer), err)
+		report.Failed("identity_service_unavailable", failure.Error())
+		return failure
 	}
-	var absent *roidauth.IssuerNotDeployedError
-	if errors.As(err, &absent) {
-		fmt.Fprintf(notice, "Note: the RunOS identity service is not available (%v).\n", err)
-		fmt.Fprintf(notice, "Signing in with the standard sign-in. Run 'runos login' again once the identity service is live to use it.\n")
-		if n, ok := report.(signInNoticer); ok {
-			n.Notice("identity_service_not_deployed", fmt.Sprintf("The RunOS identity service is not deployed at %s. Signing in with the standard sign-in.", absent.Issuer))
-		}
-		return false, nil
-	}
-	failure := fmt.Errorf("could not check the RunOS identity service at %s: %w.\nTry again later, or run 'runos config set auth-issuer firebase' to sign in through Firebase instead", config.CanonicalIssuer(cfg.AuthIssuer), err)
-	report.Failed("identity_service_unavailable", failure.Error())
-	return false, failure
+	return nil
 }

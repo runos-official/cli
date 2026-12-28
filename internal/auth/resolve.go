@@ -10,15 +10,18 @@ import (
 )
 
 // ErrNotAuthenticated is returned when no credential path is available:
-// no RUNOS_API_KEY, no stored PAT, no roid sign-in, and no Firebase
-// refresh-token config.
+// no RUNOS_API_KEY, no stored PAT and no roid sign-in.
 // Callers use errors.Is to distinguish the expected "not signed in yet"
 // state (new install, logged out) from genuine failures, so first-run
 // output can stay friendly instead of dumping recovery jargon.
 var ErrNotAuthenticated = errors.New("not authenticated")
 
+// SignInAgain is the sentence for a person whose config still holds a sign-in
+// of an older CLI. Nothing accepts that sign-in any more.
+const SignInAgain = "Run runos login to sign in again."
+
 // APIKeyEnvVar is the env var the CLI reads to use a RunOS account API
-// key (PAT) instead of the interactive Firebase refresh-token flow.
+// key (PAT) instead of an interactive sign-in.
 // Designed for CI/CD: set RUNOS_API_KEY in the runner's secret store
 // and the CLI authenticates against conductor without any local config.
 const APIKeyEnvVar = "RUNOS_API_KEY"
@@ -30,11 +33,11 @@ const AccountIDEnvVar = "RUNOS_ACCOUNT_ID"
 // ValidateAuthEnvVars refuses early when RUNOS_API_KEY or
 // RUNOS_ACCOUNT_ID is *explicitly* set to empty (`export FOO=` rather
 // than leaving it unset). I25-G / I25-J: pre-fix, set-but-empty fell
-// through to the cached Firebase token / config.json AccountID
+// through to the saved sign-in / config.json AccountID
 // silently, so a CI runner that intended to use a PAT but typo'd the
 // secret-store reference (`$VAR_THAT_DOES_NOT_EXIST` expanded to empty)
 // got unexpected success using the developer's stored credentials.
-// Distinguishes "unset" (fine; falls back to Firebase) from
+// Distinguishes "unset" (fine; falls back to the sign-in) from
 // "explicitly empty" (refuse, since intent was clearly a PAT path).
 func ValidateAuthEnvVars(lookup func(string) (string, bool)) error {
 	for _, name := range []string{APIKeyEnvVar, AccountIDEnvVar} {
@@ -48,7 +51,7 @@ func ValidateAuthEnvVars(lookup func(string) (string, bool)) error {
 
 // CredentialKind names WHICH TRANSPORT PATH ResolveToken will actually
 // send for a given config: environment variable, stored config file,
-// roid sign-in, interactive session, or none. It answers "where does the
+// roid sign-in, or none. It answers "where does the
 // bearer value come from", never "what is this credential, semantically"
 // -- a stored or env-sourced secret can be a Personal Access Token OR an
 // Account API Key, and CredentialKind alone cannot and must not say
@@ -75,11 +78,6 @@ const (
 	// ~/.runos/config.json by `runos login --api-key`. As with
 	// CredentialEnvKey, the stored secret can be either semantic type.
 	CredentialStoredKey CredentialKind = "stored_key"
-	// CredentialInteractive means the Firebase refresh-token session set
-	// up by an interactive `runos login`. This is the ONLY kind that
-	// carries an `auth_time` claim, which is what makes a decision
-	// checkably fresh.
-	CredentialInteractive CredentialKind = "interactive"
 	// CredentialRoid means a sign-in through roid, the RunOS identity
 	// service, for the environment's issuer. A person signed in through a
 	// device approval, so it is not a stored secret. Its tokens are bound
@@ -114,19 +112,16 @@ func Kind(cfg *config.Config) CredentialKind {
 	if cfg.HasRoidSignIn() {
 		return CredentialRoid
 	}
-	if cfg != nil && cfg.Firebase != nil {
-		return CredentialInteractive
-	}
 	return CredentialNone
 }
 
 // ResolveToken returns the bearer token to send in Authorization headers.
-// Four paths, in the priority order Kind reports:
+// Three paths, in the priority order Kind reports:
 //
 //  1. CredentialEnvKey: RUNOS_API_KEY set in the environment, returned
 //     verbatim. This is the CI/CD path: a credential minted via
 //     account/api-keys/add (a Personal Access Token or an Account API
-//     Key) authenticates directly, no Firebase round-trip, no on-disk
+//     Key) authenticates directly, no sign-in, no on-disk
 //     credentials. cfg may be nil or partially populated in this mode.
 //
 //  2. CredentialStoredKey: a secret credential persisted on disk
@@ -139,13 +134,8 @@ func Kind(cfg *config.Config) CredentialKind {
 //     access token is bound to this install's proof key; the proof
 //     transport in internal/roidauth adds the proof to each request.
 //
-//  4. CredentialInteractive: the Firebase refresh-token exchange the
-//     interactive `runos login` flow set up. This is the human-developer
-//     path: refresh token + Firebase API key live in ~/.runos/config.json
-//     and produce a fresh ID token (~1h lifetime) per call.
-//
 // Returns a clear "not authenticated" error when no path is available
-// (no env var, no stored PAT, no roid sign-in, AND no Firebase config).
+// (no env var, no stored PAT and no roid sign-in).
 func ResolveToken(cfg *config.Config) (string, error) {
 	// Issue 110: a PAT pasted from Slack / docs / web UIs often carries
 	// a trailing newline or leading space. Pre-fix the trailing-newline
@@ -161,16 +151,17 @@ func ResolveToken(cfg *config.Config) (string, error) {
 		return strings.TrimSpace(cfg.APIKey), nil
 	case CredentialRoid:
 		return roidBearer(cfg)
-	case CredentialInteractive:
-		return GetIDToken(cfg.RefreshToken, cfg.Firebase.APIKey)
 	default:
+		if cfg.HadRetiredSignIn() {
+			return "", fmt.Errorf("%w: %s", ErrNotAuthenticated, SignInAgain)
+		}
 		return "", fmt.Errorf("%w: run 'runos login', or set %s (then 'runos login --api-key --account-id <id>' stores it)", ErrNotAuthenticated, APIKeyEnvVar)
 	}
 }
 
 // HasCredentials reports whether any auth path is available WITHOUT a
 // network round-trip: a secret credential in the env, a stored secret
-// credential, or Firebase refresh-token credentials on disk. Used for
+// credential, or a roid sign-in on disk. Used for
 // cheap "is the user signed in?" checks (welcome banner, first-run
 // guidance) that must not trigger a token refresh. A true result means
 // credentials are present, not that they are still valid.
@@ -184,19 +175,12 @@ func HasCredentials(cfg *config.Config) bool {
 	if strings.TrimSpace(cfg.APIKey) != "" {
 		return true
 	}
-	if cfg.HasRoidSignIn() {
-		return true
-	}
-	// Deliberately stricter than Kind's CredentialInteractive, which asks
-	// only whether the Firebase PATH would be taken. This asks whether a
-	// credential is actually present to take it with, so a config holding
-	// Firebase settings and no refresh token reads as signed out.
-	return cfg.Firebase != nil && strings.TrimSpace(cfg.RefreshToken) != ""
+	return cfg.HasRoidSignIn()
 }
 
 // UsingAPIKey reports whether the current process is configured to use
 // a secret credential via the RUNOS_API_KEY ENV VAR only. Callers that
-// need to skip Firebase-specific setup (e.g. config-required gates that
+// need to skip sign-in setup (e.g. config-required gates that
 // don't apply when a secret credential is in play) check this rather
 // than re-reading the env. Mirrors ResolveToken's TrimSpace so a
 // whitespace-only value (issue 110) doesn't trip the predicate.

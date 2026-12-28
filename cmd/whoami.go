@@ -52,7 +52,10 @@ func init() {
 	whoamiCmd.Flags().BoolP("json", "j", false, "Print the answer as JSON")
 }
 
-func whoamiNotSignedIn() error {
+func whoamiNotSignedIn(cfg *config.Config) error {
+	if cfg.HadRetiredSignIn() {
+		return fmt.Errorf("%w: %s", auth.ErrNotAuthenticated, auth.SignInAgain)
+	}
 	// Story 343 / FCR2030, finding 1107: "<pat>" named one credential type
 	// only (an Account API Key reaches this exact message too), and the
 	// example omitted --account-id, which --api-key requires.
@@ -91,7 +94,7 @@ func whoamiReport(cfg *config.Config, kind auth.CredentialKind, id *roidauth.Ide
 			report["assurance"] = id.Assurance
 			report["accounts"] = id.Accounts
 		}
-	case auth.CredentialInteractive, auth.CredentialStoredKey:
+	case auth.CredentialStoredKey:
 		report["signed_in_at"] = cfg.SignedInAt
 	}
 	return report
@@ -105,7 +108,7 @@ func runWhoami(cmd *cobra.Command, args []string) error {
 	}
 	kind := auth.Kind(cfg)
 	if kind == auth.CredentialNone {
-		return whoamiNotSignedIn()
+		return whoamiNotSignedIn(cfg)
 	}
 	var id *roidauth.Identity
 	if kind == auth.CredentialRoid {

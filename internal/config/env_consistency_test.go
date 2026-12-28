@@ -63,7 +63,7 @@ func TestEnvironmentConsistencyRefusesTheFourCases(t *testing.T) {
 			stage: ConsistencyLocal, want: MismatchIssuer, fix: "console-url",
 		},
 		{
-			name:  "d: remote api-url and console-url disagree under firebase",
+			name:  "d: remote api-url and console-url disagree without an issuer",
 			cfg:   func(*testing.T) *Config { return customProfile(provDevAPI, provPresetConsole, "") },
 			stage: ConsistencyLocal, want: MismatchURLs, fix: "runos config set console-url",
 		},
@@ -119,7 +119,7 @@ func TestEnvironmentConsistencyAcceptsEveryValidProfile(t *testing.T) {
 		cfg  func(t *testing.T) *Config
 	}{
 		{"named preset", func(t *testing.T) *Config { return presetConfig(t) }},
-		{"preset with no issuer (firebase)", func(*testing.T) *Config {
+		{"preset with no issuer", func(*testing.T) *Config {
 			c := &Config{}
 			c.ApplyEnvironment("beta", "https://console.beta.example.test", "https://api.beta.example.test")
 			return c
@@ -132,14 +132,7 @@ func TestEnvironmentConsistencyAcceptsEveryValidProfile(t *testing.T) {
 			c.SetAPIURL(provDevAPI, nil)
 			return c
 		}},
-		{"explicit firebase with matching URLs", func(*testing.T) *Config { return customProfile(provDevAPI, provDevConsole, "") }},
-		{"explicit firebase after clearing the issuer", func(t *testing.T) *Config {
-			c := presetConfig(t)
-			c.SetAPIURL(provDevAPI, nil)
-			c.SetConsoleURL(provDevConsole, nil)
-			c.SetAuthIssuer("firebase")
-			return c
-		}},
+		{"matching URLs without an issuer", func(*testing.T) *Config { return customProfile(provDevAPI, provDevConsole, "") }},
 		{"loopback everything", func(*testing.T) *Config {
 			return customProfile("http://localhost:3025", "http://localhost:5177", "http://localhost:8080")
 		}},
@@ -280,7 +273,7 @@ func TestApprovalOrigin(t *testing.T) {
 		{"empty links are not judged", provDevIssuer, console, []string{"", ""}, false},
 		{"loopback console is not judged", provDevIssuer, "http://localhost:5177", []string{provPresetConsole + "/device"}, false},
 		{"loopback issuer is not judged", "http://localhost:8080", console, []string{provPresetConsole + "/device"}, false},
-		{"firebase is not judged", "", console, []string{provPresetConsole + "/device"}, false},
+		{"no issuer is not judged", "", console, []string{provPresetConsole + "/device"}, false},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {

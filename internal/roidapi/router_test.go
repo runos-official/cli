@@ -287,7 +287,7 @@ func TestRouterForTakesBothHostsFromTheConfig(t *testing.T) {
 		t.Errorf("gateway = %q issuer = %q", r.gateway, r.issuer)
 	}
 	if _, err := RouterFor(&config.Config{}); !errors.Is(err, ErrNotRoid) {
-		t.Errorf("a Firebase environment: err = %v, want ErrNotRoid", err)
+		t.Errorf("an environment without an issuer: err = %v, want ErrNotRoid", err)
 	}
 }
 

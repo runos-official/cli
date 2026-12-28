@@ -18,7 +18,7 @@ We will acknowledge reports within 8 hours and aim to provide a fix or mitigatio
 - **No hardcoded secrets.** Credentials are loaded at runtime from user config (`~/.runos/config.json`) or environment variables.
 - **Strict file permissions.** Config and cache files are created with `0600` (owner read/write only). Directories use `0700`.
 - **Binary verification.** Self-updates verify SHA256 checksums against the release manifest before installing.
-- **Short-lived tokens.** Authentication uses short-lived Firebase ID tokens refreshed from a locally stored refresh token. Tokens are never logged.
+- **Short-lived tokens.** A sign-in uses short-lived access tokens that are bound to a key on this machine. The key and the refresh token are in the credential store of the operating system, or in an encrypted file when `RUNOS_CREDENTIAL_PASSPHRASE` is set on a machine without one. Tokens are never logged.
 - **HTTPS only.** All API communication uses HTTPS.
 
 ## Release Integrity & Trust Model

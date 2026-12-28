@@ -88,7 +88,7 @@ func (u *Updater) SetProgress(writer io.Writer) {
 // getAuthToken returns the bearer token for the update endpoints. Mirrors
 // jobs.getAuthToken and every other API-touching surface in the CLI by
 // delegating to auth.ResolveToken so RUNOS_API_KEY-based CI runs work.
-// Pre-fix this hard-required cfg.Firebase, breaking `runos update` (and
+// Pre-fix this hard-required a sign-in, breaking `runos update` (and
 // the cached self-update probe) under PAT auth.
 func getAuthToken(cfg *config.Config) (string, error) {
 	return auth.ResolveToken(cfg)

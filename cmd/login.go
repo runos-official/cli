@@ -3,23 +3,16 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"regexp"
 	"strings"
 	"time"
 
-	"github.com/runos-official/cli/internal/api"
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/manifest"
 
 	"github.com/spf13/cobra"
-)
-
-const (
-	pollInterval = 2 * time.Second
-	pollTimeout  = 5 * time.Minute
 )
 
 // accountIDCharset bounds a user-supplied account id before it is
@@ -125,8 +118,7 @@ func interactiveLoginReporting(cmd *cobra.Command, report signInReporter, chatty
 	return interactiveLoginReportingWith(cmd, report, chatty, autoOpenBrowser, signInOptions{})
 }
 
-// interactiveLoginReportingWith is interactiveLoginReporting with options. Only the roid sign-in
-// reads them.
+// interactiveLoginReportingWith is interactiveLoginReporting with options.
 func interactiveLoginReportingWith(cmd *cobra.Command, report signInReporter, chatty bool, autoOpenBrowser bool, opts signInOptions) error {
 	cfg, err := config.Load()
 	if err != nil {
@@ -150,39 +142,13 @@ func interactiveLoginReportingWith(cmd *cobra.Command, report signInReporter, ch
 	if err := checkLoginEnvironment(cmd, cfg, config.ConsistencyFull, report); err != nil {
 		return err
 	}
-	useRoid, err := useRoidSignIn(cfg, report, cmd.ErrOrStderr())
-	if err != nil {
+	if err := checkSignInService(cfg, report); err != nil {
 		return err
 	}
-	if useRoid {
-		if t, ok := report.(textSignIn); ok {
-			report = roidTextSignIn{t}
-		}
-		return roidLoginReporting(cmd, cfg, report, chatty, autoOpenBrowser, opts)
+	if t, ok := report.(textSignIn); ok {
+		report = roidTextSignIn{t}
 	}
-	previousAccountID := cfg.AccountID
-	session, err := browserAuthenticateReporting(cfg, report, autoOpenBrowser)
-	if err != nil {
-		return err
-	}
-	if err := endRoidSignIn(cmd, cfg); err != nil {
-		report.Failed("credential_store", err.Error())
-		return err
-	}
-	memberships, _ := sessionMemberships(cfg, session)
-	commitBrowserSession(cfg, session, memberships)
-	if err := cfg.Save(); err != nil {
-		return fmt.Errorf("failed to save credentials: %w", err)
-	}
-	reportVPNAccountChange(cmd, previousAccountID, cfg.AccountID)
-	if chatty {
-		// Naming the account, because `runos login` always opens the window and
-		// signing into a DIFFERENT account is a legitimate reason to run it, so
-		// which one you ended up on is the thing most worth saying.
-		fmt.Printf("\n%s\n", loginOutcomeMessage(previousAccountID, cfg.AccountID))
-		warmManifestCache(cfg)
-	}
-	return nil
+	return roidLoginReporting(cmd, cfg, report, chatty, autoOpenBrowser, opts)
 }
 
 /*
@@ -192,156 +158,12 @@ Long enough to read a short code and register that a window appeared; short enou
 wonders whether the command is stuck. The browser stealing focus the same instant the window opens
 is what this exists to prevent.
 */
-const browserOpenDelay = 2 * time.Second
-
-type browserSession struct {
-	AccountID    string
-	Firebase     *config.FirebaseConfig
-	RefreshToken string
-	// IDToken is the token the sign-in returned. It reads the login's memberships without spending
-	// the refresh token on a second exchange. It is never stored.
-	IDToken    string
-	SignedInAt string
-}
-
-var authenticateInBrowser = browserAuthenticate
-
-/*
-commitBrowserSession makes the session active on session.AccountID and stores it for every account
-in memberships.
-
-The same refresh token opens every account the login is a member of, so storing it for each one is
-what lets `account switch` reach them without a browser. Nil memberships stores it for the active
-account only, which is what a sign-in did before memberships existed.
-*/
-func commitBrowserSession(cfg *config.Config, session browserSession, memberships []api.UserAccount) {
-	cfg.ApplySessionLogin(session.AccountID, session.Firebase, session.RefreshToken, session.SignedInAt)
-	cfg.ShareSessionWithAccounts(memberAccountIDs(memberships), session.Firebase, session.RefreshToken, session.SignedInAt)
-}
-
-// deviceAuthSession is the session a completed device authorization produced. The browser flow and
-// `login preauth` both build it here, so the two cannot store different things.
-func deviceAuthSession(resp *api.PollDeviceAuthResponse, signIn *auth.SignInResponse) browserSession {
-	return browserSession{
-		AccountID: resp.AccountID,
-		Firebase: &config.FirebaseConfig{
-			APIKey:     resp.Firebase.APIKey,
-			AuthDomain: resp.Firebase.AuthDomain,
-			ProjectID:  resp.Firebase.ProjectID,
-		},
-		RefreshToken: signIn.RefreshToken,
-		IDToken:      signIn.IDToken,
-		SignedInAt:   time.Now().UTC().Format(time.RFC3339),
-	}
-}
-
-// browserAuthenticate completes browser authentication without changing local context.
-func browserAuthenticate(cfg *config.Config, progress io.Writer) (browserSession, error) {
-	return browserAuthenticateReporting(cfg, textSignIn{out: progress}, true)
-}
-
-/*
-The device-code flow itself, reporting through `report` rather than writing prose.
-
-One flow, two reporters (see login_events.go). The state transitions live HERE and are not
-duplicated for the JSON form: a second code path for authentication is exactly the thing that
-drifts and then differs in the one case nobody tested.
-*/
-func browserAuthenticateReporting(
-	cfg *config.Config,
-	report signInReporter,
-	autoOpenBrowser bool,
-) (browserSession, error) {
-
-	// Initiate device auth with Conductor API
-	conductorClient := api.NewClient(cfg.GetAPIURL())
-	initResp, err := conductorClient.InitiateDeviceAuth()
-	if err != nil {
-		reportGateRefusal(report, err)
-		return browserSession{}, fmt.Errorf("failed to initiate device auth: %w", err)
-	}
-
-	deviceID := initResp.DeviceID
-	token := initResp.Token
-
-	// Build browser URL with deviceId-token in path
-	browserURL := fmt.Sprintf("%s/account/connect-device/%s-%s",
-		cfg.GetConsoleURL(),
-		deviceID,
-		token,
-	)
-
-	// The code FIRST, then the browser. Argument evaluation used to open the browser before this
-	// call ran, so a UI driving the CLI could not show the code until a browser already had focus,
-	// and the comparison the code exists for had nothing to compare against.
-	report.DeviceCode(deviceID, browserURL)
-	if autoOpenBrowser {
-		// A beat, so the code is read before the browser takes the screen. It costs a terminal user
-		// nothing (the id is already printed) and it is the difference between a window someone
-		// sees and one that is covered the instant it appears.
-		time.Sleep(browserOpenDelay)
-		report.BrowserOpened(openBrowser(browserURL) == nil, browserURL)
-	} else {
-		// The CALLER opens it, when the person asks. A UI can then show the code, let them read it,
-		// and open the browser on a click; the comparison stops being a race against a window
-		// appearing. Reported as "not opened" because that is true, and it is what makes the URL
-		// the prominent thing on screen.
-		report.BrowserOpened(false, browserURL)
-	}
-
-	deadline := time.Now().Add(pollTimeout)
-
-	for time.Now().Before(deadline) {
-		resp, err := conductorClient.PollDeviceAuth(deviceID, token)
-		if err != nil {
-			if !reportGateRefusal(report, err) {
-				report.Failed("unreachable", err.Error())
-			}
-			return browserSession{}, fmt.Errorf("failed to check authorization: %w", err)
-		}
-
-		if resp.Success {
-			report.Authorized()
-
-			if resp.Firebase == nil {
-				return browserSession{}, fmt.Errorf("missing firebase config in response")
-			}
-
-			signIn, err := auth.ExchangeCustomToken(resp.CustomToken, resp.Firebase.APIKey)
-			if err != nil {
-				return browserSession{}, fmt.Errorf("failed to exchange token: %w", err)
-			}
-			return deviceAuthSession(resp, signIn), nil
-		}
-
-		switch resp.Error {
-		case "authorization_pending":
-			report.Pending()
-			time.Sleep(pollInterval)
-			continue
-		case "expired":
-			report.Failed("expired", "authorization expired - please try again")
-			return browserSession{}, fmt.Errorf("authorization expired - please try again")
-		case "used":
-			report.Failed("used", "token already used - please try again")
-			return browserSession{}, fmt.Errorf("token already used - please try again")
-		case "invalid":
-			report.Failed("invalid", resp.Message)
-			return browserSession{}, fmt.Errorf("invalid request: %s", resp.Message)
-		default:
-			report.Failed(resp.Error, resp.Message)
-			return browserSession{}, fmt.Errorf("authorization failed (error=%s): %s", resp.Error, resp.Message)
-		}
-	}
-
-	report.Failed("timeout", "authorization timed out - please try again")
-	return browserSession{}, fmt.Errorf("authorization timed out - please try again")
-}
+var browserOpenDelay = 2 * time.Second
 
 // loginWithAPIKey persists a credential (a personal access token or an
 // account API key; the CLI does not infer which) to
 // ~/.runos/config.json (0600) and switches the active credential to it,
-// clearing any Firebase refresh-token state so exactly one credential is
+// clearing any other sign-in so exactly one credential is
 // live and 'runos logout' has a single thing to clear. The token is
 // never echoed back.
 func loginWithAPIKey(cmd *cobra.Command, apiKey string) error {

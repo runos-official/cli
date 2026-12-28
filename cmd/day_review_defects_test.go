@@ -39,7 +39,6 @@ caller instead of to the function every caller shares.
 func TestSigningInToADifferentAccountTakesTheTunnelDown(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 	conductor.signInAccount = "bbbbb"
 
@@ -59,7 +58,6 @@ func TestSigningInToADifferentAccountTakesTheTunnelDown(t *testing.T) {
 func TestReAuthenticatingTheSameAccountLeavesTheTunnelUp(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 	conductor.signInAccount = "aaaaa"
 
@@ -78,8 +76,8 @@ func TestReAuthenticatingTheSameAccountLeavesTheTunnelUp(t *testing.T) {
 func TestAFirstSignInDoesNotTouchTheTunnel(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "", false)
+	nameIdentityService(t, conductor.server.URL)
 	conductor.signInAccount = "bbbbb"
 
 	if err := runLogin(newLoginTestCommand(daemon.path), nil); err != nil {
@@ -212,7 +210,6 @@ which is narrow, but the failure is the worst kind available.
 func TestARevokedKeyWhoseReEnrolNeedsASignInAsksForOne(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 	conductor.enrolReplies = []enrolReply{
 		{status: http.StatusConflict, body: `{"error":"key revoked","code":"vpn.key_revoked"}`},

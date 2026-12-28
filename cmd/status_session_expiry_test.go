@@ -15,10 +15,10 @@ func TestStatusExpiresLine(t *testing.T) {
 		want      string
 		notWant   string
 	}{
-		{name: "a browser session with a known end prints the end", method: authFirebase,
+		{name: "a browser session with a known end prints the end", method: authRoid,
 			expiresAt: known.Format(time.RFC3339), want: known.Local().Format("2006-01-02 15:04:05"), notWant: "Never"},
-		{name: "a browser session with no bound says Never", method: authFirebase, want: "Never"},
-		{name: "an unparseable end is not printed as a time", method: authFirebase, expiresAt: "soon", want: "Never"},
+		{name: "a browser session with no bound says Never", method: authRoid, want: "Never"},
+		{name: "an unparseable end is not printed as a time", method: authRoid, expiresAt: "soon", want: "Never"},
 		{name: "a stored secret makes no claim about the server", method: authStoredKey,
 			expiresAt: known.Format(time.RFC3339), want: "not tracked locally", notWant: "Never"},
 		{name: "an env secret makes no claim about the server", method: authEnvKey, want: "not tracked locally"},

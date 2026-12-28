@@ -23,8 +23,8 @@ func TestWhoamiReportForARoidSignIn(t *testing.T) {
 }
 
 func TestWhoamiReportNeverCarriesASecret(t *testing.T) {
-	cfg := &config.Config{RefreshToken: "fb-refresh-secret", APIKey: "pat-secret", AccountID: "acct1", SignedInAt: "2026-10-15T00:00:00Z"}
-	for _, kind := range []auth.CredentialKind{auth.CredentialStoredKey, auth.CredentialInteractive} {
+	cfg := &config.Config{APIKey: "pat-secret", AccountID: "acct1", SignedInAt: "2026-10-15T00:00:00Z"}
+	for _, kind := range []auth.CredentialKind{auth.CredentialStoredKey, auth.CredentialEnvKey, auth.CredentialRoid} {
 		got := whoamiReport(cfg, kind, nil)
 		for k, v := range got {
 			if s, ok := v.(string); ok && (strings.Contains(s, "secret")) {
@@ -46,13 +46,13 @@ func TestWhoamiReportCredentialTypeIsUnknownForAStoredSecret(t *testing.T) {
 	}
 }
 
-// A roid sign-in and an interactive session are never secret-sourced,
-// so neither carries a credential_type field: that field exists only to
+// A sign-in is never secret-sourced, so it
+// carries no credential_type field: that field exists only to
 // flag an UNVERIFIED semantic type on a secret, not to describe every
 // credential.
 func TestWhoamiReportOmitsCredentialTypeForANonSecretSource(t *testing.T) {
 	cfg := &config.Config{AccountID: "acct1"}
-	for _, kind := range []auth.CredentialKind{auth.CredentialInteractive, auth.CredentialRoid, auth.CredentialNone} {
+	for _, kind := range []auth.CredentialKind{auth.CredentialRoid, auth.CredentialNone} {
 		got := whoamiReport(cfg, kind, nil)
 		if _, present := got["credential_type"]; present {
 			t.Fatalf("%s: credential_type must not appear, got %v", kind, got["credential_type"])
@@ -61,7 +61,7 @@ func TestWhoamiReportOmitsCredentialTypeForANonSecretSource(t *testing.T) {
 }
 
 func TestWhoamiErrorForNoCredentialSaysHowToSignIn(t *testing.T) {
-	err := whoamiNotSignedIn()
+	err := whoamiNotSignedIn(&config.Config{})
 	if !errors.Is(err, auth.ErrNotAuthenticated) || !strings.Contains(err.Error(), "runos login") {
 		t.Fatalf("err = %v", err)
 	}

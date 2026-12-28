@@ -19,7 +19,7 @@ func TestBaseURLIsTheIssuerAndRefusesANonRoidEnvironment(t *testing.T) {
 		t.Fatalf("BaseURL = %q, %v", got, err)
 	}
 	if _, err := BaseURL(&config.Config{}); !errors.Is(err, ErrNotRoid) {
-		t.Fatalf("a Firebase environment: err = %v, want ErrNotRoid", err)
+		t.Fatalf("an environment without an issuer: err = %v, want ErrNotRoid", err)
 	}
 }
 

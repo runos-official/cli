@@ -2176,7 +2176,7 @@ func TestExtractLogsDiagnostic(t *testing.T) {
 // the user has already supplied a value via either the positional
 // slot OR the explicit --uid flag; otherwise the flag value clobbers
 // the positional and the I8-F ambiguity guard fires when the two
-// disagree (e.g. positional = docId, auto-filled flag = firebase uid).
+// disagree (e.g. positional = docId, auto-filled flag = person id).
 func TestUidProvided(t *testing.T) {
 	cmd := manifest.Command{
 		Command: "user/permissions",
@@ -2192,8 +2192,8 @@ func TestUidProvided(t *testing.T) {
 		want bool
 	}{
 		{"positional provided", []string{"docId-xyz"}, map[string]any{}, true},
-		{"flag provided", []string{}, map[string]any{"uid": "firebase-abc"}, true},
-		{"both provided", []string{"docId-xyz"}, map[string]any{"uid": "firebase-abc"}, true},
+		{"flag provided", []string{}, map[string]any{"uid": "person-abc"}, true},
+		{"both provided", []string{"docId-xyz"}, map[string]any{"uid": "person-abc"}, true},
 		{"neither provided", []string{}, map[string]any{}, false},
 		{"empty positional", []string{""}, map[string]any{}, false},
 		{"empty flag", []string{}, map[string]any{"uid": ""}, false},

@@ -12,6 +12,8 @@ import (
 // and accepts the other, which is what happens when the refusing command
 // and the sending code answer "is this a PAT?" separately.
 func TestKindReportsEveryCredentialPath(t *testing.T) {
+	const issuer = "https://id.example.com"
+	signIn := &config.RoidSignIn{Issuer: issuer, PersonID: "p_alice"}
 	cases := []struct {
 		name         string
 		envSecret    string
@@ -23,9 +25,9 @@ func TestKindReportsEveryCredentialPath(t *testing.T) {
 			name:      "env secret wins over everything",
 			envSecret: "secret-from-env",
 			cfg: &config.Config{
-				APIKey:       "secret-on-disk",
-				RefreshToken: "refresh",
-				Firebase:     &config.FirebaseConfig{APIKey: "fb"},
+				APIKey:     "secret-on-disk",
+				AuthIssuer: issuer,
+				Roid:       signIn,
 			},
 			want:         CredentialEnvKey,
 			isSecretCred: true,
@@ -33,9 +35,9 @@ func TestKindReportsEveryCredentialPath(t *testing.T) {
 		{
 			name: "a secret stored on disk is still a secret",
 			cfg: &config.Config{
-				APIKey:       "secret-on-disk",
-				RefreshToken: "refresh",
-				Firebase:     &config.FirebaseConfig{APIKey: "fb"},
+				APIKey:     "secret-on-disk",
+				AuthIssuer: issuer,
+				Roid:       signIn,
 			},
 			want:         CredentialStoredKey,
 			isSecretCred: true,
@@ -43,20 +45,20 @@ func TestKindReportsEveryCredentialPath(t *testing.T) {
 		{
 			name: "a whitespace-only stored secret is not a credential",
 			cfg: &config.Config{
-				APIKey:       "   ",
-				RefreshToken: "refresh",
-				Firebase:     &config.FirebaseConfig{APIKey: "fb"},
+				APIKey:     "   ",
+				AuthIssuer: issuer,
+				Roid:       signIn,
 			},
-			want:         CredentialInteractive,
+			want:         CredentialRoid,
 			isSecretCred: false,
 		},
 		{
-			name: "an interactive session is the only non-secret kind",
+			name: "a sign-in is the only non-secret kind",
 			cfg: &config.Config{
-				RefreshToken: "refresh",
-				Firebase:     &config.FirebaseConfig{APIKey: "fb"},
+				AuthIssuer: issuer,
+				Roid:       signIn,
 			},
-			want:         CredentialInteractive,
+			want:         CredentialRoid,
 			isSecretCred: false,
 		},
 		{
@@ -110,7 +112,8 @@ func TestResolveTokenSendsTheCredentialKindNames(t *testing.T) {
 
 	t.Run("stored secret", func(t *testing.T) {
 		t.Setenv(APIKeyEnvVar, "")
-		cfg := &config.Config{APIKey: "  secret-on-disk  ", Firebase: &config.FirebaseConfig{APIKey: "fb"}}
+		cfg := &config.Config{APIKey: "  secret-on-disk  ", AuthIssuer: "https://id.example.com",
+			Roid: &config.RoidSignIn{Issuer: "https://id.example.com", PersonID: "p_alice"}}
 		if kind := Kind(cfg); kind != CredentialStoredKey {
 			t.Fatalf("Kind = %q", kind)
 		}
@@ -119,8 +122,8 @@ func TestResolveTokenSendsTheCredentialKindNames(t *testing.T) {
 			t.Fatalf("ResolveToken: %v", err)
 		}
 		// The load-bearing assertion: a config carrying BOTH a stored
-		// secret and Firebase settings sends the stored secret. If this
-		// ever sent the Firebase token instead, Kind would be reporting a
+		// secret and a sign-in sends the stored secret. If this
+		// ever sent the token of the sign-in instead, Kind would be reporting a
 		// stored secret while the request carried an interactive
 		// credential, and the approve command would refuse a session that
 		// could legitimately decide.

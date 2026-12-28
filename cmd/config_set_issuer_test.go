@@ -53,7 +53,7 @@ func TestConfigSetURLsNeverLeaveTheDefaultEnvironmentsIssuer(t *testing.T) {
 	isolateConfigEnv(t)
 	stubPresetProfile(t)
 	out := configSet(t, "api-url", setDevAPI)
-	for _, want := range []string{"runos config set auth-issuer <issuer-url>", "runos config set auth-issuer firebase", setPresetIssuer} {
+	for _, want := range []string{"runos config set auth-issuer <issuer-url>", setPresetIssuer} {
 		if !strings.Contains(out, want) {
 			t.Fatalf("the notice %q does not say %q", out, want)
 		}
@@ -95,17 +95,20 @@ func TestConfigSetKeepsAnExplicitIssuerInEveryOrder(t *testing.T) {
 	}
 }
 
-func TestConfigSetFirebaseIsAnExplicitChoiceThatURLsKeep(t *testing.T) {
+// The word that chose the old sign-in is not an issuer any more.
+func TestConfigSetRefusesTheWordOfTheOldSignIn(t *testing.T) {
 	isolateConfigEnv(t)
 	stubPresetProfile(t)
-	configSet(t, "auth-issuer", "firebase")
-	out := configSet(t, "api-url", setDevAPI)
-	if strings.Contains(out, "cleared") {
-		t.Fatalf("an explicit firebase choice was reported as a cleared issuer: %q", out)
+	configSet(t, "cid", "cluster1")
+	if err := runConfigSet(&cobra.Command{}, []string{"auth-issuer", "firebase"}); err == nil {
+		t.Fatal("auth-issuer took a value that is no issuer URL")
 	}
-	cfg, _ := config.Load()
-	if cfg.AuthIssuer != "" || !cfg.AuthIssuerExplicit {
-		t.Fatalf("issuer=%q explicit=%v", cfg.AuthIssuer, cfg.AuthIssuerExplicit)
+	cfg, err := config.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.AuthIssuer != setPresetIssuer || cfg.AuthIssuerExplicit {
+		t.Fatalf("issuer=%q explicit=%v, want the preset unchanged", cfg.AuthIssuer, cfg.AuthIssuerExplicit)
 	}
 }
 

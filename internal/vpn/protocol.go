@@ -5,7 +5,7 @@
 // Conductor mints from a fresh interactive sign-in; enforcement is peer removal on the servers.
 //
 // This file is the wire contract between the CLI process (the person's user, holding the
-// Firebase credential) and the daemon (root, holding the device key and the session token). The
+// sign-in) and the daemon (root, holding the device key and the session token). The
 // two never share a file: everything crosses the local socket as one JSON request and one JSON
 // reply.
 package vpn

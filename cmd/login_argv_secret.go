@@ -10,7 +10,7 @@ import (
 )
 
 /*
-A secret on the command line, for `runos login --api-key` and `runos login preauth --token`.
+A secret on the command line, for `runos login --api-key`.
 
 FCR 1573. A value in argv lands in shell history and in the process list. --api-key given with no
 value reads the credential from RUNOS_API_KEY instead. pflag takes the next argument as a value

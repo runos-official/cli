@@ -89,9 +89,8 @@ func newMismatch(c MismatchCase, summary, fix string, pairs ...string) *Environm
 }
 
 const (
-	stopsBefore       = "the sign-in stops before it asks any server for an approval"
-	fixIssuerFirebase = "runos config set auth-issuer firebase"
-	fixIssuerURL      = "runos config set auth-issuer <issuer-url>"
+	stopsBefore  = "the sign-in stops before it asks any server for an approval"
+	fixIssuerURL = "runos config set auth-issuer <issuer-url>"
 )
 
 // effectiveURL is a URL in force and where it comes from. variable is the environment variable
@@ -167,8 +166,7 @@ func checkOverrides(c *Config) *EnvironmentMismatch {
 		return newMismatch(MismatchOverride,
 			fmt.Sprintf("%s points to another environment than the sign-in issuer of this profile; %s.", o.name, stopsBefore),
 			fixOptions("unset "+o.name,
-				fixIssuerURL+"  (the issuer of the environment "+o.name+" names)",
-				fixIssuerFirebase),
+				fixIssuerURL+"  (the issuer of the environment "+o.name+" names)"),
 			o.name, value, o.label+" (stored)", o.stored, "auth-issuer", c.AuthIssuer)
 	}
 	return nil
@@ -180,7 +178,7 @@ func checkIssuerEnvironment(issuer string, api, console effectiveURL) *Environme
 		return nil
 	}
 	pairs := []string{"auth-issuer", issuer}
-	options := []string{fixIssuerURL + "  (the issuer of the environment of the URLs)", fixIssuerFirebase}
+	options := []string{fixIssuerURL + "  (the issuer of the environment of the URLs)"}
 	for _, u := range []effectiveURL{api, console} {
 		if u.value == "" || !isLoopbackURL(u.value) && !(isRemoteHTTPS(u.value) && parentDomain(u.value) != parentDomain(issuer)) {
 			continue
@@ -195,15 +193,6 @@ func checkIssuerEnvironment(issuer string, api, console effectiveURL) *Environme
 		fmt.Sprintf("The sign-in issuer belongs to another environment than the URLs of this profile; %s.", stopsBefore),
 		fixOptions(options...),
 		pairs...)
-}
-
-// CheckAPIAndConsoleAgree is case d alone, for a sign-in that uses the API and the Console and not
-// the issuer: the browser sign-in of `runos account switch` and `runos account add`.
-func CheckAPIAndConsoleAgree(c *Config) *EnvironmentMismatch {
-	if c == nil {
-		return nil
-	}
-	return checkURLsAgree(effectiveURLs(c))
 }
 
 // checkURLsAgree is case d.
@@ -226,7 +215,7 @@ func checkClearedIssuer(c *Config, api, console string) *EnvironmentMismatch {
 	}
 	return newMismatch(MismatchClearedIssuer,
 		fmt.Sprintf("These URLs moved away from the environment whose sign-in issuer this profile held, and no issuer was chosen for them; %s.", stopsBefore),
-		fixOptions(fixIssuerURL+"  (the issuer of the environment of the URLs)", fixIssuerFirebase),
+		fixOptions(fixIssuerURL+"  (the issuer of the environment of the URLs)"),
 		"api-url", api, "console-url", console, "cleared auth-issuer", c.EnvAuthIssuer)
 }
 
@@ -246,8 +235,7 @@ func CheckApprovalOrigin(issuer, consoleURL string, links ...string) *Environmen
 		return newMismatch(MismatchApprovalOrigin,
 			"The identity service returned an approval link that is not on the Console of this profile. The sign-in was stopped before any code was shown or browser opened.",
 			fixOptions(fixIssuerURL+"  (the issuer of the console-url's environment)",
-				consoleFix(),
-				fixIssuerFirebase),
+				consoleFix()),
 			"console-url", consoleURL, "auth-issuer", issuer)
 	}
 	return nil

@@ -32,12 +32,15 @@ func TestEveryRequestCarriesTheCLIVersionInTheUserAgent(t *testing.T) {
 	if _, err := c.Do("GET", "/send", "", nil); err != nil {
 		t.Fatal(err)
 	}
-	// Device auth builds its own request and does not pass through Send.
-	_, _ = c.InitiateDeviceAuth()
-	_, _ = c.PollDeviceAuth("d", "t")
+	// A caller that builds its own request does not pass through Send.
+	resp, err := c.HTTP().Get(srv.URL + "/own")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
 
 	agent := "runos-cli/1.2.3 (" + runtime.GOOS + "/" + runtime.GOARCH + ")"
-	want := []string{"/send=" + agent, "/auth/device/initiate=" + agent, "/auth/device/poll=" + agent}
+	want := []string{"/send=" + agent, "/own=" + agent}
 	if strings.Join(seen, ",") != strings.Join(want, ",") {
 		t.Fatalf("seen %v, want %v", seen, want)
 	}
@@ -102,9 +105,8 @@ func TestAnUpdateRequiredAnswerBecomesATypedError(t *testing.T) {
 	srv := serve426(t, updateRequiredBody)
 	c := NewClient(srv.URL)
 	calls := map[string]func() error{
-		"Send": func() error { _, err := c.Do("GET", "/x", "", nil); return err },
-		"Poll": func() error { _, err := c.PollDeviceAuth("d", "t"); return err },
-		"Init": func() error { _, err := c.InitiateDeviceAuth(); return err },
+		"Send":     func() error { _, err := c.Do("GET", "/x", "", nil); return err },
+		"Accounts": func() error { _, _, err := c.UserAccounts("t"); return err },
 	}
 	for name, call := range calls {
 		t.Run(name, func(t *testing.T) {

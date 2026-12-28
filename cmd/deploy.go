@@ -138,7 +138,7 @@ func runDeploy(cmd *cobra.Command, args []string) (rerr error) {
 		return fmt.Errorf("failed to load config: %w", err)
 	}
 
-	// Get auth token (RUNOS_API_KEY env var, falling back to Firebase ID token).
+	// Get auth token (RUNOS_API_KEY env var, falling back to the sign-in).
 	token, err := auth.ResolveToken(cfg)
 	if err != nil {
 		return fmt.Errorf("authentication required: run 'runos login' or set RUNOS_API_KEY (%w)", err)

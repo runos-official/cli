@@ -35,7 +35,7 @@ func isConductorRefusal(body []byte) bool {
 }
 
 // conductorClient is the daemon's narrow view of Conductor: it holds a device SESSION token, not
-// a Firebase credential, and speaks exactly the three device routes a running tunnel needs. The
+// a sign-in, and speaks exactly the three device routes a running tunnel needs. The
 // CLI does enrolment and the session mint (they need the person's sign-in); the daemon only
 // polls state, sets the connected set, and ends the session.
 

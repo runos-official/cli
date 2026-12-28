@@ -228,9 +228,9 @@ func emptyBodySuccessMessage(command, status string) string {
 
 // getAuthToken resolves the bearer token for outgoing MCP requests via
 // auth.ResolveToken, which applies the RUNOS_API_KEY -> stored PAT ->
-// Firebase priority order. Previously this hard-required cfg.Firebase,
-// so a PAT-only config (api_key, no refresh token) failed every tool;
-// updater.go and jobs/service.go fixed the same Firebase-straggler bug.
+// sign-in priority order. Previously this hard-required a sign-in, so a
+// PAT-only config failed every tool; updater.go and jobs/service.go fixed
+// the same bug.
 func (e *CommandExecutor) getAuthToken(cfg *config.Config) (string, error) {
 	return auth.ResolveToken(cfg)
 }

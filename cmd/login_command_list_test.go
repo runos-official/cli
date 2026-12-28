@@ -71,9 +71,9 @@ func TestANewSignInReadsTheCommandListAgain(t *testing.T) {
 func TestABrowserSignInOfTheAccountCommandsEndsThePause(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
-	stubBrowserSignIn(t)
+	signInWithTheBrowserAtOnce(t)
 	writeConfig(t, conductor.server.URL, "", false)
+	nameIdentityService(t, conductor.server.URL)
 	conductor.signInAccount = "aaaaa"
 	conductor.memberships = []string{"aaaaa"}
 	dir, err := config.Dir()

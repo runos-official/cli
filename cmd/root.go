@@ -132,7 +132,7 @@ var rootCmd = &cobra.Command{
 		}
 
 		// I25-G / I25-J: refuse explicitly-empty PAT-shape env vars before
-		// any auth path falls through to cached Firebase credentials or
+		// any auth path falls through to the saved sign-in or
 		// the on-disk config.json AccountID. Set-but-empty almost always
 		// indicates a CI secret-store expansion typo; surfacing it here
 		// beats unexpected success using the developer's stored token.

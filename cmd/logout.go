@@ -37,7 +37,7 @@ func runLogout(cmd *cobra.Command, args []string) error {
 	}
 
 	// Report an existing logout only when no active account metadata remains.
-	if cfg.RefreshToken == "" && cfg.Firebase == nil && cfg.AccountID == "" && cfg.APIKey == "" && cfg.Roid == nil && !hasActiveAccount {
+	if !cfg.HadRetiredSignIn() && cfg.AccountID == "" && cfg.APIKey == "" && cfg.Roid == nil && !hasActiveAccount {
 		fmt.Println("Already logged out.")
 		return nil
 	}

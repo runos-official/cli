@@ -3,11 +3,14 @@ package cmd
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/desktopcontract"
+	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/runos-official/cli/internal/vpn"
 )
 
@@ -35,13 +38,12 @@ func TestDesktopContractSignInAndStatusSentencesAreFitForADesktopMenu(t *testing
 		"session did not set": "the sign-in did not refresh the session window; try 'runos login' then 'runos vpn up' again",
 	}
 	for name, err := range map[string]error{
-		"auth intercepted":   auth.ErrInterceptedReply,
-		"auth unreachable":   auth.ErrNetworkUnreachable,
-		"auth misconfigured": auth.ErrClientMisconfigured,
-		"auth refused":       auth.ErrCredentialRefused,
+		"auth unreachable": &url.Error{Op: "Post", URL: "https://id.example.com/cli/token", Err: errors.New("i/o timeout")},
+		"auth ended":       fmt.Errorf("%w: %w", auth.ErrNotAuthenticated, roidauth.ErrSessionEnded),
 	} {
-		_, message := classifyAuthError(err)
-		sentences[name] = message
+		status := map[string]any{}
+		applyAuthError(status, err)
+		sentences[name], _ = status["authError"].(string)
 	}
 	for name, text := range sentences {
 		assertPlainErrorText(t, name, text)
@@ -54,20 +56,17 @@ func TestDesktopContractFailedVPNUpSpeaksTheDesktopContract(t *testing.T) {
 	failures := map[string]func(t *testing.T) upResult{
 		"signed out": func(t *testing.T) upResult {
 			conductor := newFakeConductor(t)
-			fakeFirebase(t)
 			writeConfig(t, conductor.server.URL, "aaaaa", false)
 			return runUp(t, newFakeDaemon(t).path)
 		},
 		"fresh sign-in needed, unattended": func(t *testing.T) upResult {
 			conductor := newFakeConductor(t)
 			conductor.mintReplies = []mintReply{signInRequiredOnMint()}
-			fakeFirebase(t)
 			writeConfig(t, conductor.server.URL, "aaaaa", true)
 			return runUp(t, newFakeDaemon(t).path, "--non-interactive")
 		},
 		"service not installed": func(t *testing.T) upResult {
 			conductor := newFakeConductor(t)
-			fakeFirebase(t)
 			writeConfig(t, conductor.server.URL, "aaaaa", true)
 			return runUp(t, shortTestSocket(t))
 		},
@@ -105,7 +104,6 @@ func TestDesktopContractFailedVPNUpSpeaksTheDesktopContract(t *testing.T) {
 // window reads; the contract checks its shape and this checks the reason Desktop branches on.
 func TestDesktopContractSignedOutVPNUpEmitsANotSignedInEvent(t *testing.T) {
 	conductor := newFakeConductor(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", false)
 	result := runUp(t, newFakeDaemon(t).path)
 	var event struct{ Event, Reason, Message string }

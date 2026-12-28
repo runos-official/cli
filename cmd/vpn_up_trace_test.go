@@ -27,7 +27,6 @@ func readUpTrace(t *testing.T) string {
 func TestUpTraceNamesEveryStepOfASuccessfulConnect(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	if result := runUp(t, daemon.path); result.err != nil {
@@ -44,7 +43,7 @@ func TestUpTraceNamesEveryStepOfASuccessfulConnect(t *testing.T) {
 		t.Errorf("a connect that worked recorded a failure:\n%s", trace)
 	}
 	// Nothing credential-shaped, whatever the fakes handed around.
-	for _, leak := range []string{"REFRESH", "token", "Bearer"} {
+	for _, leak := range []string{"rt_fixture", "at_fixture", "token", "Bearer"} {
 		if strings.Contains(trace, leak) {
 			t.Errorf("trace carries %q:\n%s", leak, trace)
 		}
@@ -55,7 +54,6 @@ func TestUpTraceNamesTheEnrolmentThatFailed(t *testing.T) {
 	conductor := newFakeConductor(t)
 	conductor.enrolReplies = []enrolReply{{status: 500, body: `{"message":"enrolment is down"}`}}
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	result := runUp(t, daemon.path)
@@ -74,7 +72,6 @@ func TestUpTraceNamesTheEnrolmentThatFailed(t *testing.T) {
 
 func TestUpTraceNamesAnUnreachableService(t *testing.T) {
 	conductor := newFakeConductor(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	result := runUp(t, filepath.Join(t.TempDir(), "absent.sock"))
@@ -91,7 +88,6 @@ func TestUpTraceRecordsTheSignInRequest(t *testing.T) {
 	conductor := newFakeConductor(t)
 	conductor.mintReplies = []mintReply{signInRequiredOnMint(), {status: 200, body: `{"token":"T","expiresAt":"2099-01-01T00:00:00Z"}`}}
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	_ = runUp(t, daemon.path)

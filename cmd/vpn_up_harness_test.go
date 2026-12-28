@@ -12,8 +12,10 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/runos-official/cli/internal/auth"
+	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/vpn"
 
 	"github.com/spf13/cobra"
@@ -30,12 +32,11 @@ tunnel every time. The operator said it plainly: it is hard to test the edge cas
 
 So all three things `vpn up` talks to are faked, and the command itself is real:
 
-  - CONDUCTOR, as an httptest server. Enrolment, the session mint and the browser device-code
-    endpoints, each scriptable per test.
+  - CONDUCTOR, as an httptest server. Enrolment and the session mint, each scriptable per test. The
+    same server is the IDENTITY SERVICE: the device sign-in, the token refresh and the logout.
   - THE DAEMON, as a unix socket speaking the same one-JSON-line-each-way protocol as the real one
     (internal/vpn/socket.go). The real daemon needs root because `up` opens a tun; this one records
     what it was asked for, which is the part these tests are about.
-  - GOOGLE, as an httptest server, through auth.SetEndpointsForTest.
 
 Every call each fake receives is recorded IN ORDER, because the ordering is the defect. An assertion
 that the right requests happened in the wrong order would have passed on the broken code.
@@ -67,8 +68,11 @@ type fakeConductor struct {
 	mintReplies  []mintReply
 
 	// The account the browser device-code flow signs in AS. A test changes this to make the
-	// confirmation come back on a different account, which is the FCR155 shape.
+	// confirmation come back on a different account, which is the FCR155 shape: the same person,
+	// who is not a member of the first account any more.
 	signInAccount string
+	// signInPerson is the person who approves in the browser.
+	signInPerson string
 
 	// memberships is what GET /user/accounts answers: the accounts the signed-in login is a member
 	// of. Nil answers with signInAccount alone, which is a login with one account.
@@ -88,7 +92,7 @@ type fakeConductor struct {
 
 func newFakeConductor(t *testing.T) *fakeConductor {
 	t.Helper()
-	c := &fakeConductor{signInAccount: "aaaaa"}
+	c := &fakeConductor{signInAccount: "aaaaa", signInPerson: fakePerson}
 	mux := http.NewServeMux()
 
 	// POST /:aid/vpn/devices  -- enrolment, account-scoped.
@@ -134,21 +138,33 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 		respondJSON(w, http.StatusOK, `{"accounts":[`+strings.Join(rows, ",")+`]`+omittedField+`}`)
 	})
 
-	mux.HandleFunc("/auth/device/initiate", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/device/authorize", func(w http.ResponseWriter, _ *http.Request) {
 		c.record("device-auth initiate")
-		respondJSON(w, http.StatusOK, `{"deviceId":"DEV123","token":"tok","expiresAt":"2030-01-01T00:00:00Z"}`)
+		// The session of this sign-in is open now, so this opens no second credential file.
+		if err := pollAtOnce(c.server.URL, c.server.URL); err != nil {
+			t.Error(err)
+		}
+		respondJSON(w, http.StatusOK, fmt.Sprintf(
+			`{"device_code":"synthetic-device","user_code":"DEV123","verification_uri":%q,"expires_in":600}`,
+			c.server.URL+"/approve",
+		))
 	})
-	mux.HandleFunc("/auth/device/poll", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/device/token", func(w http.ResponseWriter, _ *http.Request) {
 		c.mu.Lock()
 		account := c.signInAccount
 		c.mu.Unlock()
 		c.record("device-auth poll -> " + account)
-		respondJSON(w, http.StatusOK, fmt.Sprintf(
-			`{"success":true,"customToken":"custom","accountId":%q,`+
-				`"firebase":{"apiKey":"KEY","authDomain":"example.invalid","projectId":"proj"}}`,
-			account,
-		))
+		respondJSON(w, http.StatusOK, fakeTokens)
 	})
+	mux.HandleFunc("/v1/me", func(w http.ResponseWriter, _ *http.Request) {
+		c.mu.Lock()
+		person := c.signInPerson
+		c.mu.Unlock()
+		respondJSON(w, http.StatusOK, fmt.Sprintf(`{"person_id":%q}`, person))
+	})
+	for _, path := range []string{"/cli/token", "/cli/logout"} {
+		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { serveFakeIdentity(w, r) })
+	}
 
 	c.server = httptest.NewServer(mux)
 	t.Cleanup(c.server.Close)
@@ -370,23 +386,58 @@ func (d *fakeDaemon) ups() []string {
 }
 
 // ---------------------------------------------------------------------------
-// The fake Google, and the on-disk config
+// The fake identity service, and the on-disk config
 // ---------------------------------------------------------------------------
 
-// fakeFirebase answers a token refresh and a custom-token exchange. `refuse` makes every refresh
-// fail, which is how a test reaches the signed-out path without deleting the credentials.
-func fakeFirebase(t *testing.T) {
+const (
+	fakePerson = "p_fixture"
+	fakeTokens = `{"access_token":"at_fixture","refresh_token":"rt_fixture","expires_in":600}`
+)
+
+// serveFakeIdentity answers what a saved sign-in asks the identity service: a fresh token, and the
+// end of the sign-in. It reports false for any other path, and then has answered nothing.
+func serveFakeIdentity(w http.ResponseWriter, r *http.Request) bool {
+	switch r.URL.Path {
+	case "/cli/token":
+		respondJSON(w, http.StatusOK, fakeTokens)
+	case "/cli/logout":
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		return false
+	}
+	return true
+}
+
+// withFakeIdentity puts the fake identity service in front of an API server that has none.
+func withFakeIdentity(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !serveFakeIdentity(w, r) {
+			next.ServeHTTP(w, r)
+		}
+	})
+}
+
+// signInWithoutWaiting lets a sign-in at issuer poll for the approval at once. A real one waits a
+// few seconds before each question.
+func signInWithoutWaiting(t *testing.T, issuer, apiURL string) {
 	t.Helper()
-	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		respondJSON(w, http.StatusOK,
-			`{"id_token":"ID","idToken":"ID","refresh_token":"REFRESH","refreshToken":"REFRESH","expires_in":"3600","expiresIn":"3600"}`)
-	}))
-	t.Cleanup(server.Close)
-	auth.SetEndpointsForTest(t, server.URL+"/signin", server.URL+"/token")
+	if err := pollAtOnce(issuer, apiURL); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func pollAtOnce(issuer, apiURL string) error {
+	session, err := auth.RoidSession(&config.Config{AuthIssuer: issuer, ConductorURL: apiURL})
+	if err != nil {
+		return err
+	}
+	session.Client.Sleep = func(time.Duration) {}
+	return nil
 }
 
 // writeConfig puts a config on disk under a temp HOME. config.Load reads $HOME, so this is what
-// makes the whole command run against the fakes without a seam of its own.
+// makes the whole command run against the fakes without a seam of its own. signedIn adds a saved
+// sign-in of fakePerson, for which the server at apiURL is the identity service too.
 func writeConfig(t *testing.T, apiURL, accountID string, signedIn bool) {
 	t.Helper()
 	home := t.TempDir()
@@ -402,11 +453,50 @@ func writeConfig(t *testing.T, apiURL, accountID string, signedIn bool) {
 		"account_id":    accountID,
 	}
 	if signedIn {
-		cfg["refresh_token"] = "REFRESH"
-		cfg["firebase"] = map[string]string{"api_key": "KEY", "auth_domain": "example.invalid", "project_id": "proj"}
+		cfg["auth_issuer"] = apiURL
+		cfg["roid"] = map[string]string{"issuer": apiURL, "person_id": fakePerson, "signed_in_at": "2026-01-01T00:00:00Z"}
 	}
 	data, _ := json.MarshalIndent(cfg, "", "  ")
 	if err := os.WriteFile(filepath.Join(home, ".runos", "config.json"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if signedIn {
+		t.Setenv(auth.PassphraseEnvVar, "synthetic passphrase")
+		storeRoidTestPair(t, apiURL, fakePerson, "rt_fixture")
+	}
+}
+
+// nameIdentityService gives a signed-out config the server at issuer as its identity service, so a
+// test can run the whole browser sign-in against it.
+func nameIdentityService(t *testing.T, issuer string) {
+	t.Helper()
+	changeConfig(t, func(cfg map[string]any) { cfg["auth_issuer"] = issuer })
+	t.Setenv(auth.PassphraseEnvVar, "synthetic passphrase")
+	prepareRoidStore(t)
+	stubIssuerCheck(t, nil)
+	signInWithoutWaiting(t, issuer, issuer)
+}
+
+// moveSignInTo makes the server at issuer the identity service of a signed-in config. The API server
+// stays what it was.
+func moveSignInTo(t *testing.T, issuer string) {
+	t.Helper()
+	changeConfig(t, func(cfg map[string]any) {
+		cfg["auth_issuer"] = issuer
+		cfg["roid"] = map[string]string{"issuer": issuer, "person_id": fakePerson}
+	})
+	storeRoidTestPair(t, issuer, fakePerson, "rt_fixture")
+}
+
+func changeConfig(t *testing.T, change func(cfg map[string]any)) {
+	t.Helper()
+	cfg := readConfig(t)
+	change(cfg)
+	data, err := json.MarshalIndent(cfg, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(os.Getenv("HOME"), ".runos", "config.json"), data, 0o600); err != nil {
 		t.Fatal(err)
 	}
 }

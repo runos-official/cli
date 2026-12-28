@@ -11,7 +11,6 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/desktopcontract"
 	"github.com/runos-official/cli/internal/vpn"
 
@@ -76,23 +75,23 @@ func TestDesktopContractStatusJSONMatchesTheDesktopContract(t *testing.T) {
 			writeConfig(t, profileConductor(t, http.StatusOK, `{}`, "").URL, "aaaaa", false)
 		}, vpn.Status{}},
 		{"signed in with profile, expiry and a VPN on another account", func(t *testing.T) {
-			fakeFirebase(t)
 			writeConfig(t, profileConductor(t, http.StatusOK,
 				`{"companyName":"Example Co","website":"https://example.test"}`, "2030-01-01T00:00:00Z").URL, "aaaaa", true)
 		}, vpn.Status{Running: true, AccountID: "bbbbb"}},
 		{"session aged out", func(t *testing.T) {
-			fakeFirebase(t)
 			writeConfig(t, profileConductor(t, http.StatusUnauthorized, expired, "").URL, "aaaaa", true)
 		}, vpn.Status{}},
 		{"token refused", func(t *testing.T) {
-			fakeFirebase(t)
 			writeConfig(t, profileConductor(t, http.StatusUnauthorized, `{"error":"Invalid token"}`, "").URL, "aaaaa", true)
 		}, vpn.Status{}},
 		{"sign-in service unreachable", func(t *testing.T) {
 			dead := httptest.NewServer(http.NotFoundHandler())
 			dead.Close()
-			auth.SetEndpointsForTest(t, dead.URL, dead.URL)
 			writeConfig(t, profileConductor(t, http.StatusOK, `{}`, "").URL, "aaaaa", true)
+			moveSignInTo(t, dead.URL)
+		}, vpn.Status{}},
+		{"signed in with a version that kept the old sign-in", func(t *testing.T) {
+			writeRetiredProfile(t, profileConductor(t, http.StatusOK, `{}`, "").URL, "")
 		}, vpn.Status{}},
 		// Finding 1098: no case reached the authEnvKey/authStoredKey branch, so
 		// the undeclared credentialType key never hit desktopcontract.Check and

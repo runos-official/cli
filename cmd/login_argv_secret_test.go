@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"bytes"
-	"net/http"
 	"strings"
 	"testing"
 
@@ -10,8 +9,8 @@ import (
 )
 
 /*
-FCR 1573. `runos login --api-key <credential>` and `runos login preauth --token <token>` put a
-secret in argv, where shell history and the process list record it. A bare --api-key reads the
+FCR 1573. `runos login --api-key <credential>` puts a secret in argv, where shell history and the
+process list record it. A bare --api-key reads the
 credential from RUNOS_API_KEY. A value in argv still works, so no script breaks, and the CLI warns.
 */
 func TestResolveLoginAPIKey(t *testing.T) {
@@ -118,23 +117,5 @@ func TestRootRoutesTheSpaceFormToLogin(t *testing.T) {
 	c, _, err := rootCmd.Find([]string{"login", "--api-key", "pat-in-argv", "--account-id", "acct1"})
 	if err != nil || c != loginCmd {
 		t.Fatalf("Find = %v, %v; want loginCmd", c, err)
-	}
-}
-
-// The preauth token has no other source yet, so the command warns where the token went.
-func TestPreauthWarnsThatTheTokenIsInArgv(t *testing.T) {
-	conductor := profileConductor(t, http.StatusOK, `{"success":false,"error":"expired","message":"no"}`, "")
-	writeConfig(t, conductor.URL, "aaaaa", false)
-
-	command := &cobra.Command{Use: "preauth", RunE: runPreauth, SilenceUsage: true, SilenceErrors: true}
-	command.Flags().String("token", "", "")
-	command.Flags().String("device-id", "", "")
-	stderr := &bytes.Buffer{}
-	command.SetErr(stderr)
-	command.SetArgs([]string{"--token", "device-token", "--device-id", "dev1"})
-	_ = command.Execute()
-
-	if !strings.Contains(stderr.String(), "command line") {
-		t.Errorf("preauth must warn that --token is in argv, got %q", stderr)
 	}
 }

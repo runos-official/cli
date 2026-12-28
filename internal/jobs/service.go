@@ -61,11 +61,11 @@ func newServiceIf(allow func(*config.Config) error) (*Service, error) {
 
 // getAuthToken returns the bearer token for job-status calls. Delegates
 // to auth.ResolveToken so the contract matches every other API-touching
-// surface in the CLI: RUNOS_API_KEY wins when set (CI/headless), Firebase
-// refresh-token exchange otherwise (interactive `runos login`).
+// surface in the CLI: RUNOS_API_KEY wins when set (CI/headless), the
+// sign-in of `runos login` otherwise.
 //
 // V11 fix (VCS_DEPLOY_TEST_NOTES.md): pre-fix, this function hard-
-// required cfg.Firebase, so `runos deploy --follow` and `runos follow`
+// required a sign-in, so `runos deploy --follow` and `runos follow`
 // failed in CI with "authentication required: run 'runos login'" even
 // though RUNOS_API_KEY was set and the deploy POST itself succeeded.
 // Conductor already accepts API keys on the job-progress endpoints; the

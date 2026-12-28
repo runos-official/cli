@@ -12,7 +12,7 @@ import (
 )
 
 // The CLI half of the RunOS VPN's conductor calls: enrolment and the session mint. Both need the
-// PERSON's interactive Firebase token (the daemon holds only a device session token), so they
+// PERSON's sign-in (the daemon holds only a device session token), so they
 // live here in the CLI process, not in the root daemon. The daemon does state polling and PUT
 // clusters with its session token; see internal/vpn/conductor.go.
 
@@ -31,7 +31,7 @@ var errKeyRevoked = errors.New("this machine's VPN key was revoked")
 enrolDevice enrols this machine's public key, idempotent on the key.
 
 The middle return is "sign in first, then try again", the same signal mintSession gives. It exists
-because conductor now expires a Firebase sign-in, and this is the FIRST call `vpn up` makes: a
+because conductor now expires a sign-in, and this is the FIRST call `vpn up` makes: a
 refusal here used to end the command, which meant the session expiring broke the very command that
 fixes it. The remedy for an aged-out session is a sign-in, and `up` already knows how to do one.
 */
@@ -68,9 +68,9 @@ type mintedSession struct {
 	ExpiresAt time.Time `json:"expiresAt"`
 }
 
-// mintSession mints a 24-hour session for a device. Conductor requires the caller's Firebase
-// auth_time to be within 5 minutes; signInRequired reports the refusal so `up` can re-sign-in
-// and retry, rather than the caller decoding auth_time itself.
+// mintSession mints a 24-hour session for a device. Conductor requires the caller's
+// sign-in to be at most 5 minutes old; signInRequired reports the refusal so `up` can re-sign-in
+// and retry, rather than the caller working out the age itself.
 func mintSession(cfg *config.Config, token, deviceID string) (*mintedSession, bool, error) {
 	client := api.NewClient(cfg.GetAPIURL())
 	path := "/" + url.PathEscape(cfg.GetAccountID()) + "/vpn/devices/" + url.PathEscape(deviceID) + "/session"

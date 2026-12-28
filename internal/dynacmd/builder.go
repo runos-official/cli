@@ -402,9 +402,9 @@ func (b *Builder) buildLeafCommand(name string, cmdDef manifest.Command) *cobra.
 								continue
 							}
 							// `user/permissions` defaults the `uid`
-							// positional to the caller's own Firebase
-							// uid when omitted (executor injects from
-							// the JWT). Skip the missing-required check
+							// positional to the caller's own person
+							// id when omitted (the executor fills it
+							// in). Skip the missing-required check
 							// so the executor's injection can fire.
 							// Regression target: I12-D.
 							if cmdDef.Command == "user/permissions" && field.Name == "uid" {

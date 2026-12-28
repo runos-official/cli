@@ -165,7 +165,7 @@ func TestOKCoversTheWhole2xxRange(t *testing.T) {
 }
 
 /*
-Conductor bounded a Firebase sign-in on 2026-08-25: a session now expires on the same clock the VPN
+Conductor bounded a sign-in on 2026-08-25: a session now expires on the same clock the VPN
 session uses (auth_time), and says so with a 401 carrying code auth.session_expired plus a header
 naming when. A caller branches on the CODE, never on the sentence, which is written for a person
 and is expected to be reworded.

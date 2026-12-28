@@ -386,7 +386,7 @@ func TestTheSessionLineNamesTheStepThatCanActuallyWork(t *testing.T) {
 		t.Errorf("the sign-in must come first, got %q", got)
 	}
 	// Signed in with no session is the ordinary "not connected yet" state, and `up` is right there.
-	if got := sessionNextStep(auth.CredentialInteractive); !strings.Contains(got, "runos vpn up") {
+	if got := sessionNextStep(auth.CredentialRoid); !strings.Contains(got, "runos vpn up") {
 		t.Errorf("a signed-in person is one command from a tunnel, got %q", got)
 	}
 

@@ -104,7 +104,6 @@ story: neither carries accountsOmitted, and neither prints the new sentence.
 func TestAccountListReportsAccountsOmittedForATypedCredential(t *testing.T) {
 	t.Run("typed credential: accounts omitted", func(t *testing.T) {
 		conductor := newFakeConductor(t)
-		fakeFirebase(t)
 		conductor.membershipsOmitted = "typed_credential"
 		cfg := membershipTestConfig(t, conductor.server.URL)
 		cfg.ApplyAPIKeyLogin("kkkkk", "pat-k", "2026-01-01T00:00:00Z")
@@ -142,7 +141,6 @@ func TestAccountListReportsAccountsOmittedForATypedCredential(t *testing.T) {
 
 	t.Run("legacy key: unchanged", func(t *testing.T) {
 		conductor := newFakeConductor(t)
-		fakeFirebase(t)
 		conductor.memberships = []string{"kkkkk"}
 		cfg := membershipTestConfig(t, conductor.server.URL)
 		cfg.ApplyAPIKeyLogin("kkkkk", "pat-k", "2026-01-01T00:00:00Z")
@@ -176,13 +174,8 @@ func TestAccountListReportsAccountsOmittedForATypedCredential(t *testing.T) {
 
 	t.Run("human session: unchanged", func(t *testing.T) {
 		conductor := newFakeConductor(t)
-		fakeFirebase(t)
 		conductor.memberships = []string{"aaaaa"}
-		cfg := membershipTestConfig(t, conductor.server.URL)
-		cfg.ApplySessionLogin("aaaaa", &config.FirebaseConfig{APIKey: "KEY"}, "REFRESH", "2026-01-01T00:00:00Z")
-		if err := cfg.Save(); err != nil {
-			t.Fatal(err)
-		}
+		writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 		jsonCommand := switchTestCommand()
 		_ = jsonCommand.Flags().Set("json", "true")
@@ -211,8 +204,8 @@ func TestAccountListReportsAccountsOmittedForATypedCredential(t *testing.T) {
 
 /*
 A login that left an account, from this CLI or from the console, kept seeing it in `account list`,
-and switching to it was refused. When the signed-in login's membership list is read, it speaks for
-the accounts that login's session opens.
+and switching to it was refused. When the signed-in person's membership list is read, it decides which
+accounts stay. An account with its own API key stays too, because the key opens it.
 */
 func TestAccountListDropsAnAccountTheSignedInLoginLeft(t *testing.T) {
 	cases := []struct {
@@ -221,24 +214,26 @@ func TestAccountListDropsAnAccountTheSignedInLoginLeft(t *testing.T) {
 		omitted          string
 		want             []string
 	}{
-		{"a read list drops the left account", 0, "", []string{"aaaaa", "kkkkk", "ppppp"}},
-		{"an unreadable list drops nothing", http.StatusInternalServerError, "", []string{"aaaaa", "bbbbb", "kkkkk", "nnnnn", "ppppp"}},
-		{"an omitted list drops nothing (FCR 2753)", 0, "typed_credential", []string{"aaaaa", "bbbbb", "kkkkk", "nnnnn", "ppppp"}},
+		{"a read list drops the left account", 0, "", []string{"aaaaa", "kkkkk"}},
+		{"an unreadable list drops nothing", http.StatusInternalServerError, "", []string{"aaaaa", "bbbbb", "kkkkk"}},
+		{"an omitted list drops nothing (FCR 2753)", 0, "typed_credential", []string{"aaaaa", "bbbbb", "kkkkk"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			conductor := newFakeConductor(t)
-			fakeFirebase(t)
 			conductor.memberships = []string{"aaaaa"}
 			conductor.membershipStatus = tc.membershipStatus
 			conductor.membershipsOmitted = tc.omitted
-			cfg := membershipTestConfig(t, conductor.server.URL)
-			firebase := &config.FirebaseConfig{APIKey: "KEY"}
-			cfg.RememberAccount("nnnnn", "2026-01-01T00:00:00Z")
-			cfg.ApplySessionLogin("ppppp", firebase, "OTHER-LOGIN", "2026-01-02T00:00:00Z")
-			cfg.ApplyAPIKeyLogin("kkkkk", "pat-k", "2026-01-03T00:00:00Z")
-			cfg.ApplySessionLogin("aaaaa", firebase, "REFRESH", "2026-01-04T00:00:00Z")
-			cfg.ShareSessionWithAccounts([]string{"bbbbb"}, firebase, "REFRESH", "2026-01-04T00:00:00Z")
+			writeConfig(t, conductor.server.URL, "aaaaa", true)
+			cfg, err := config.Load()
+			if err != nil {
+				t.Fatal(err)
+			}
+			cfg.KnownAccounts = []config.KnownAccount{
+				{AccountID: "aaaaa", AddedAt: "2026-01-01T00:00:00Z", Active: true},
+				{AccountID: "bbbbb", AddedAt: "2026-01-02T00:00:00Z"},
+				{AccountID: "kkkkk", AddedAt: "2026-01-03T00:00:00Z", APIKey: "pat-k"},
+			}
 			if err := cfg.Save(); err != nil {
 				t.Fatal(err)
 			}

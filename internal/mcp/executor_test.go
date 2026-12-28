@@ -29,16 +29,15 @@ func TestDecodeJSONPreservingNumbers(t *testing.T) {
 }
 
 // Bug 86 regression: the MCP executor's getAuthToken must accept a
-// stored PAT (cfg.APIKey) and RUNOS_API_KEY, not hard-require Firebase.
+// stored PAT (cfg.APIKey) and RUNOS_API_KEY, not hard-require a sign-in.
 // Pre-fix it returned "not authenticated" for any PAT-only config, so
 // every MCP tool failed for a PAT user even though the same PAT worked
 // for ordinary CLI commands. We assert only the PAT and no-credential
-// paths here; the Firebase path round-trips to Google and isn't unit
-// testable without a live token exchange.
+// paths here.
 func TestGetAuthTokenPAT(t *testing.T) {
 	e := NewCommandExecutor(nil, "https://example.test")
 
-	t.Run("stored PAT, no firebase", func(t *testing.T) {
+	t.Run("stored PAT, no sign-in", func(t *testing.T) {
 		t.Setenv(auth.APIKeyEnvVar, "")
 		cfg := &config.Config{APIKey: "stored-pat-abc"}
 		got, err := e.getAuthToken(cfg)

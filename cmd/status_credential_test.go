@@ -9,14 +9,13 @@ import (
 )
 
 // Bug 87 regression: `runos status` must treat a stored secret
-// credential or RUNOS_API_KEY as authenticated, not only the Firebase
-// fields. Pre-fix the auth check was gated on `cfg.RefreshToken != ""
-// && cfg.Firebase != nil`, so a secret-only config printed "Not logged
-// in" while every authenticated command worked. resolveAuthMethod
-// mirrors auth.ResolveToken's RUNOS_API_KEY -> stored secret -> Firebase
+// credential or RUNOS_API_KEY as authenticated, not only a browser
+// sign-in. Pre-fix a secret-only config printed "Not logged in" while
+// every authenticated command worked. resolveAuthMethod mirrors
+// auth.ResolveToken's RUNOS_API_KEY -> stored secret -> sign-in
 // priority.
 func TestResolveAuthMethod(t *testing.T) {
-	firebase := &config.FirebaseConfig{APIKey: "fb-key"}
+	signIn := config.RoidSignIn{Issuer: "https://id.example.test", PersonID: "p_alice"}
 	tests := []struct {
 		name      string
 		cfg       *config.Config
@@ -25,24 +24,18 @@ func TestResolveAuthMethod(t *testing.T) {
 	}{
 		{
 			name:      "RUNOS_API_KEY wins over everything",
-			cfg:       &config.Config{APIKey: "stored", RefreshToken: "r", Firebase: firebase},
+			cfg:       &config.Config{APIKey: "stored", AuthIssuer: signIn.Issuer, Roid: &signIn},
 			apiKeyEnv: "env-secret",
 			want:      authEnvKey,
 		},
 		{
-			name: "stored secret, no firebase (the bug repro)",
+			name: "stored secret, no sign-in (the bug repro)",
 			cfg:  &config.Config{APIKey: "stored-secret"},
 			want: authStoredKey,
 		},
 		{
-			name: "stored secret wins over firebase fields",
-			cfg:  &config.Config{APIKey: "stored-secret", RefreshToken: "r", Firebase: firebase},
-			want: authStoredKey,
-		},
-		{
-			name: "roid sign-in when no secret present, and it wins over firebase fields",
-			cfg: &config.Config{AuthIssuer: "https://id.example.test", Roid: &config.RoidSignIn{Issuer: "https://id.example.test", PersonID: "p_alice"},
-				RefreshToken: "r", Firebase: firebase},
+			name: "a sign-in when no secret is present",
+			cfg:  &config.Config{AuthIssuer: signIn.Issuer, Roid: &signIn},
 			want: authRoid,
 		},
 		{
@@ -52,19 +45,8 @@ func TestResolveAuthMethod(t *testing.T) {
 		},
 		{
 			name: "stored secret wins over a roid sign-in",
-			cfg: &config.Config{APIKey: "stored-secret", AuthIssuer: "https://id.example.test",
-				Roid: &config.RoidSignIn{Issuer: "https://id.example.test", PersonID: "p_alice"}},
+			cfg:  &config.Config{APIKey: "stored-secret", AuthIssuer: signIn.Issuer, Roid: &signIn},
 			want: authStoredKey,
-		},
-		{
-			name: "firebase session when no secret present",
-			cfg:  &config.Config{RefreshToken: "r", Firebase: firebase},
-			want: authFirebase,
-		},
-		{
-			name: "refresh token without firebase block is not authenticated",
-			cfg:  &config.Config{RefreshToken: "r"},
-			want: authNone,
 		},
 		{
 			name: "empty config is not authenticated",
@@ -79,8 +61,8 @@ func TestResolveAuthMethod(t *testing.T) {
 		},
 		{
 			name: "whitespace-only stored secret is ignored",
-			cfg:  &config.Config{APIKey: "   ", RefreshToken: "r", Firebase: firebase},
-			want: authFirebase,
+			cfg:  &config.Config{APIKey: "   ", AuthIssuer: signIn.Issuer, Roid: &signIn},
+			want: authRoid,
 		},
 		{
 			name: "nil config is not authenticated",
@@ -107,7 +89,7 @@ func TestStatusCredentialType(t *testing.T) {
 			t.Errorf("statusCredentialType(%q) = %q, want %q", method, got, auth.CredentialTypeUnknown)
 		}
 	}
-	for _, method := range []authMethod{authRoid, authFirebase, authNone} {
+	for _, method := range []authMethod{authRoid, authNone} {
 		if got := statusCredentialType(method); got != "" {
 			t.Errorf("statusCredentialType(%q) = %q, want empty", method, got)
 		}
@@ -118,7 +100,7 @@ func TestStatusCredentialType(t *testing.T) {
 // "PAT": an Account API Key reaches this exact code path (same source,
 // unverified type) and a PAT-specific hint would mislabel it.
 func TestAuthMethodLabelNeverClaimsPAT(t *testing.T) {
-	for _, v := range []any{string(authEnvKey), string(authStoredKey), string(authFirebase), nil, "legacy"} {
+	for _, v := range []any{string(authEnvKey), string(authStoredKey), string(authRoid), nil, "legacy"} {
 		if got := authMethodLabel(v); strings.Contains(got, "PAT") {
 			t.Errorf("authMethodLabel(%v) = %q, must not say PAT", v, got)
 		}

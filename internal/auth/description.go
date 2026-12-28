@@ -107,7 +107,7 @@ func (d Description) Label() string {
 		switch d.Source {
 		case CredentialEnvKey, CredentialStoredKey:
 			return "API credential"
-		case CredentialRoid, CredentialInteractive:
+		case CredentialRoid:
 			return "signed-in session"
 		default:
 			return "credential"

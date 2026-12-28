@@ -28,7 +28,7 @@ func TestConfigSetWaitsForSignInPublicationAcrossProcesses(t *testing.T) {
 		"cid":         func(string) string { return "nextcluster" },
 		"console-url": func(string) string { return "https://console.example.com" },
 		"api-url":     func(issuer string) string { return issuer + "/api" },
-		"auth-issuer": func(string) string { return "firebase" },
+		"auth-issuer": func(string) string { return "https://id.other.example.com" },
 	}
 	if !slices.Equal(slices.Sorted(maps.Keys(settings)), slices.Sorted(slices.Values(configSettableKeys))) {
 		t.Fatal("every accepted setter needs a publication regression")
@@ -159,12 +159,9 @@ func testConfigSetDuringPublication(t *testing.T, key string, setting func(strin
 		t.Fatal(err)
 	}
 	savedSetting := map[string]string{"cid": got.DefaultClusterID, "console-url": got.ConsoleURL, "api-url": got.ConductorURL, "auth-issuer": got.AuthIssuer}
-	if key == "auth-issuer" {
-		if value == "firebase" {
-			value = ""
-		} else {
-			value = issuer.URL
-		}
+	movedIssuer := key == "auth-issuer" && value != issuer.URL+"/"
+	if key == "auth-issuer" && !movedIssuer {
+		value = issuer.URL
 	}
 	if savedSetting[key] != value {
 		t.Errorf("setting %s = %q, want %q", key, savedSetting[key], value)
@@ -175,9 +172,9 @@ func testConfigSetDuringPublication(t *testing.T, key string, setting func(strin
 	if key == "api-url" && got.GetEnv() != config.EnvCustom {
 		t.Error("the API URL change kept the previous environment label")
 	}
-	if key == "auth-issuer" && value == "" {
+	if movedIssuer {
 		if got.HasRoidSignIn() {
-			t.Fatal("switching to Firebase left Roid as the active sign-in")
+			t.Fatal("the sign-in of the previous issuer is still the active one")
 		}
 		return
 	}

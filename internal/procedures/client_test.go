@@ -64,7 +64,7 @@ func TestRefuseStoredSecretRemedyMatchesTheSource(t *testing.T) {
 // refused. A refusal that fired on everything would pass the test above
 // and make the whole surface unusable.
 func TestRefuseStoredSecretAllowsAnInteractiveSession(t *testing.T) {
-	client := &Client{kind: auth.CredentialInteractive}
+	client := &Client{kind: auth.CredentialRoid}
 	if err := client.RefuseStoredSecret("release a Procedure kill switch"); err != nil {
 		t.Fatalf("an interactive session was refused: %v", err)
 	}

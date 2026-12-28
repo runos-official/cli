@@ -13,6 +13,7 @@ import (
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/manifest"
+	"github.com/runos-official/cli/internal/signinfixture"
 	"github.com/spf13/cobra"
 )
 
@@ -94,14 +95,20 @@ func patConfig(apiURL string) *config.Config {
 	}
 }
 
-// interactiveConfig is a config whose credential needs a token refresh,
-// which is the path that carries its own ten second client.
-func interactiveConfig(apiURL string) *config.Config {
+// signedInConfig is a config whose credential needs a fresh token from the
+// identity service at issuer, which is the path that carries its own ten
+// second client.
+func signedInConfig(t *testing.T, apiURL, issuer string) *config.Config {
+	t.Helper()
+	const person = "p_fixture"
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv(auth.PassphraseEnvVar, "synthetic passphrase")
+	signinfixture.StorePair(t, issuer, person, "rt_fixture")
 	return &config.Config{
 		AccountID:        testAccountID,
 		DefaultClusterID: testClusterID,
-		RefreshToken:     "refresh-token-placeholder",
-		Firebase:         &config.FirebaseConfig{APIKey: "firebase-key-placeholder"},
+		AuthIssuer:       issuer,
+		Roid:             &config.RoidSignIn{Issuer: issuer, PersonID: person},
 		ConductorURL:     apiURL,
 	}
 }
@@ -279,12 +286,11 @@ func TestDestructiveSummary_NodeNameFallbacks(t *testing.T) {
 	t.Run("the token does not resolve", func(t *testing.T) {
 		token := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprint(w, `{"error":{"message":"TOKEN_EXPIRED"}}`)
+			fmt.Fprint(w, `{"error":"invalid_grant"}`)
 		}))
 		t.Cleanup(token.Close)
-		auth.SetEndpointsForTest(t, token.URL, token.URL)
 		srv := stubNodeRead(t, http.StatusOK, `{"name":"node-alpha"}`)
-		useNodeNameConfig(t, interactiveConfig(localhostURL(srv.URL)))
+		useNodeNameConfig(t, signedInConfig(t, localhostURL(srv.URL), token.URL))
 
 		var got string
 		stderr := captureStderr(t, func() {
@@ -293,8 +299,9 @@ func TestDestructiveSummary_NodeNameFallbacks(t *testing.T) {
 		if want := "nid=node-1"; got != want {
 			t.Errorf("target = %q, want %q", got, want)
 		}
-		if stderr != "" {
-			t.Errorf("stderr = %q, want nothing", stderr)
+		// A test has no OS credential store, and the store says so in one line of its own.
+		if rest, own := strings.CutPrefix(stderr, "WARNING: no OS credential store found."); !own || strings.Count(rest, "\n") != 1 {
+			t.Errorf("stderr = %q, want only the line of the credential store", stderr)
 		}
 	})
 
@@ -399,12 +406,11 @@ func TestDestructiveSummary_NodeNameDeadline(t *testing.T) {
 		token := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			<-release
 			w.WriteHeader(http.StatusBadRequest)
-			fmt.Fprint(w, `{"error":{"message":"TOKEN_EXPIRED"}}`)
+			fmt.Fprint(w, `{"error":"invalid_grant"}`)
 		}))
 		t.Cleanup(token.Close)
-		auth.SetEndpointsForTest(t, token.URL, token.URL)
 		node := stubNodeRead(t, http.StatusOK, `{"name":"node-alpha"}`)
-		useNodeNameConfig(t, interactiveConfig(localhostURL(node.URL)))
+		useNodeNameConfig(t, signedInConfig(t, localhostURL(node.URL), token.URL))
 		waitForWorker := waitForNodeNameWorker(t)
 
 		start := time.Now()

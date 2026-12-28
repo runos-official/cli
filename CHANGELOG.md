@@ -12,14 +12,23 @@
 
 ### Changed
 
+- `runos account switch` and `runos account add` sign in through the RunOS identity service, like `runos login`. A switch to an account that you are a member of needs no browser. When the person who approves is not a member of the account that you asked for, nothing changes.
+- `runos account leave` keeps you signed in when you leave the active account. It goes on with your default account, or with no account when you have none.
+- `runos status` says that it could not reach the sign-in service when the network is the reason, and no longer that you are not logged in.
 - `runos run` no longer ends with exit code 0 when the run failed and the server recorded no exit code of its command, for example because the image build failed. It now ends with 1 and says that the command did not start or that its exit code is not known. Before, a CI step could pass for a run that never happened. The exit code of a command that failed is still passed on, now also when the job was cancelled after it. With `--json`, `exitCode` is `null` when it is not known; before, it was 0.
 - `runos apps pull` now ends with exit code 1 when something that you asked for is missing: an app that the server refused, a secret file, an override, the file of a linked service, or the source with `--code`. It still writes everything else, and names what is missing. Before, it printed a warning and ended with 0. With `--json` the list `skipped` names each missing part, now also when the CLI could not load its command list for the linked services. The MCP tool `apps_pull` returns such a pull as an error with the same summary. `--no-services` leaves the linked services out.
 - MCP tools that return a password, key, token or app secret now hide it by default. The tool reads nothing and says how to ask; pass `reveal=true` to get the value. The right to read secrets is still needed. The same commands in the terminal, and their `--json` output, are unchanged.
 - The MCP tool `services_mysql_create-database` shows a password that it just made, and hides the password of a user that already existed, unless the call passes `reveal=true`. With an API that does not say which password it is, the password is hidden; read it with `services_mysql_user-credentials`.
 - The CLI builds with Go 1.26.12 and newer versions of two packages.
 
+### Removed
+
+- The old browser sign-in is gone. `runos login` signs in only through the RunOS identity service. When the CLI still holds a sign-in of an older version, it says "Run runos login to sign in again." Sign in once and everything else stays as it is. `RUNOS_API_KEY` and `runos login --api-key` are not changed.
+- `runos login preauth` is gone, and `runos config set auth-issuer` no longer takes `firebase`.
+
 ### Fixed
 
+- `runos vpn status` after a sign-in now says to run `runos vpn up`. Before, it said to sign in again first.
 - A refusal by the server of `runos deploy`, `runos run`, `runos apps build` and the reads that they make now shows the message, the HTTP status and the code. Before, it printed the raw JSON answer. `--json` is unchanged, except when `runos run` is refused with a 409: there it now has the message and the fields of the server, such as `inFlightJobId`, and no longer the JSON inside a text.
 - The help of a flag that takes a list of objects, such as `--hosts` and `--zones` of `runos clusters dns-apply`, now shows a value that works, and says that `'[]'` is the empty list. The refusal of `key=value` for such a flag names the fields of that list. Before, it showed the fields of a port mapping for every flag.
 - The installer for Linux and macOS now stops when the GitHub CLI (`gh`) is present and does not confirm the signature of the release. Before, it stopped only for some of the answers of `gh`, and installed with a warning after "no attestations found" or a signature of another repository. It still goes on with a warning when the check could not run: `gh` absent, too old or not signed in, no network, a rate limit, or a server error.

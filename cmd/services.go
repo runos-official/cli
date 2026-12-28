@@ -62,7 +62,7 @@ type servicesCmdContext struct {
 	manifest    *manifest.Manifest
 }
 
-// prepareServicesCmd loads config, fetches a fresh ID token, reads
+// prepareServicesCmd loads config, fetches a fresh token, reads
 // --cid (or the configured default), builds the dynacmd Executor, and
 // loads the local manifest cache. Mirrors prepareAppsCmd for the apps
 // subcommands.

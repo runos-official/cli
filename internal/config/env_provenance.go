@@ -1,10 +1,5 @@
 package config
 
-import "strings"
-
-// AuthIssuerFirebase is the `config set auth-issuer` value that selects the Firebase sign-in.
-const AuthIssuerFirebase = "firebase"
-
 /*
 Preset provenance (FCR 3277).
 
@@ -17,7 +12,7 @@ The preset's three values are recorded (EnvAPIURL, EnvConsoleURL, EnvAuthIssuer)
 moves away from the preset clears an issuer that the preset wrote, because that issuer no longer
 belongs to the URLs. It never clears an issuer the person chose (AuthIssuerExplicit). EnvAuthIssuer
 stays after the clear: it is the record that tells "the issuer was cleared because the URLs moved"
-(CheckEnvironmentConsistency, case a) from "this environment signs in through Firebase".
+(CheckEnvironmentConsistency, case a) from "this environment names no issuer".
 */
 
 // NeedsCatalogToClearIssuer reports whether a URL setter needs the CDN catalog to decide about the
@@ -63,18 +58,15 @@ func (c *Config) SetConsoleURL(url string, catalog *RemoteConfig) (clearedIssuer
 	return clearedIssuer
 }
 
-// SetAuthIssuer records the issuer the person chose: an issuer URL, or AuthIssuerFirebase. It is
-// explicit, so a later URL setter keeps it and the sign-in refresh never replaces it.
+// SetAuthIssuer records the issuer URL the person chose. It is explicit, so a later URL setter
+// keeps it and the sign-in refresh never replaces it.
 func (c *Config) SetAuthIssuer(value string) {
 	c.AuthIssuerExplicit = true
-	c.AuthIssuer = ""
-	if strings.TrimSpace(value) != AuthIssuerFirebase {
-		c.AuthIssuer = CanonicalIssuer(value)
-	}
+	c.AuthIssuer = CanonicalIssuer(value)
 }
 
 // issuerDiffersFromPreset reports whether the issuer in force is not the one the environment wrote.
-// A profile with no recorded preset issuer (a Firebase preset, or a legacy profile) has nothing to
+// A profile with no recorded preset issuer (a preset without one, or a legacy profile) has nothing to
 // differ from, except an issuer the person chose where the preset has none.
 func (c *Config) issuerDiffersFromPreset() bool {
 	if c.AuthIssuerExplicit {

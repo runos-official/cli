@@ -14,15 +14,11 @@ func roidConfig() *config.Config {
 	return c
 }
 
-func TestKindRanksTheRoidSignInBelowSecretsAndAboveFirebase(t *testing.T) {
+func TestKindRanksTheRoidSignInBelowSecrets(t *testing.T) {
 	t.Setenv(APIKeyEnvVar, "")
 	c := roidConfig()
 	if got := Kind(c); got != CredentialRoid || got.IsSecretCredential() {
 		t.Fatalf("roid sign-in kind = %q (secret %v), want %q and not a secret", got, got.IsSecretCredential(), CredentialRoid)
-	}
-	c.Firebase = &config.FirebaseConfig{APIKey: "fb"}
-	if got := Kind(c); got != CredentialRoid {
-		t.Fatalf("with a Firebase config too, kind = %q", got)
 	}
 	c.APIKey = "secret"
 	if got := Kind(c); got != CredentialStoredKey {

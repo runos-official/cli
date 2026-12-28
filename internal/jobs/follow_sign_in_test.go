@@ -135,9 +135,8 @@ func TestTheEndOfAFollowNamesWhatStoppedTheRenewal(t *testing.T) {
 		cause        error
 		want, absent string
 	}{
-		"refused":    {fmt.Errorf("%w: INVALID_REFRESH_TOKEN", auth.ErrCredentialRefused), "no longer accepted", "could not be renewed"},
 		"ended":      {fmt.Errorf("%w: the session has ended", auth.ErrNotAuthenticated), "Run 'runos login'", "could not be renewed"},
-		"no network": {fmt.Errorf("%w: no route", auth.ErrNetworkUnreachable), "could not be renewed", "no longer accepted"},
+		"no network": {errors.New("no route"), "could not be renewed", "no longer accepted"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			svc := signedInService(t, longJobServer(t, 4).URL)

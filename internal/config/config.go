@@ -22,13 +22,6 @@ const (
 	remoteConfigURL = "https://runoscdn.com/configs/current.json"
 )
 
-// FirebaseConfig holds Firebase project credentials for authentication.
-type FirebaseConfig struct {
-	APIKey     string `json:"api_key,omitempty"`
-	AuthDomain string `json:"auth_domain,omitempty"`
-	ProjectID  string `json:"project_id,omitempty"`
-}
-
 // RemoteDomains holds the domain URLs for a RunOS environment.
 //
 // The CDN config publishes both `api` (current) and `conductor` (legacy)
@@ -77,52 +70,29 @@ type Config struct {
 	// EnvConsoleURL, EnvAuthIssuer and AuthIssuerExplicit are the preset provenance (FCR 3277): what
 	// the named environment wrote, and whether the issuer is the person's own choice. See
 	// env_provenance.go.
-	EnvConsoleURL      string          `json:"env_console_url,omitempty"`
-	EnvAuthIssuer      string          `json:"env_auth_issuer,omitempty"`
-	AuthIssuerExplicit bool            `json:"auth_issuer_explicit,omitempty"`
-	AccountID          string          `json:"account_id,omitempty"`
-	DefaultClusterID   string          `json:"default_cluster_id,omitempty"`
-	RefreshToken       string          `json:"refresh_token,omitempty"`
-	APIKey             string          `json:"api_key,omitempty"` // stored secret credential (a Personal Access Token or an Account API Key); set by `runos login --api-key`, takes precedence over Firebase, overridden by the RUNOS_API_KEY env var
-	Firebase           *FirebaseConfig `json:"firebase,omitempty"`
-	SignedInAt         string          `json:"signed_in_at,omitempty"` // RFC3339 timestamp of login
-	KnownAccounts      []KnownAccount  `json:"known_accounts,omitempty"`
+	EnvConsoleURL      string         `json:"env_console_url,omitempty"`
+	EnvAuthIssuer      string         `json:"env_auth_issuer,omitempty"`
+	AuthIssuerExplicit bool           `json:"auth_issuer_explicit,omitempty"`
+	AccountID          string         `json:"account_id,omitempty"`
+	DefaultClusterID   string         `json:"default_cluster_id,omitempty"`
+	APIKey             string         `json:"api_key,omitempty"`      // stored secret credential (a Personal Access Token or an Account API Key); set by `runos login --api-key`, takes precedence over a sign-in, overridden by the RUNOS_API_KEY env var
+	SignedInAt         string         `json:"signed_in_at,omitempty"` // RFC3339 timestamp of login
+	KnownAccounts      []KnownAccount `json:"known_accounts,omitempty"`
 	// AuthIssuer is the roid issuer the environment signs in through.
-	// Empty means Firebase. Environment state: logout keeps it.
+	// Empty means that no sign-in is possible yet. Environment state: logout keeps it.
 	AuthIssuer string      `json:"auth_issuer,omitempty"`
 	Roid       *RoidSignIn `json:"roid,omitempty"`
-}
 
-// ApplySessionLogin records a Firebase refresh-token session on the
-// config and clears any stored secret credential (c.APIKey). Both
-// non-secret login paths (interactive browser `runos login`, device
-// `runos login preauth`) call this so exactly one credential is live
-// afterward. The APIKey clear is the load-bearing part: ResolveToken
-// ranks a stored secret above the Firebase refresh session, so a
-// leftover key from a prior `runos login --api-key` would shadow the
-// fresh login and every call would 401 with "Invalid token" despite
-// login reporting success. This is the mirror of loginWithAPIKey
-// clearing RefreshToken in reverse.
-func (c *Config) ApplySessionLogin(accountID string, firebase *FirebaseConfig, refreshToken, signedInAt string) {
-	c.forgetDefaultClusterOnAccountChange(accountID)
-	c.AccountID = accountID
-	c.Firebase = firebase
-	c.RefreshToken = refreshToken
-	c.SignedInAt = signedInAt
-	c.APIKey = ""
-	c.Roid = nil
-	c.RememberAccount(accountID, signedInAt)
-	c.rememberCredential(accountID, refreshToken, "", firebase, signedInAt)
+	// hadRetiredSignIn says that the file held a sign-in of an older CLI. See retired_sign_in.go.
+	hadRetiredSignIn bool
 }
 
 /*
 ApplyAPIKeyLogin stores a secret credential (a Personal Access Token or an Account API Key) for
-one account, clearing the Firebase credential so exactly one is live and `runos logout` has a
+one account, clearing the sign-in so exactly one credential is live and `runos logout` has a
 single thing to clear.
 
-Separate from ApplySessionLogin because a secret credential is not a session: it carries no
-sign-in time and no refresh token. It shares the account-change rule because accountID here is the
-CLI's default request target, not necessarily the full extent of the credential's own authority:
+It follows the account-change rule because accountID here is the CLI's default request target, not necessarily the full extent of the credential's own authority:
 a Personal Access Token's authority IS that one account, but an Account API Key can independently
 hold grants in several accounts, and switching the default target still means the cluster default
 from the PREVIOUS target is stale (finding 1109).
@@ -132,11 +102,10 @@ func (c *Config) ApplyAPIKeyLogin(accountID, apiKey, signedInAt string) {
 	c.APIKey = apiKey
 	c.AccountID = accountID
 	c.SignedInAt = signedInAt
-	c.RefreshToken = ""
-	c.Firebase = nil
 	c.Roid = nil
+	c.hadRetiredSignIn = false
 	c.RememberAccount(accountID, signedInAt)
-	c.rememberCredential(accountID, "", apiKey, nil, signedInAt)
+	c.rememberAPIKey(accountID, apiKey, signedInAt)
 }
 
 /*
@@ -148,8 +117,7 @@ account state, and after a logout there is no account for it to belong to.
 */
 func (c *Config) ClearSession() {
 	c.Roid = nil
-	c.RefreshToken = ""
-	c.Firebase = nil
+	c.hadRetiredSignIn = false
 	c.AccountID = ""
 	c.SignedInAt = ""
 	c.APIKey = ""
@@ -159,9 +127,7 @@ func (c *Config) ClearSession() {
 	// leaving a usable credential behind for an account the person switched
 	// away from would make `account switch` silently sign them back in.
 	for i := range c.KnownAccounts {
-		c.KnownAccounts[i].RefreshToken = ""
 		c.KnownAccounts[i].APIKey = ""
-		c.KnownAccounts[i].Firebase = nil
 		c.KnownAccounts[i].SignedInAt = ""
 	}
 }
@@ -176,7 +142,6 @@ restoring from a plain copy restored the credential fields and left the account 
 */
 func (c *Config) Clone() Config {
 	clone := *c
-	clone.Firebase = copyFirebase(c.Firebase)
 	if c.Roid != nil {
 		roid := *c.Roid
 		clone.Roid = &roid
@@ -184,11 +149,7 @@ func (c *Config) Clone() Config {
 	if c.KnownAccounts == nil {
 		return clone
 	}
-	clone.KnownAccounts = make([]KnownAccount, len(c.KnownAccounts))
-	for i, account := range c.KnownAccounts {
-		account.Firebase = copyFirebase(account.Firebase)
-		clone.KnownAccounts[i] = account
-	}
+	clone.KnownAccounts = append(make([]KnownAccount, 0, len(c.KnownAccounts)), c.KnownAccounts...)
 	return clone
 }
 
@@ -226,7 +187,7 @@ func configPath() (string, error) {
 // RUNOS_ACCOUNT_ID) is for runners with no on-disk config, using either
 // a Personal Access Token or an Account API Key. I25-F: pre-fix only
 // the interactive path was named, so a credential-driven CI user got
-// pushed toward a Firebase login they didn't need. Story 343 / FCR2030
+// pushed toward a browser sign-in they didn't need. Story 343 / FCR2030
 // (lesson cli-config-env-is-not-user-facing, finding 1100): the message
 // used to say "CI / PAT" (misnaming the path for an Account API Key
 // too) AND told a user to run 'runos config env <environment>' first,
@@ -254,11 +215,7 @@ func loadLocal(path string) (*Config, error) {
 	if err != nil {
 		return nil, err
 	}
-	var cfg Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, err
-	}
-	return &cfg, nil
+	return parseConfig(data)
 }
 
 // Load reads and parses the config file from disk. When the file is
@@ -301,12 +258,7 @@ func Load() (*Config, error) {
 		return nil, err
 	}
 
-	var cfg Config
-	if err := json.Unmarshal(data, &cfg); err != nil {
-		return nil, err
-	}
-
-	return &cfg, nil
+	return parseConfig(data)
 }
 
 // GetAccountID returns the account ID, preferring the RUNOS_ACCOUNT_ID
@@ -487,7 +439,7 @@ func configureRemoteEnv(cfg *Config, rc *RemoteConfig, envName string) error {
 	}
 	cfg.ApplyEnvironment(envName, env.Domains.Console, env.Domains.APIURL())
 	if err := cfg.ApplyEnvironmentAuth(env.Auth); err != nil {
-		fmt.Fprintf(authNoticeWriter, "Note: the %s environment names an identity-service issuer this CLI will not use (%v). Signing in through Firebase.\n", envName, err)
+		fmt.Fprintf(authNoticeWriter, "Note: the %s environment names an identity-service issuer this CLI will not use (%v). 'runos login' does not work until that is repaired.\n", envName, err)
 	}
 	return nil
 }

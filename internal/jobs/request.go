@@ -22,7 +22,7 @@ func (e *SignInEndedError) Error() string {
 	case auth.UsingAPIKey():
 		// The variable wins over a saved sign-in, so 'runos login' would change nothing.
 		what, first = "the credential in "+auth.APIKeyEnvVar+" is no longer accepted", "Set "+auth.APIKeyEnvVar+" to a valid credential, then run "
-	case e.Cause != nil && !errors.Is(e.Cause, auth.ErrCredentialRefused) && !errors.Is(e.Cause, auth.ErrNotAuthenticated):
+	case e.Cause != nil && !errors.Is(e.Cause, auth.ErrNotAuthenticated):
 		// Nothing judged the sign-in, for example without a network.
 		what, first = "your sign-in ran out and could not be renewed", "Run "
 	}
@@ -40,7 +40,7 @@ func (e *SignInEndedError) Unwrap() error { return e.Cause }
 get reads one job address and returns the status and at most limit bytes of the answer.
 
 A 401 after an accepted read renews the token and tries once more. The renewal waits for the 401
-because each renewal of a browser sign-in is a request of its own, and a follow reads every second.
+because a renewal can be a request of its own, and a follow reads every second.
 A 401 on the first read goes back to the caller as it is: that credential never worked. A renewed
 token that is refused too ends the renewals.
 */

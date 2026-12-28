@@ -22,7 +22,7 @@ their default for it would be a small daily annoyance with nothing gained.
 func TestSigningInToAnotherAccountDropsTheDefaultCluster(t *testing.T) {
 	cfg := &Config{AccountID: "aaaaa", DefaultClusterID: "ccc"}
 
-	cfg.ApplySessionLogin("bbbbb", &FirebaseConfig{APIKey: "k"}, "refresh", "2026-08-31T00:00:00Z")
+	cfg.ApplyRoidLogin("https://id.example.com", "p_alice", "bbbbb", "2026-08-31T00:00:00Z")
 
 	if cfg.DefaultClusterID != "" {
 		t.Errorf("a default cluster from another account must not survive, got %q", cfg.DefaultClusterID)
@@ -32,7 +32,7 @@ func TestSigningInToAnotherAccountDropsTheDefaultCluster(t *testing.T) {
 func TestReAuthenticatingTheSameAccountKeepsTheDefaultCluster(t *testing.T) {
 	cfg := &Config{AccountID: "aaaaa", DefaultClusterID: "ccc"}
 
-	cfg.ApplySessionLogin("aaaaa", &FirebaseConfig{APIKey: "k"}, "refresh", "2026-08-31T00:00:00Z")
+	cfg.ApplyRoidLogin("https://id.example.com", "p_alice", "aaaaa", "2026-08-31T00:00:00Z")
 
 	if cfg.DefaultClusterID != "ccc" {
 		t.Errorf("the same account keeps its default, got %q", cfg.DefaultClusterID)
@@ -44,7 +44,7 @@ func TestReAuthenticatingTheSameAccountKeepsTheDefaultCluster(t *testing.T) {
 func TestAFirstSignInLeavesAnyExistingDefaultAlone(t *testing.T) {
 	cfg := &Config{DefaultClusterID: "ccc"}
 
-	cfg.ApplySessionLogin("aaaaa", &FirebaseConfig{APIKey: "k"}, "refresh", "2026-08-31T00:00:00Z")
+	cfg.ApplyRoidLogin("https://id.example.com", "p_alice", "aaaaa", "2026-08-31T00:00:00Z")
 
 	if cfg.DefaultClusterID != "ccc" {
 		t.Errorf("nothing contradicted it, got %q", cfg.DefaultClusterID)
@@ -66,7 +66,7 @@ func TestStoringAPATForAnotherAccountDropsTheDefaultCluster(t *testing.T) {
 	if cfg.APIKey != "pat-value" || cfg.AccountID != "bbbbb" {
 		t.Errorf("the credential itself must still be stored, got %+v", cfg)
 	}
-	if cfg.RefreshToken != "" || cfg.Firebase != nil {
+	if cfg.Roid != nil {
 		t.Error("exactly one credential may be live at a time")
 	}
 }
@@ -81,8 +81,7 @@ func TestSigningOutClearsTheDefaultCluster(t *testing.T) {
 	cfg := &Config{
 		AccountID:        "aaaaa",
 		DefaultClusterID: "ccc",
-		RefreshToken:     "refresh",
-		Firebase:         &FirebaseConfig{APIKey: "k"},
+		Roid:             &RoidSignIn{Issuer: "https://id.example.com", PersonID: "p_alice"},
 		ConductorURL:     "https://api.example.invalid",
 	}
 
@@ -91,7 +90,7 @@ func TestSigningOutClearsTheDefaultCluster(t *testing.T) {
 	if cfg.DefaultClusterID != "" {
 		t.Errorf("default cluster must go with the account, got %q", cfg.DefaultClusterID)
 	}
-	if cfg.RefreshToken != "" || cfg.Firebase != nil || cfg.AccountID != "" || cfg.APIKey != "" {
+	if cfg.Roid != nil || cfg.AccountID != "" || cfg.APIKey != "" {
 		t.Errorf("every credential must be cleared, got %+v", cfg)
 	}
 	// The URLs are NOT account state. Clearing them would silently move a signed-out machine back

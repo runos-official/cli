@@ -45,17 +45,6 @@ func printGateRefusal(executed, root *cobra.Command, err error, stderr io.Writer
 	return true
 }
 
-// reportGateRefusal tells a sign-in's reporter that the version gate stopped it, with the plain
-// sentence and not the request URL, and says whether it was the gate.
-func reportGateRefusal(report signInReporter, err error) bool {
-	var gate *api.UpdateRequiredError
-	if !errors.As(err, &gate) {
-		return false
-	}
-	report.Failed("update_required", gate.Error())
-	return true
-}
-
 // gateOf returns err when it is the version gate's refusal and nil for anything else. A command
 // that carries on after a failed side call uses it to stop for the gate alone.
 func gateOf(err error) error {

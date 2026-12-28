@@ -16,7 +16,7 @@ got a spinner: no device id to check against the browser, no URL to fall back on
 did not open, and no way to tell "waiting for you" from "hung". The two facts a person needs to
 complete this safely were on stdout and unreachable.
 
-ONE FLOW, TWO REPORTERS. The state transitions live in browserAuthenticate and are not duplicated;
+ONE FLOW, TWO REPORTERS. The state transitions live in roidLoginReporting and are not duplicated;
 a second code path for authentication is exactly the thing that drifts and then differs in the one
 case nobody tested.
 */

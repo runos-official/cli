@@ -10,16 +10,17 @@ import (
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/manifest"
+	"github.com/runos-official/cli/internal/signinfixture"
 )
 
 /*
-`runos account leave` comes from the manifest. Conductor ends the login's membership, and the CLI
-used to stop there: the left account stayed active with its stored sign-in, `account list` still
-showed it, and the next command was refused. These tests drive the real Execute against a stubbed
-conductor and a stubbed token refresh. Every id and token below is a placeholder.
+`runos account leave` comes from the manifest. Conductor ends the person's membership, and the CLI
+used to stop there: the left account stayed active, and the next command was refused. These tests
+drive the real Execute against a stubbed conductor, which is the identity service too. Every id and
+token below is a placeholder.
 */
 
-const leaveSession = "SESSION"
+const leavePerson = "p_fixture"
 
 var accountLeaveCmd = manifest.Command{
 	Command:  "account/leave",
@@ -31,14 +32,14 @@ var accountLeaveCmd = manifest.Command{
 	}},
 }
 
-// leaveStub answers the token refresh and DELETE /<aid>/account/membership with body, and 404s
+// leaveStub answers the request for a fresh token and DELETE /<aid>/account/membership with body, and 404s
 // anything else.
 func leaveStub(t *testing.T, aid, body string) string {
 	t.Helper()
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if r.URL.Path == "/token" {
-			fmt.Fprintf(w, `{"id_token":"ID","refresh_token":%q,"expires_in":"3600"}`, leaveSession)
+		if r.URL.Path == "/cli/token" {
+			fmt.Fprint(w, `{"access_token":"at_fixture","refresh_token":"rt_fixture","expires_in":600}`)
 			return
 		}
 		if r.Method != http.MethodDelete || r.URL.Path != "/"+aid+"/account/membership" {
@@ -49,7 +50,6 @@ func leaveStub(t *testing.T, aid, body string) string {
 		fmt.Fprint(w, body)
 	}))
 	t.Cleanup(srv.Close)
-	auth.SetEndpointsForTest(t, srv.URL+"/signin", srv.URL+"/token")
 	return localhostURL(srv.URL)
 }
 
@@ -69,12 +69,16 @@ func leaveEnv(t *testing.T, apiURL string, build func(cfg *config.Config)) {
 	}
 }
 
-// signInOn makes a session active on one account and stores it for every member account, the way a
-// sign-in does.
-func signInOn(cfg *config.Config, active string, members ...string) {
-	firebase := &config.FirebaseConfig{APIKey: "KEY", ProjectID: "proj"}
-	cfg.ApplySessionLogin(active, firebase, leaveSession, "2026-01-03T00:00:00Z")
-	cfg.ShareSessionWithAccounts(members, firebase, leaveSession, "2026-01-03T00:00:00Z")
+// signInOn signs a person in on one account. The machine knows their other accounts.
+func signInOn(t *testing.T, cfg *config.Config, active string, others ...string) {
+	t.Helper()
+	t.Setenv(auth.PassphraseEnvVar, "synthetic passphrase")
+	signinfixture.StorePair(t, cfg.ConductorURL, leavePerson, "rt_fixture")
+	for _, account := range others {
+		cfg.RememberAccount(account, "2026-01-02T00:00:00Z")
+	}
+	cfg.AuthIssuer = cfg.ConductorURL
+	cfg.ApplyRoidLogin(cfg.ConductorURL, leavePerson, active, "2026-01-03T00:00:00Z")
 }
 
 func runLeave(t *testing.T, apiURL string) (stdout, stderr string) {
@@ -111,21 +115,15 @@ func activeKnownAccounts(cfg *config.Config) []string {
 func TestLeavingTheActiveAccountMovesToTheDefaultAccount(t *testing.T) {
 	apiURL := leaveStub(t, "aaaaa", `{"left":"aaaaa","defaultAccount":"bbbbb","remainingAccounts":1}`)
 	leaveEnv(t, apiURL, func(cfg *config.Config) {
-		signInOn(cfg, "aaaaa", "aaaaa", "bbbbb")
+		signInOn(t, cfg, "aaaaa", "bbbbb")
 		cfg.DefaultClusterID = "cluster1"
 	})
 
 	stdout, stderr := runLeave(t, apiURL)
 
 	cfg := loadLeaveConfig(t)
-	if cfg.AccountID != "bbbbb" || cfg.RefreshToken != leaveSession || cfg.Firebase == nil {
-		t.Fatalf("active = %q with token %q and firebase %+v, want bbbbb on the same session", cfg.AccountID, cfg.RefreshToken, cfg.Firebase)
-	}
-	if cfg.HasStoredCredential("aaaaa") {
-		t.Error("the credential for the account the login left is still stored")
-	}
-	if !cfg.HasStoredCredential("bbbbb") {
-		t.Error("the default account has no stored credential")
+	if cfg.AccountID != "bbbbb" || !cfg.HasRoidSignIn() || cfg.Roid.PersonID != leavePerson {
+		t.Fatalf("active = %q with sign-in %+v, want bbbbb with the same sign-in", cfg.AccountID, cfg.Roid)
 	}
 	if got := activeKnownAccounts(cfg); len(got) != 1 || got[0] != "bbbbb" {
 		t.Errorf("active known accounts = %v, want [bbbbb]", got)
@@ -142,30 +140,45 @@ func TestLeavingTheActiveAccountMovesToTheDefaultAccount(t *testing.T) {
 	}
 }
 
-func TestLeavingTheLastAccountSignsOut(t *testing.T) {
+// A sign-in belongs to the person, so leaving the last account does not end it. An API key of another
+// account stays too.
+func TestLeavingTheLastAccountKeepsTheSignIn(t *testing.T) {
 	apiURL := leaveStub(t, "aaaaa", `{"left":"aaaaa","defaultAccount":null,"remainingAccounts":0}`)
 	leaveEnv(t, apiURL, func(cfg *config.Config) {
-		cfg.ApplySessionLogin("ppppp", &config.FirebaseConfig{APIKey: "KEY"}, "OTHER-LOGIN", "2026-01-01T00:00:00Z")
 		cfg.ApplyAPIKeyLogin("kkkkk", "pat-k", "2026-01-02T00:00:00Z")
-		signInOn(cfg, "aaaaa", "aaaaa")
+		signInOn(t, cfg, "aaaaa")
 		cfg.DefaultClusterID = "cluster1"
 	})
 
 	_, stderr := runLeave(t, apiURL)
 
 	cfg := loadLeaveConfig(t)
-	if cfg.AccountID != "" || cfg.RefreshToken != "" || cfg.Firebase != nil || cfg.DefaultClusterID != "" {
-		t.Fatalf("still signed in: account %q, token %q, firebase %+v, cluster %q", cfg.AccountID, cfg.RefreshToken, cfg.Firebase, cfg.DefaultClusterID)
-	}
-	if cfg.HasStoredCredential("aaaaa") {
-		t.Error("the credential for the account the login left is still stored")
+	if cfg.AccountID != "" || cfg.DefaultClusterID != "" || !cfg.HasRoidSignIn() {
+		t.Fatalf("account %q, cluster %q, sign-in %+v; want no account and the same sign-in", cfg.AccountID, cfg.DefaultClusterID, cfg.Roid)
 	}
 	if got := activeKnownAccounts(cfg); len(got) != 0 {
 		t.Errorf("active known accounts = %v, want none", got)
 	}
-	// Conductor revoked THIS login's refresh tokens. Another login and an API key still work.
-	if !cfg.HasStoredCredential("ppppp") || !cfg.HasStoredCredential("kkkkk") {
-		t.Error("signing out of the leaving login threw away another login's sign-in or an API key")
+	if !cfg.HasStoredCredential("kkkkk") {
+		t.Error("leaving an account threw away the API key of another one")
+	}
+	if !strings.Contains(stderr, "still signed in") || !strings.Contains(stderr, "runos account switch") {
+		t.Errorf("stderr does not say what the person can do: %q", stderr)
+	}
+}
+
+func TestLeavingTheAccountOfTheActiveAPIKeySignsOut(t *testing.T) {
+	apiURL := leaveStub(t, "aaaaa", `{"left":"aaaaa","defaultAccount":"bbbbb","remainingAccounts":1}`)
+	leaveEnv(t, apiURL, func(cfg *config.Config) {
+		cfg.ApplyAPIKeyLogin("aaaaa", "pat-a", "2026-01-02T00:00:00Z")
+		cfg.DefaultClusterID = "cluster1"
+	})
+
+	_, stderr := runLeave(t, apiURL)
+
+	cfg := loadLeaveConfig(t)
+	if cfg.AccountID != "" || cfg.APIKey != "" || cfg.DefaultClusterID != "" {
+		t.Fatalf("still signed in: account %q, a key %v, cluster %q", cfg.AccountID, cfg.APIKey != "", cfg.DefaultClusterID)
 	}
 	if !strings.Contains(stderr, "runos login") {
 		t.Errorf("stderr does not say the CLI signed out and how to sign in: %q", stderr)
@@ -175,7 +188,7 @@ func TestLeavingTheLastAccountSignsOut(t *testing.T) {
 func TestLeavingAnAccountThatIsNotActiveKeepsTheActiveOne(t *testing.T) {
 	apiURL := leaveStub(t, "bbbbb", `{"left":"bbbbb","defaultAccount":"aaaaa","remainingAccounts":1}`)
 	leaveEnv(t, apiURL, func(cfg *config.Config) {
-		signInOn(cfg, "aaaaa", "aaaaa", "bbbbb")
+		signInOn(t, cfg, "aaaaa", "bbbbb")
 		cfg.DefaultClusterID = "cluster1"
 	})
 	// RUNOS_ACCOUNT_ID addresses a request to an account the config is not on.
@@ -184,14 +197,8 @@ func TestLeavingAnAccountThatIsNotActiveKeepsTheActiveOne(t *testing.T) {
 	_, stderr := runLeave(t, apiURL)
 
 	cfg := loadLeaveConfig(t)
-	if cfg.AccountID != "aaaaa" || cfg.RefreshToken != leaveSession || cfg.DefaultClusterID != "cluster1" {
-		t.Fatalf("the active account changed: %q token %q cluster %q", cfg.AccountID, cfg.RefreshToken, cfg.DefaultClusterID)
-	}
-	if cfg.HasStoredCredential("bbbbb") {
-		t.Error("the credential for the account the login left is still stored")
-	}
-	if !cfg.HasStoredCredential("aaaaa") {
-		t.Error("leaving another account threw away the active account's credential")
+	if cfg.AccountID != "aaaaa" || !cfg.HasRoidSignIn() || cfg.DefaultClusterID != "cluster1" {
+		t.Fatalf("the active account changed: %q sign-in %+v cluster %q", cfg.AccountID, cfg.Roid, cfg.DefaultClusterID)
 	}
 	if strings.Contains(stderr, "runos login") {
 		t.Errorf("leaving a non-active account reported a sign-out: %q", stderr)

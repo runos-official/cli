@@ -1,14 +1,18 @@
 package cmd
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"sort"
+	"strings"
 	"time"
 
+	"github.com/runos-official/cli/internal/api"
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/roidauth"
@@ -53,14 +57,20 @@ signInOptions are the few things a caller can ask of a sign-in.
 requireSamePerson is for the sign-in check a VPN session needs (`runos vpn up`): the check is for
 the person who is signed in, so an approval by anybody else is refused and nothing changes.
 `runos login` leaves it off, because signing in as someone else is a legitimate reason to run it.
+
+account is for `runos account switch`: the account the sign-in must open. An approval by a person who
+is not a member of it is refused and nothing changes.
+
+accountChanged replaces the notice about the VPN, for a caller that reports it itself.
 */
 type signInOptions struct {
 	requireSamePerson bool
+	account           string
+	accountChanged    func(previousAccountID, accountID string)
 }
 
 /*
-roidLoginReporting signs in through roid, the RunOS identity service, for an environment whose
-config names an auth issuer.
+roidLoginReporting signs in through roid, the RunOS identity service.
 
 The device flow runs against roid itself; nothing passes through conductor. Every token is bound
 to a fresh proof key, and the key and the refresh token go to the credential store. The config
@@ -110,7 +120,10 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 		if err := checkRoidApprover(held, id.PersonID, opts.requireSamePerson); err != nil {
 			return err
 		}
-		account = pickRoidAccount(previousAccountID, id.Accounts)
+		if opts.account != "" && !slices.Contains(id.Accounts, opts.account) {
+			return &notAMemberError{account: opts.account, accounts: id.Accounts}
+		}
+		account = pickRoidAccount(cmp.Or(opts.account, previousAccountID), id.Accounts)
 		record := config.RoidSignIn{
 			Issuer: cfg.AuthIssuer, PersonID: id.PersonID, Generation: generation,
 			SignedInAt: time.Now().UTC().Format(time.RFC3339),
@@ -125,9 +138,20 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 			report.Failed("different_person", err.Error())
 			return err
 		}
+		var notAMember *notAMemberError
+		if errors.As(err, &notAMember) {
+			report.Failed("not_a_member", notAMember.Error())
+			return notAMember
+		}
 		var mismatch *config.EnvironmentMismatch
 		if errors.As(err, &mismatch) {
 			return failEnvironmentMismatch(cmd, report, mismatch)
+		}
+		// The API server refuses a CLI that is too old. The person reads that sentence alone.
+		var tooOld *api.UpdateRequiredError
+		if errors.As(err, &tooOld) {
+			report.Failed("update_required", tooOld.Error())
+			return tooOld
 		}
 		var oe *roidauth.Error
 		reason := "failed"
@@ -139,7 +163,11 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 	}
 	report.Authorized()
 	held.retire(ctx, cmd.ErrOrStderr())
-	reportVPNAccountChange(cmd, previousAccountID, cfg.AccountID)
+	if opts.accountChanged != nil {
+		opts.accountChanged(previousAccountID, cfg.AccountID)
+	} else {
+		reportVPNAccountChange(cmd, previousAccountID, cfg.AccountID)
+	}
 	if chatty {
 		fmt.Fprintf(os.Stdout, "\nSigned in as %s.\n", id.PersonID)
 		switch {
@@ -216,6 +244,20 @@ func (h *heldSignIn) retire(ctx context.Context, warn io.Writer) {
 // errDifferentApprover is the plain refusal for a sign-in check approved by someone else.
 var errDifferentApprover = errors.New("you approved as a different account holder than the one signed in here. Nothing was changed. Open the sign-in link in the browser that is signed in as the right person, then try again")
 
+// notAMemberError is the refusal of a sign-in that cannot open the account it was asked for.
+type notAMemberError struct {
+	account  string
+	accounts []string
+}
+
+func (e *notAMemberError) Error() string {
+	of := "no account"
+	if len(e.accounts) > 0 {
+		of = strings.Join(slices.Sorted(slices.Values(e.accounts)), ", ")
+	}
+	return fmt.Sprintf("the person who approved this sign-in is not a member of account %s, but of %s. Nothing was changed", e.account, of)
+}
+
 // checkRoidApprover enforces the VPN reauthentication check before credential publication.
 func checkRoidApprover(h *heldSignIn, newPerson string, require bool) error {
 	if require && h != nil && h.person != "" && h.person != newPerson {
@@ -269,5 +311,5 @@ func leftoverRoidNote(cfg *config.Config) string {
 	if cfg == nil || cfg.Roid == nil || cfg.Roid.PersonID == "" || cfg.HasRoidSignIn() {
 		return ""
 	}
-	return fmt.Sprintf("Note: this machine still holds a sign-in through the identity service at %s, which this environment does not use, so you are signed out here. Switching back restores it. Run 'runos logout' to end it, or 'runos login' to sign in through Firebase (that ends it too).\n", cfg.Roid.Issuer)
+	return fmt.Sprintf("Note: this machine still holds a sign-in through the identity service at %s, which this environment does not use, so you are signed out here. Switching back restores it. Run 'runos logout' to end it, or 'runos login' to sign in to this environment (that ends it too).\n", cfg.Roid.Issuer)
 }

@@ -37,7 +37,7 @@ the specified environment preset. You will need to login again after switching.
 To use custom URLs (e.g. for local development), set all three of them, in any order:
   runos config set api-url http://localhost:3025
   runos config set console-url http://localhost:5177
-  runos config set auth-issuer <issuer-url>    # or: runos config set auth-issuer firebase
+  runos config set auth-issuer <issuer-url>
 
 Setting api-url or console-url away from the environment's preset clears the issuer
 that preset named, because that issuer belongs to the other environment. An issuer you set
@@ -61,7 +61,7 @@ var configSetCmd = &cobra.Command{
   cid          Default cluster ID for commands
   console-url  Console URL for browser authentication
   api-url      Conductor API URL
-  auth-issuer  Sign-in issuer URL of the environment, or "firebase" for the Firebase sign-in
+  auth-issuer  Sign-in issuer URL of the environment
 
 api-url, console-url and auth-issuer name one environment between them. Setting api-url or
 console-url away from the environment's preset clears the issuer that preset named; name
@@ -224,21 +224,14 @@ func validateConfigSet(key, value string) error {
 	return nil
 }
 
-// authIssuerFirebase is the auth-issuer value that goes back to the
-// Firebase sign-in.
-const authIssuerFirebase = config.AuthIssuerFirebase
-
 /*
-validateAuthIssuer accepts the value of `config set auth-issuer`: "firebase", or an issuer URL that
+validateAuthIssuer accepts the value of `config set auth-issuer`: an issuer URL that
 config.ValidateIssuer accepts (https, or http on a loopback host; an origin with no path). The CDN
 config is held to the same rule in Config.ApplyEnvironmentAuth.
 */
 func validateAuthIssuer(value string) error {
-	if value == authIssuerFirebase {
-		return nil
-	}
 	if value == "" {
-		return fmt.Errorf("auth-issuer must be the issuer URL, or %q to sign in through Firebase", authIssuerFirebase)
+		return fmt.Errorf("auth-issuer must be the issuer URL")
 	}
 	if err := config.ValidateIssuer(value); err != nil {
 		return fmt.Errorf("auth-issuer: %w", err)

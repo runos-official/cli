@@ -127,10 +127,10 @@ func TestTheSessionProbeReportsTheGate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, _, perr := probeSession(cfg)
+	_, _, perr := probeSessionWithToken(cfg, "pat")
 	var ur *api.UpdateRequiredError
 	if !errors.As(perr, &ur) {
-		t.Fatalf("probeSession error = %v, want the gate", perr)
+		t.Fatalf("probe error = %v, want the gate", perr)
 	}
 }
 
@@ -167,11 +167,10 @@ func TestClustersDefaultStillWarnsAndSavesOnOtherFailures(t *testing.T) {
 	}
 }
 
-// A Firebase-style sign-in asks conductor about the session first. That probe is refused by the
+// A browser sign-in asks conductor about the session first. That probe is refused by the
 // gate too, and status stops there instead of calling it unreachable.
 func TestStatusStopsWhenTheSessionProbeIsRefusedByTheGate(t *testing.T) {
 	conductor := profileConductor(t, http.StatusUpgradeRequired, gateBody, "")
-	fakeFirebase(t)
 	writeConfig(t, conductor.URL, "aaaaa", true)
 	var err error
 	var out string

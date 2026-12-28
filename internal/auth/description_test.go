@@ -9,7 +9,7 @@ import "testing"
 // claim, and the same path an Account API Key takes.
 func TestDescribeSourceNeverGuessesType(t *testing.T) {
 	for _, source := range []CredentialKind{
-		CredentialEnvKey, CredentialStoredKey, CredentialRoid, CredentialInteractive, CredentialNone,
+		CredentialEnvKey, CredentialStoredKey, CredentialRoid, CredentialNone,
 	} {
 		d := DescribeSource(source)
 		if d.Source != source {
@@ -29,7 +29,6 @@ func TestDescriptionIsSecretCredentialMatchesSource(t *testing.T) {
 		{CredentialEnvKey, true},
 		{CredentialStoredKey, true},
 		{CredentialRoid, false},
-		{CredentialInteractive, false},
 		{CredentialNone, false},
 	}
 	for _, c := range cases {
@@ -52,7 +51,6 @@ func TestDescriptionLabel(t *testing.T) {
 		{"unverified env secret", DescribeSource(CredentialEnvKey), "API credential"},
 		{"unverified stored secret", DescribeSource(CredentialStoredKey), "API credential"},
 		{"roid session", DescribeSource(CredentialRoid), "signed-in session"},
-		{"interactive session", DescribeSource(CredentialInteractive), "signed-in session"},
 		{"no credential", DescribeSource(CredentialNone), "credential"},
 		{
 			"verified personal PAT",

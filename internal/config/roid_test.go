@@ -14,8 +14,8 @@ func TestApplyEnvironmentAuthPicksRoidOnlyWhenTheEnvironmentNamesIt(t *testing.T
 		want string
 	}{
 		{"roid with an issuer", RemoteAuth{Provider: "roid", Issuer: "https://id.example.com"}, "https://id.example.com"},
-		{"no auth block keeps Firebase", RemoteAuth{}, ""},
-		{"firebase named", RemoteAuth{Provider: "firebase"}, ""},
+		{"no auth block", RemoteAuth{}, ""},
+		{"a provider without an issuer", RemoteAuth{Provider: "other"}, ""},
 		{"roid with no issuer is not usable", RemoteAuth{Provider: "roid"}, ""},
 		{"an unknown provider is not guessed at", RemoteAuth{Provider: "other", Issuer: "https://id.example.com"}, ""},
 	}
@@ -42,10 +42,10 @@ func TestRemoteEnvironmentReadsTheAuthBlock(t *testing.T) {
 }
 
 func TestRoidLoginLeavesExactlyOneCredentialAndNoSecretInTheFile(t *testing.T) {
-	c := &Config{AccountID: "acct-old", RefreshToken: "fb-refresh", APIKey: "pat", Firebase: &FirebaseConfig{APIKey: "k"},
+	c := &Config{AccountID: "acct-old", APIKey: "pat", hadRetiredSignIn: true,
 		AuthIssuer: "https://id.example.com", DefaultClusterID: "c1"}
 	c.ApplyRoidLogin("https://id.example.com", "p_alice", "acct1", "2026-10-15T00:00:00Z")
-	if c.RefreshToken != "" || c.APIKey != "" || c.Firebase != nil {
+	if c.APIKey != "" || c.HadRetiredSignIn() {
 		t.Fatalf("an older credential survived: %+v", c)
 	}
 	if c.Roid == nil || c.Roid.PersonID != "p_alice" || c.Roid.Issuer != "https://id.example.com" || c.AccountID != "acct1" {
@@ -74,7 +74,7 @@ func TestRoidSignInCountsOnlyForTheIssuerItWasMadeWith(t *testing.T) {
 	}
 	c.AuthIssuer = ""
 	if c.HasRoidSignIn() {
-		t.Fatal("a roid sign-in answered for a Firebase environment")
+		t.Fatal("a roid sign-in answered for an environment without an issuer")
 	}
 }
 
@@ -154,8 +154,8 @@ func TestCanonicalIssuerTrimsTheSlashAndLowercasesSchemeAndHost(t *testing.T) {
 }
 
 // F2: the CDN config is the one place the issuer is trusted from, and a hand-edited file. An
-// issuer that `config set auth-issuer` would refuse is refused here too, and the environment keeps
-// the Firebase sign-in.
+// issuer that `config set auth-issuer` would refuse is refused here too, and the environment gets
+// no issuer.
 func TestApplyEnvironmentAuthRefusesAnIssuerThatConfigSetWouldRefuse(t *testing.T) {
 	for _, issuer := range []string{
 		"http://id.example.com", "http://192.0.2.1", "https://id.example.com/realm",
@@ -167,7 +167,7 @@ func TestApplyEnvironmentAuthRefusesAnIssuerThatConfigSetWouldRefuse(t *testing.
 			t.Errorf("issuer %q was accepted", issuer)
 		}
 		if c.AuthIssuer != "" {
-			t.Errorf("issuer %q left AuthIssuer = %q; an invalid issuer keeps Firebase", issuer, c.AuthIssuer)
+			t.Errorf("issuer %q left AuthIssuer = %q; an invalid issuer gives none", issuer, c.AuthIssuer)
 		}
 	}
 }
@@ -184,7 +184,7 @@ func TestApplyEnvironmentAuthStoresTheCanonicalIssuer(t *testing.T) {
 
 func TestApplyEnvironmentAuthSaysNothingWhenThereIsNoRoidBlock(t *testing.T) {
 	c := &Config{AuthIssuer: "https://stale.example.com"}
-	for _, a := range []RemoteAuth{{}, {Provider: "firebase"}, {Provider: "roid"}, {Provider: "other", Issuer: "http://x"}} {
+	for _, a := range []RemoteAuth{{}, {Provider: "other"}, {Provider: "roid"}, {Provider: "other", Issuer: "http://x"}} {
 		if err := c.ApplyEnvironmentAuth(a); err != nil {
 			t.Errorf("%+v: %v", a, err)
 		}
@@ -209,8 +209,8 @@ func TestRoidSignInCountsAcrossATrailingSlashAndCaseOfTheHost(t *testing.T) {
 	}
 }
 
-// An invalid CDN issuer keeps Firebase, saves the environment, and says so once.
-func TestApplyRemoteEnvWithAnInvalidIssuerKeepsFirebaseAndSaysSoOnce(t *testing.T) {
+// An invalid CDN issuer gives none, saves the environment, and says so once.
+func TestApplyRemoteEnvWithAnInvalidIssuerLeavesItEmptyAndSaysSoOnce(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	var notice bytes.Buffer
 	previous := authNoticeWriter
@@ -225,7 +225,7 @@ func TestApplyRemoteEnvWithAnInvalidIssuerKeepsFirebaseAndSaysSoOnce(t *testing.
 		t.Fatal(err)
 	}
 	if cfg.AuthIssuer != "" {
-		t.Fatalf("AuthIssuer = %q, want Firebase", cfg.AuthIssuer)
+		t.Fatalf("AuthIssuer = %q, want none", cfg.AuthIssuer)
 	}
 	if lines := strings.Count(strings.TrimSpace(notice.String()), "\n") + 1; lines != 1 || !strings.Contains(notice.String(), "http://id.example.com") {
 		t.Fatalf("notice = %q, want one line naming the issuer", notice.String())

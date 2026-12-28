@@ -45,10 +45,10 @@ func TestTheRefreshAgainstTheFixtureFillsAStaleProdConfig(t *testing.T) {
 	stubIssuerCheck(t, nil)
 	cfg := &config.Config{ConsoleURL: "https://console.prod.example.test", ConductorURL: "https://api.prod.example.test"}
 
-	use, err := refreshThenUseRoidSignIn(cfg, textSignIn{out: &bytes.Buffer{}}, &bytes.Buffer{})
+	err := refreshThenCheckSignIn(cfg, textSignIn{out: &bytes.Buffer{}}, &bytes.Buffer{})
 
-	if !use || err != nil || cfg.AuthIssuer != "https://id.prod.example.test" || cfg.Env != "prod" {
-		t.Fatalf("use=%v err=%v issuer=%q env=%q", use, err, cfg.AuthIssuer, cfg.Env)
+	if err != nil || cfg.AuthIssuer != "https://id.prod.example.test" || cfg.Env != "prod" {
+		t.Fatalf("err=%v issuer=%q env=%q", err, cfg.AuthIssuer, cfg.Env)
 	}
 }
 
@@ -59,12 +59,12 @@ func TestTheBetaMoveAgainstTheFixtureLandsOnProd(t *testing.T) {
 	stubEndedSignIns(t)
 	cfg := &config.Config{}
 	cfg.ApplyEnvironment("beta", "https://console.beta.example.test", "https://api.beta.example.test")
-	cfg.RefreshToken = "refresh-1"
+	cfg.APIKey = "key-1"
 
 	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); !moved {
 		t.Fatal("not moved")
 	}
-	if cfg.Env != "prod" || cfg.ConductorURL != "https://api.prod.example.test" || cfg.AuthIssuer != "https://id.prod.example.test" || cfg.RefreshToken != "" {
+	if cfg.Env != "prod" || cfg.ConductorURL != "https://api.prod.example.test" || cfg.AuthIssuer != "https://id.prod.example.test" || cfg.APIKey != "" {
 		t.Fatalf("cfg %+v", cfg)
 	}
 }
@@ -81,7 +81,7 @@ func TestADevConfigIsLeftOnDevByBothSteps(t *testing.T) {
 	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); moved {
 		t.Fatal("dev was moved")
 	}
-	if _, err := refreshThenUseRoidSignIn(cfg, textSignIn{out: &bytes.Buffer{}}, &bytes.Buffer{}); err != nil || cfg.Env != "dev" || cfg.AuthIssuer != "https://id.dev.example.test" {
+	if err := refreshThenCheckSignIn(cfg, textSignIn{out: &bytes.Buffer{}}, &bytes.Buffer{}); err != nil || cfg.Env != "dev" || cfg.AuthIssuer != "https://id.dev.example.test" {
 		t.Fatalf("err=%v env=%q issuer=%q", err, cfg.Env, cfg.AuthIssuer)
 	}
 }

@@ -8,7 +8,7 @@ import (
 )
 
 // RemoteAuth is an environment's sign-in provider in the CDN config. An
-// environment with no auth block signs in through Firebase.
+// environment with no auth block has no sign-in.
 type RemoteAuth struct {
 	Provider string `json:"provider,omitempty"`
 	Issuer   string `json:"issuer,omitempty"`
@@ -67,9 +67,9 @@ func CanonicalIssuer(issuer string) string {
 }
 
 // ApplyEnvironmentAuth records the environment's sign-in provider. Only a
-// roid provider with a valid issuer selects roid; anything else, including
-// an unknown provider, keeps the Firebase sign-in. A roid block whose issuer
-// fails ValidateIssuer keeps Firebase and returns the reason, so the caller
+// roid provider with a valid issuer gives an issuer; anything else, including
+// an unknown provider, leaves it empty. A roid block whose issuer fails
+// ValidateIssuer also leaves it empty and returns the reason, so the caller
 // can say so once.
 func (c *Config) ApplyEnvironmentAuth(a RemoteAuth) error {
 	c.AuthIssuer = ""
@@ -94,9 +94,8 @@ func (c *Config) ApplyRoidLogin(issuer, personID, accountID, signedInAt string) 
 	c.Roid = &RoidSignIn{Issuer: issuer, PersonID: personID, SignedInAt: signedInAt}
 	c.AccountID = accountID
 	c.SignedInAt = signedInAt
-	c.RefreshToken = ""
 	c.APIKey = ""
-	c.Firebase = nil
+	c.hadRetiredSignIn = false
 	if accountID != "" {
 		c.RememberAccount(accountID, signedInAt)
 	}

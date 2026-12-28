@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -77,7 +78,7 @@ func (n *localNet) saw(host, path string) bool {
 }
 
 // gateCatalog serves the production entry and, when devAuth is not empty, a "dev" entry with the
-// dev URLs. devAuth "roid" gives the dev entry its issuer; "firebase" gives it no auth block.
+// dev URLs. devAuth "roid" gives the dev entry its issuer; "none" gives it no auth block.
 func gateCatalog(devAuth string) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		envs := map[string]any{"prod": map[string]any{
@@ -145,6 +146,7 @@ func gateNetwork(t *testing.T, extra map[string]http.Handler) *localNet {
 	resetCDNConfigCache()
 	t.Cleanup(func() { http.DefaultTransport, fetchCDNConfig = previous, previousFetch; resetCDNConfigCache() })
 	t.Setenv("RUNOS_CREDENTIAL_PASSPHRASE", "test-only-passphrase")
+	prepareRoidStore(t)
 	return n
 }
 
@@ -216,7 +218,7 @@ func TestLoginRefusesAMixedProfileBeforeAnyIssuerOrConductorRequest(t *testing.T
 				c.ConductorURL, c.ConsoleURL = gateDevAPI, gateDevConsole
 				return c
 			}, 0, gateDevAPI},
-		{"d: api-url and console-url of two environments, firebase", nil,
+		{"d: api-url and console-url of two environments, no issuer", nil,
 			func(t *testing.T, _ string) *config.Config {
 				c := &config.Config{}
 				c.ApplyEnvironment("beta", gatePresetCons, gateDevAPI)
@@ -289,8 +291,8 @@ func TestLoginWithABlankLegacyIssuerAndAConsoleOverrideInheritsNothing(t *testin
 	writeLegacyProfile(t, home, gatePresetCons, gatePresetAPI, "")
 	n := gateNetwork(t, nil)
 	_, err := loginJSON(t)
-	if err == nil {
-		t.Fatal("expected the stand-in conductor to stop the sign-in")
+	if !errors.Is(err, errNoSignInService) {
+		t.Fatal("expected a refusal, because nothing names the sign-in service")
 	}
 	if n.count(gateCDNHost) != 0 || n.count(gateIssuerHosts) != 0 {
 		t.Fatalf("catalog reads=%d issuer requests=%d, want none: the override is custom, so nothing is inherited", n.count(gateCDNHost), n.count(gateIssuerHosts))
@@ -327,13 +329,6 @@ func TestLoginStillWorksForEveryValidProfile(t *testing.T) {
 			writeLegacyProfile(t, home, gateDevConsole, gateDevAPI, gateDevIssuer)
 			return nil
 		}, "id.dev.example.test", "/device/authorize"},
-		{"explicit firebase with matching URLs", func(t *testing.T, _ string) *config.Config {
-			c := savePreset(t)
-			c.SetAPIURL(gateDevAPI, nil)
-			c.SetConsoleURL(gateDevConsole, nil)
-			c.SetAuthIssuer("firebase")
-			return c
-		}, "api.dev.example.test", "/auth/device/initiate"},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -351,7 +346,7 @@ func TestLoginStillWorksForEveryValidProfile(t *testing.T) {
 			if n.count(tt.reached) == 0 {
 				t.Fatalf("login never reached %s (saw %v)", tt.reached, n.paths)
 			}
-			if tt.path != "" && !strings.HasSuffix(tt.path, "initiate") && !n.saw(tt.reached, tt.path) {
+			if !n.saw(tt.reached, tt.path) {
 				t.Fatalf("%s never saw %s: %v", tt.reached, tt.path, n.paths[tt.reached])
 			}
 		})
@@ -433,11 +428,11 @@ func TestLoginAcceptsAClearedProfileThatMatchesOneCatalogEntry(t *testing.T) {
 		notReached string
 	}{
 		{"the entry names an issuer", "roid", nil, "id.dev.example.test", "api.dev.example.test"},
-		{"the entry names no issuer (Firebase)", "firebase", nil, "api.dev.example.test", "id.dev.example.test"},
+		{"the entry names no issuer", "none", nil, "", gateIssuerHosts + " " + gateAuthHosts},
 		{"the entry names an issuer, variables equal the saved URLs", "roid",
 			map[string]string{"RUNOS_API_URL": gateDevAPI, "CONSOLE_URL": gateDevConsole}, "id.dev.example.test", "api.dev.example.test"},
-		{"the entry names no issuer, variables equal the saved URLs", "firebase",
-			map[string]string{"RUNOS_API_URL": gateDevAPI, "CONSOLE_URL": gateDevConsole}, "api.dev.example.test", "id.dev.example.test"},
+		{"the entry names no issuer, variables equal the saved URLs", "none",
+			map[string]string{"RUNOS_API_URL": gateDevAPI, "CONSOLE_URL": gateDevConsole}, "", gateIssuerHosts + " " + gateAuthHosts},
 	}
 	for _, tt := range cases {
 		t.Run(tt.name, func(t *testing.T) {
@@ -449,7 +444,7 @@ func TestLoginAcceptsAClearedProfileThatMatchesOneCatalogEntry(t *testing.T) {
 				t.Fatal(err)
 			}
 			n := gateNetwork(t, map[string]http.Handler{gateCDNHost: gateCatalog(tt.devAuth)})
-			events, _ := loginJSON(t)
+			events, err := loginJSON(t)
 			for _, e := range eventsNamed(events, "error") {
 				if e.Reason == "environment_mismatch" {
 					t.Fatalf("a profile that matches one catalog entry was refused: %s", e.Message)
@@ -458,18 +453,17 @@ func TestLoginAcceptsAClearedProfileThatMatchesOneCatalogEntry(t *testing.T) {
 			if got := n.count(gateCDNHost); got != 1 {
 				t.Fatalf("%d catalog reads, want exactly one", got)
 			}
-			if tt.reached == "id.dev.example.test" {
-				if !n.saw("id.dev.example.test", "/device/authorize") {
-					t.Fatalf("the dev issuer never saw /device/authorize: %v", n.paths)
-				}
-			} else if n.count(tt.reached) == 0 {
-				t.Fatalf("login never reached %s: %v", tt.reached, n.paths)
+			if tt.reached != "" && !n.saw(tt.reached, "/device/authorize") {
+				t.Fatalf("the issuer never saw /device/authorize: %v", n.paths)
+			}
+			if tt.reached == "" && !errors.Is(err, errNoSignInService) {
+				t.Fatalf("err = %v, want a refusal, because nothing names the sign-in service", err)
 			}
 			if n.count("id.example.com") != 0 || n.count(tt.notReached) != 0 {
-				t.Fatalf("login reached a destination of another sign-in method: %v", n.paths)
+				t.Fatalf("login reached a destination it must not reach: %v", n.paths)
 			}
 			saved, err := config.LoadLocal()
-			if err != nil || saved.EnvAuthIssuer != map[string]string{"roid": gateDevIssuer, "firebase": ""}[tt.devAuth] || saved.Env != "dev" {
+			if err != nil || saved.EnvAuthIssuer != map[string]string{"roid": gateDevIssuer, "none": ""}[tt.devAuth] || saved.Env != "dev" {
 				t.Fatalf("saved profile env=%q record=%q err=%v, want the dev environment recorded", saved.Env, saved.EnvAuthIssuer, err)
 			}
 		})
@@ -528,7 +522,7 @@ func TestRetiredEnvironmentIsNotMovedWhileAURLVariableIsSet(t *testing.T) {
 			})
 			events, err := loginJSON(t)
 			if err == nil {
-				t.Fatal("expected the stand-in conductor to stop the sign-in")
+				t.Fatal("expected a refusal, because nothing names the sign-in service")
 			}
 			for _, e := range eventsNamed(events, "error") {
 				if e.Reason == "environment_mismatch" || e.Reason == "credential_store" {

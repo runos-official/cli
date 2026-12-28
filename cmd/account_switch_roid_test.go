@@ -1,15 +1,14 @@
 package cmd
 
 import (
-	"io"
 	"net/http"
 	"testing"
 
 	"github.com/runos-official/cli/internal/config"
 )
 
-// FCR 1462: a switch ignored the identity service sign-in and opened the old browser sign-in, which
-// waits for ever on a machine without a browser.
+// FCR 1462: a switch ignored the saved sign-in and opened a browser, which waits for ever on a machine
+// without one.
 func TestAnIdentityServiceSignInSwitchesToAMemberAccountWithoutABrowser(t *testing.T) {
 	for _, tc := range []struct {
 		name, account string
@@ -22,12 +21,6 @@ func TestAnIdentityServiceSignInSwitchesToAMemberAccountWithoutABrowser(t *testi
 			cfg := signedInRoid(t, []string{"aaaaa", "bbbbb"}, http.NotFoundHandler())
 			cfg.DefaultClusterID = "c1"
 			command, daemon := switchTestCommandWithDaemon(t)
-			previous := authenticateInBrowser
-			authenticateInBrowser = func(*config.Config, io.Writer) (browserSession, error) {
-				t.Error("the browser sign-in started")
-				return browserSession{}, io.EOF
-			}
-			t.Cleanup(func() { authenticateInBrowser = previous })
 
 			switched, err := switchWithStoredCredential(command, cfg, tc.account, "aaaaa")
 

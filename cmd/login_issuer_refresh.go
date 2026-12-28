@@ -90,7 +90,7 @@ refreshEmptyAuthIssuer fills an empty sign-in issuer from the CDN config, once, 
 
 The CLI stamps the issuer into config.json only when an environment is applied. A config made
 before the environment named an issuer kept an empty one for ever. This reads the environment's
-current entry and stores the issuer it names, then the caller goes on to the normal roid check.
+current entry and stores the issuer it names, then the caller goes on to the check of the issuer.
 
 The environment is the config's own label when the label is true. A config with no label (an old
 one) or a label its URLs no longer match is the CDN environment whose console and API URLs it holds
@@ -98,13 +98,12 @@ exactly, when exactly one does; the label is stamped then. A config whose URLs e
 custom and is left alone.
 
 A unique catalog entry that names no issuer settles a profile whose issuer a URL setter cleared (the
-profile is that environment, and it signs in through Firebase); it fills nothing and says nothing.
+profile is that environment); it fills nothing and says nothing.
 
-It does nothing when an issuer is already stored (never replaced), when the person chose firebase
-(config set auth-issuer firebase), when RUNOS_API_URL or CONSOLE_URL changes an effective URL (the saved
+It does nothing when an issuer is already stored (never replaced), when RUNOS_API_URL or CONSOLE_URL changes an effective URL (the saved
 URLs are not the ones in force, so the catalog entry that matches them is not this sign-in's), when the CDN
-cannot be read, or when the environment names no valid issuer. None of those is an error:
-the sign-in goes on exactly as before. When it fills the issuer it says so once.
+cannot be read, or when the environment names no valid issuer. None of those is an error here:
+the check that follows says what is missing. When it fills the issuer it says so once.
 */
 func refreshEmptyAuthIssuer(cfg *config.Config, report signInReporter, notice io.Writer) {
 	if cfg.AuthIssuer != "" || cfg.AuthIssuerExplicit || environmentOverridden(cfg) {
@@ -136,9 +135,9 @@ func refreshEmptyAuthIssuer(cfg *config.Config, report signInReporter, notice io
 		*cfg = before
 		return
 	}
-	// A unique catalog entry that names no issuer (Firebase) still settles a profile whose
-	// issuer a URL setter cleared: it IS that environment, and the environment signs in through
-	// Firebase. The stamp drops the record of the cleared issuer, so the gate accepts the profile.
+	// A unique catalog entry that names no issuer still settles a profile whose issuer a URL
+	// setter cleared: it IS that environment. The stamp drops the record of the cleared issuer, so
+	// the consistency gate accepts the profile.
 	// Any other profile with no issuer to fill is left as it was.
 	if cfg.AuthIssuer == "" && (labelled || before.EnvAuthIssuer == "") {
 		*cfg = before

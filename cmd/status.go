@@ -105,7 +105,7 @@ func runCLIStatus(cmd *cobra.Command, args []string) error {
 			return statusRefused(cmd, jsonOutput, gate)
 		}
 		if err != nil {
-			status["authError"] = err.Error()
+			applyAuthError(status, err)
 			break
 		}
 		status["authenticated"] = true
@@ -119,36 +119,10 @@ func runCLIStatus(cmd *cobra.Command, args []string) error {
 		}
 		applySessionProbe(status, probe, known)
 		profile = probe.profile
-	case authFirebase:
-		_, err := auth.RefreshIDToken(cfg.RefreshToken, cfg.Firebase.APIKey)
-		if err != nil {
-			// FCR160. A refresh that could not COMPLETE and a refresh that was REFUSED are
-			// different facts with different remedies, and this had one bucket for both. A ten
-			// second timeout against Google's token endpoint reported the person as signed out and
-			// handed RunOS Desktop the raw Go error, request URL and API key included, to render in
-			// the menu bar. `authErrorKind` is the flag a client branches on; `authError` is the
-			// sentence a person reads; `authErrorDetail` is for whoever is diagnosing it.
-			kind, message := classifyAuthError(err)
-			status["authenticated"] = false
-			status["authError"] = message
-			status["authErrorKind"] = kind
-			status["authErrorDetail"] = redactAPIKey(err.Error())
-		} else {
-			status["authenticated"] = true
-			status["authMethod"] = string(method)
-
-			// Use stored sign-in timestamp
-			if cfg.SignedInAt != "" {
-				status["signedInAt"] = cfg.SignedInAt
-			}
-
-			// A refresh proves Firebase still knows the user; it does NOT prove conductor still
-			// accepts the sign-in, because the session bound lives there. See probeSession.
-			probe, known, gate := probeSession(cfg)
-			if gate != nil {
-				return statusRefused(cmd, jsonOutput, gate)
-			}
-			applySessionProbe(status, probe, known)
+	case authNone:
+		if cfg.HadRetiredSignIn() {
+			status["authError"] = auth.SignInAgain
+			status["authErrorKind"] = authErrorRejected
 		}
 	}
 
@@ -353,13 +327,8 @@ func statusGetJSON(cfg *config.Config, token, path string, out any) error {
 }
 
 /*
-What CONDUCTOR says about the current sign-in, which is a different question from whether Firebase
-will still mint a token.
-
-Until conductor bounded a session, those two answers could not disagree: a refresh token minted ID
-tokens indefinitely, so `runos status` reported "authenticated" long after the VPN session, on the
-same underlying sign-in, had expired. A Firebase refresh cannot answer the new question, because
-Firebase does not know the rule. Only conductor does, so status asks it.
+What CONDUCTOR says about the current sign-in, which is a different question from whether the
+identity service will still give a token. Conductor has its own bound on a session, so status asks it.
 
 UNREACHABLE IS NOT EXPIRED. A laptop on a train must not be told its session has ended: that would
 send someone through a browser sign-in to fix a problem they do not have. `known` is false for
@@ -375,24 +344,10 @@ type sessionProbe struct {
 	 conductor will not take for some other reason.
 
 	 The two need telling apart because they are different situations with the same remedy, and a
-	 flag named `sessionExpired` must not be set for a token that was refused as invalid. Measured
-	 on a live machine 2026-08-31: a credential minted against one Firebase project, used against a
-	 conductor that verifies another, is refused with `Invalid token` and nothing about it has
-	 expired. Both still send the person to `runos login`, which is why the distinction is easy to
+	 flag named `sessionExpired` must not be set for a token that was refused as invalid. Both still send the person to `runos login`, which is why the distinction is easy to
 	 lose and worth keeping.
 	*/
 	expired bool
-}
-
-func probeSession(cfg *config.Config) (sessionProbe, bool, error) {
-	if cfg.GetAccountID() == "" || cfg.GetAPIURLQuiet() == "" {
-		return sessionProbe{}, false, nil
-	}
-	token, err := auth.ResolveToken(cfg)
-	if err != nil {
-		return sessionProbe{}, false, nil
-	}
-	return probeSessionWithToken(cfg, token)
 }
 
 func probeSessionWithToken(cfg *config.Config, token string) (sessionProbe, bool, error) {
@@ -468,8 +423,7 @@ Whether conductor accepts this credential, decided from the status code alone.
 MEASURED 2026-08-31. This used to report a refusal ONLY for `auth.session_expired` and call every
 other 401 "nothing learned", which produced a machine where `runos clusters list` answered
 `authentication refused (401): Invalid token` and `runos status` answered `Authentication: ✓ Logged
-in`, seconds apart, from one credential. A token minted against another Firebase project does that,
-and so does any other reason conductor will not take it.
+in`, seconds apart, from one credential.
 
 A 401 IS something learned: the credential is refused. 403 and 5xx are not. A 403 means the
 credential was ACCEPTED and this one action is not allowed, and calling that a sign-out would send
@@ -496,8 +450,8 @@ func sessionProbeVerdict(statusCode int) (accepted, known bool) {
 /*
 What to say when conductor refuses the credential but did not say the session aged out.
 
-"Your session has expired" would be a guess. The token may belong to another environment, another
-Firebase project, or be wrong in a way nobody here can name. What is certain is that conductor will
+"Your session has expired" would be a guess. The token may belong to another environment, or be
+wrong in a way nobody here can name. What is certain is that conductor will
 not take it and that signing in again is the thing to try, so the sentence says exactly that and
 keeps conductor's own words for whoever is diagnosing it.
 */

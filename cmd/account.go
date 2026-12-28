@@ -91,55 +91,39 @@ func authenticateAndSwitchAccount(cmd *cobra.Command, requestedAccountID string)
 	/*
 	   TRY THE CREDENTIAL THIS MACHINE ALREADY HAS.
 
-	   Switching used to sign in through the browser every single time, and
-	   because the config held one refresh token it also signed you out of the
-	   account you left. So moving between two accounts, which this product asks
-	   people to do, cost a browser round-trip each way and lost the session
-	   behind you. Reported by an operator moving between a provider account and
-	   the tenant account it allocates to.
+	   The current sign-in opens every account its person is a member of, and an
+	   account can have its own stored API key. Then a switch needs no browser.
 
-	   The stored credential is USED, not merely checked: a refresh token can be
-	   revoked or expire and the only way to know is to spend it. So it becomes
-	   active, gets exercised, and the browser is the fallback when it fails.
-	   That keeps the old path intact for every case where there is nothing
-	   stored, which includes the first switch after an upgrade.
+	   The credential is USED, not merely checked: a sign-in can be revoked or
+	   expire and the only way to know is to spend it. So it becomes active, gets
+	   exercised, and the browser is the fallback when it fails.
 	*/
 	if switched, switchErr := switchWithStoredCredential(cmd, cfg, requestedAccountID, previousAccountID); switched {
 		return switchErr
 	}
 
-	// The API gives the code and the Console confirms it, so they must belong to one environment
-	// (FCR 3704). This sign-in does not use the issuer, so the issuer cases of `runos login` stay out.
-	if mm := config.CheckAPIAndConsoleAgree(cfg); mm != nil {
-		return mm
-	}
-	session, err := authenticateInBrowser(cfg, progress)
+	socketPath, _ := cmd.Flags().GetString("socket")
+	var vpnResult vpnSynchronization
+	err = interactiveLoginReportingWith(cmd, textSignIn{out: progress}, false, true, signInOptions{
+		account: requestedAccountID,
+		accountChanged: func(previous, current string) {
+			vpnResult = disconnectVPNForAccountChange(socketPath, previous, current)
+		},
+	})
 	if err != nil {
 		return err
 	}
-	// The sign-in lands on the login's DEFAULT account, which is often not the one asked for. A
-	// requested account the login is a member of is opened by the same session, so it becomes the
-	// active account instead of failing the switch.
-	memberships, omitted := sessionMemberships(cfg, session)
-	activeAccountID, err := verifyRequestedAccount(requestedAccountID, session.AccountID, memberships, omitted)
-	if err != nil {
-		return err
+	if cfg, err = config.Load(); err != nil {
+		return fmt.Errorf("failed to load config: %w", err)
 	}
-	session.AccountID = activeAccountID
-	if err := endRoidSignIn(cmd, cfg); err != nil {
-		return err
-	}
-	commitBrowserSession(cfg, session, memberships)
-	if err := cfg.Save(); err != nil {
-		return fmt.Errorf("failed to save account context: %w", err)
+	if cfg.AccountID == "" {
+		return errors.New("you are signed in, but you are not a member of any account yet")
 	}
 	forgetCommandListChecks(cfg)
 
-	socketPath, _ := cmd.Flags().GetString("socket")
-	vpnResult := disconnectVPNForAccountChange(socketPath, previousAccountID, cfg.GetAccountID())
-	result := accountSwitchResult{SchemaVersion: accountSwitchSchemaVersion, AccountID: session.AccountID, AccountChanged: previousAccountID != session.AccountID, VPN: vpnResult}
+	result := accountSwitchResult{SchemaVersion: accountSwitchSchemaVersion, AccountID: cfg.AccountID, AccountChanged: previousAccountID != cfg.AccountID, VPN: vpnResult}
 	return emitAccountResult(cmd, result, func() {
-		fmt.Fprintf(cmd.OutOrStdout(), "Active account: %s\n", session.AccountID)
+		fmt.Fprintf(cmd.OutOrStdout(), "Active account: %s\n", cfg.AccountID)
 		if vpnResult.Message != "" {
 			fmt.Fprintln(cmd.OutOrStdout(), vpnResult.Message)
 		}
@@ -151,12 +135,12 @@ Switch using the credential already on disk, or report that it could not.
 
 Returns (false, nil) when there is nothing to try, which is the caller's signal
 to open a browser. Returns (true, nil) on success and (true, err) only for a
-failure the person has to act on: a failed save, or a stored credential whose
-login is no longer a member of the account. Falling back to the browser on
-every error would hide a real problem behind a login prompt.
+failure the person has to act on: a failed save, or a stored API key that no
+longer opens the account. Falling back to the browser on every error would hide
+a real problem behind a login prompt.
 
-The config is REVERTED when the credential is dead or its login is not a
-member. Leaving a stale account active would mean the switch both failed and
+The config is REVERTED when the credential is dead or does not open the
+account. Leaving a stale account active would mean the switch both failed and
 changed the account, and the next command would talk to the wrong one.
 */
 func switchWithStoredCredential(cmd *cobra.Command, cfg *config.Config, requestedAccountID, previousAccountID string) (bool, error) {
@@ -195,10 +179,9 @@ func switchWithStoredCredential(cmd *cobra.Command, cfg *config.Config, requeste
 
 	before := cfg.Clone()
 	now := time.Now().UTC().Format(time.RFC3339)
-	sharedActiveSession := shareActiveSessionWith(cfg, requestedAccountID)
-	if !sharedActiveSession && roidSignInOpens(cfg, requestedAccountID) {
+	signInOpens := roidSignInOpens(cfg, requestedAccountID)
+	if signInOpens {
 		cfg.ActivateAccount(requestedAccountID, now)
-		sharedActiveSession = true
 	} else if !cfg.ActivateStoredAccount(requestedAccountID, now) {
 		*cfg = before
 		return false, nil
@@ -209,9 +192,8 @@ func switchWithStoredCredential(cmd *cobra.Command, cfg *config.Config, requeste
 		fmt.Fprintf(cmd.ErrOrStderr(), "The saved sign-in for %s is no longer valid, so signing in again.\n", requestedAccountID)
 		return false, nil
 	}
-	// shareActiveSessionWith only stores a session after conductor listed the account, so asking
-	// again would spend a second round trip on an answer already in hand.
-	if !sharedActiveSession {
+	// The identity service already said that the person is a member.
+	if !signInOpens {
 		if err := confirmMembership(cfg, token, requestedAccountID, cmd.ErrOrStderr()); err != nil {
 			*cfg = before
 			return true, err
@@ -230,8 +212,8 @@ func switchWithStoredCredential(cmd *cobra.Command, cfg *config.Config, requeste
 		AccountChanged: previousAccountID != requestedAccountID,
 		VPN:            vpnResult,
 	}
-	source := "used the saved sign-in"
-	if sharedActiveSession {
+	source := "used the saved API key"
+	if signInOpens {
 		source = "used your current sign-in, which is a member"
 	}
 	return true, emitAccountResult(cmd, result, func() {
@@ -321,7 +303,7 @@ func runAccountForget(cmd *cobra.Command, args []string) error {
 	if wasActive {
 		/*
 		 Forgetting the account you are ON is a sign-out, so it goes through the one helper that
-		 knows what that means. Clearing the five credential fields by hand here missed
+		 knows what that means. Clearing the credential fields by hand here missed
 		 DefaultClusterID, which is account-scoped: forgetting the active account left its default
 		 cluster behind, and the next command answered "Cluster <cid> not found in account <aid>",
 		 which is the exact defect ClearSession was written to remove.

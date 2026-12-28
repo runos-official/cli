@@ -34,6 +34,5 @@ func catalogForURLSetter() *config.RemoteConfig {
 // environment, and the one step that completes the profile.
 func clearedIssuerNotice(issuer string) string {
 	return fmt.Sprintf("Note: the sign-in issuer %s belongs to the previous environment, so it was cleared.\n"+
-		"Name the issuer of this environment: runos config set auth-issuer <issuer-url>\n"+
-		"or sign in through Firebase: runos config set auth-issuer %s\n", issuer, authIssuerFirebase)
+		"Name the issuer of this environment: runos config set auth-issuer <issuer-url>\n", issuer)
 }

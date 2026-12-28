@@ -38,7 +38,6 @@ func TestLogoutTakesTheTunnelDownWithTheIdentity(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
 	daemon.tunnelUp = true // the case this test is about: there IS a tunnel to take down
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	out, err := runLogoutCommand(t, daemon.path)
@@ -68,8 +67,8 @@ func TestLogoutTakesTheTunnelDownWithTheIdentity(t *testing.T) {
 	}
 	// And the credential is gone, which was the only thing it did before.
 	cfg := readConfig(t)
-	if cfg["refresh_token"] != nil && cfg["refresh_token"] != "" {
-		t.Errorf("the credential must be cleared, got %v", cfg["refresh_token"])
+	if cfg["roid"] != nil {
+		t.Errorf("the sign-in must be cleared, got %v", cfg["roid"])
 	}
 	if cfg["account_id"] != nil && cfg["account_id"] != "" {
 		t.Errorf("the active account must be cleared, got %v", cfg["account_id"])
@@ -86,7 +85,6 @@ fixes.
 */
 func TestLogoutWorksOnAMachineWithNoVPNService(t *testing.T) {
 	conductor := newFakeConductor(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	out, err := runLogoutCommand(t, "/nonexistent/there-is-no-daemon.sock")
@@ -97,8 +95,8 @@ func TestLogoutWorksOnAMachineWithNoVPNService(t *testing.T) {
 	if strings.Contains(out, "Disconnected the VPN") {
 		t.Errorf("nothing was disconnected, so it must not claim so, got %q", out)
 	}
-	if cfg := readConfig(t); cfg["refresh_token"] != nil && cfg["refresh_token"] != "" {
-		t.Error("the credential must still be cleared")
+	if readConfig(t)["roid"] != nil {
+		t.Error("the sign-in must still be cleared")
 	}
 }
 
@@ -106,7 +104,6 @@ func TestLogoutWorksOnAMachineWithNoVPNService(t *testing.T) {
 func TestLogoutOnAnAlreadySignedOutMachineIsQuiet(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "", false)
 
 	out, err := runLogoutCommand(t, daemon.path)
@@ -132,7 +129,6 @@ The sign-out itself is unaffected. Only the sentence was wrong.
 func TestLogoutWithNoTunnelUpDoesNotClaimADisconnect(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t) // tunnelUp is false
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	out, err := runLogoutCommand(t, daemon.path)

@@ -43,7 +43,7 @@ func init() {
 }
 
 // hideAccessUnlessRoid keeps 'runos access' out of the help of an environment
-// that signs in through Firebase, where every access command refuses. The
+// that names no identity service, where every access command refuses. The
 // command still runs there and says why it refuses.
 func hideAccessUnlessRoid() {
 	cfg, err := config.LoadLocal() // no network at start-up

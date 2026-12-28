@@ -76,7 +76,7 @@ func (c *Client) RefuseStoredSecret(act string) error {
 	// (auth.ResolveToken's priority order), so this remedy must say to
 	// unset it too; otherwise the retry it asks for still resolves the
 	// same env-var bearer. A stored secret has no such override to
-	// mention: 'runos login' alone replaces it (ApplySessionLogin clears
+	// mention: 'runos login' alone replaces it (ApplyRoidLogin clears
 	// cfg.APIKey).
 	retry := "Sign in interactively with 'runos login' and retry."
 	if c.kind == auth.CredentialStoredKey {

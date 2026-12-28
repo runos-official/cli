@@ -60,9 +60,9 @@ func TestApplyEnvironmentRecordsThePresetProvenance(t *testing.T) {
 
 func TestApplyEnvironmentAuthEndsAnExplicitChoice(t *testing.T) {
 	c := presetConfig(t)
-	c.SetAuthIssuer("firebase")
-	if !c.AuthIssuerExplicit || c.AuthIssuer != "" {
-		t.Fatalf("explicit firebase = %v issuer %q", c.AuthIssuerExplicit, c.AuthIssuer)
+	c.SetAuthIssuer(provDevIssuer)
+	if !c.AuthIssuerExplicit || c.AuthIssuer != provDevIssuer {
+		t.Fatalf("explicit = %v issuer %q", c.AuthIssuerExplicit, c.AuthIssuer)
 	}
 	if err := c.ApplyEnvironmentAuth(RemoteAuth{Provider: AuthProviderRoid, Issuer: provPresetIssuer}); err != nil {
 		t.Fatal(err)
@@ -131,15 +131,11 @@ func TestTheThreeSettersEndInOneStateInAnyOrder(t *testing.T) {
 	}
 }
 
-func TestSetAuthIssuerStoresTheCanonicalIssuerOrFirebase(t *testing.T) {
+func TestSetAuthIssuerStoresTheCanonicalIssuer(t *testing.T) {
 	c := presetConfig(t)
 	c.SetAuthIssuer(" HTTPS://ID.Dev.Example.test/ ")
 	if c.AuthIssuer != provDevIssuer || !c.AuthIssuerExplicit {
 		t.Fatalf("issuer=%q explicit=%v", c.AuthIssuer, c.AuthIssuerExplicit)
-	}
-	c.SetAuthIssuer("firebase")
-	if c.AuthIssuer != "" || !c.AuthIssuerExplicit {
-		t.Fatalf("firebase: issuer=%q explicit=%v", c.AuthIssuer, c.AuthIssuerExplicit)
 	}
 }
 
@@ -159,7 +155,6 @@ func TestGetEnvReportsCustomForEveryProvenanceMismatch(t *testing.T) {
 		{"stored console differs from the preset", "", "", func(c *Config) { c.ConsoleURL = provDevConsole }, EnvCustom},
 		{"stored api differs from the preset", "", "", func(c *Config) { c.ConductorURL = provDevAPI }, EnvCustom},
 		{"explicit issuer differs from the preset", "", "", func(c *Config) { c.SetAuthIssuer(provDevIssuer) }, EnvCustom},
-		{"explicit firebase on a roid preset", "", "", func(c *Config) { c.SetAuthIssuer("firebase") }, EnvCustom},
 		{"explicit issuer equals the preset", "", "", func(c *Config) { c.SetAuthIssuer(provPresetIssuer) }, "prod"},
 		{"recorded issuer differs from the stored one", "", "", func(c *Config) { c.AuthIssuer = provDevIssuer }, EnvCustom},
 		{"cleared inherited issuer", "", "", func(c *Config) { c.AuthIssuer = "" }, EnvCustom},

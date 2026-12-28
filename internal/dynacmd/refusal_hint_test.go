@@ -114,7 +114,7 @@ func TestFormatRefusalHint(t *testing.T) {
 		if !ok || !contains(msg, sentence) || !contains(msg, "human sign-in") || contains(msg, "API keys") {
 			t.Errorf("ok=%v, want the server's sentence and the sign-in line, got:\n%s", ok, msg)
 		}
-		if msg, ok := formatRefusalHint(&APIError{StatusCode: 403, Body: body}, auth.CredentialInteractive); ok {
+		if msg, ok := formatRefusalHint(&APIError{StatusCode: 403, Body: body}, auth.CredentialRoid); ok {
 			t.Errorf("an older sign-in keeps the server's own sentence, got:\n%s", msg)
 		}
 	})

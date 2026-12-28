@@ -2,7 +2,6 @@ package roidauth
 
 import (
 	"encoding/json"
-	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -103,9 +102,8 @@ func TestCheckIssuerDoesNotFollowARedirect(t *testing.T) {
 	if err == nil {
 		t.Fatal("a redirect to another host's discovery document was accepted")
 	}
-	var nd *IssuerNotDeployedError
-	if errors.As(err, &nd) || !strings.Contains(err.Error(), "307") {
-		t.Fatalf("error %q: a redirect is a bad answer, not a not-deployed answer", err)
+	if !strings.Contains(err.Error(), "307") {
+		t.Fatalf("error %q does not name the redirect", err)
 	}
 }
 
@@ -122,9 +120,8 @@ func TestCheckIssuerRefusesAnOversizedDocument(t *testing.T) {
 	}
 }
 
-// Only a definitive "not deployed" answer is typed as such. The caller falls back to Firebase on
-// that and on nothing else.
-func TestCheckIssuerTypesOnlyA404Or410AsNotDeployed(t *testing.T) {
+// Every answer that is not a valid document is refused, with the status or the reason.
+func TestCheckIssuerNamesWhatWentWrong(t *testing.T) {
 	closed := httptest.NewServer(http.NotFoundHandler())
 	closedURL := closed.URL
 	closed.Close()
@@ -140,48 +137,31 @@ func TestCheckIssuerTypesOnlyA404Or410AsNotDeployed(t *testing.T) {
 	}
 
 	for _, tc := range []struct {
-		name        string
-		issuer      string
-		notDeployed bool
-		wantInErr   string
+		name      string
+		issuer    string
+		wantInErr string
 	}{
-		{"404", status(404), true, "404"},
-		{"410", status(410), true, "410"},
-		{"500", status(500), false, "500"},
-		{"502", status(502), false, "502"},
-		{"503", status(503), false, "503"},
-		{"401", status(401), false, "401"},
-		{"403", status(403), false, "403"},
-		{"302", status(302), false, "302"},
-		{"connection refused", closedURL, false, "reach"},
-		{"connection reset", reset.URL, false, "reach"},
-		{"404 behind an untrusted certificate", tlsUntrusted.URL, false, "reach"},
+		{"404", status(404), "404"},
+		{"410", status(410), "410"},
+		{"500", status(500), "500"},
+		{"502", status(502), "502"},
+		{"503", status(503), "503"},
+		{"401", status(401), "401"},
+		{"403", status(403), "403"},
+		{"302", status(302), "302"},
+		{"connection refused", closedURL, "reach"},
+		{"connection reset", reset.URL, "reach"},
+		{"404 behind an untrusted certificate", tlsUntrusted.URL, "reach"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			err := CheckIssuer(tc.issuer, 2*time.Second)
 			if err == nil {
 				t.Fatal("accepted")
 			}
-			var nd *IssuerNotDeployedError
-			if got := errors.As(err, &nd); got != tc.notDeployed {
-				t.Fatalf("NotDeployed = %v, want %v (%v)", got, tc.notDeployed, err)
-			}
 			if !strings.Contains(err.Error(), tc.wantInErr) {
 				t.Fatalf("error %q does not mention %q", err, tc.wantInErr)
 			}
 		})
-	}
-}
-
-// A timeout is a transport failure, not a not-deployed answer.
-func TestCheckIssuerATimeoutIsNotANotDeployedAnswer(t *testing.T) {
-	release := make(chan struct{})
-	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
-	t.Cleanup(func() { close(release); slow.Close() })
-	err := CheckIssuer(slow.URL, 100*time.Millisecond)
-	var nd *IssuerNotDeployedError
-	if err == nil || errors.As(err, &nd) {
-		t.Fatalf("err = %v", err)
 	}
 }
 
@@ -198,8 +178,7 @@ func TestCheckIssuerRefusesAnIssuerItWouldNotSignInAgainst(t *testing.T) {
 			t.Errorf("CheckIssuer(%q) accepted", issuer)
 			continue
 		}
-		var nd *IssuerNotDeployedError
-		if errors.As(err, &nd) || strings.Contains(err.Error(), "could not reach") {
+		if strings.Contains(err.Error(), "could not reach") {
 			t.Errorf("CheckIssuer(%q) = %v; it must refuse before it connects", issuer, err)
 		}
 	}

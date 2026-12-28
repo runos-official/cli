@@ -38,11 +38,9 @@ func signedInOnBeta() *config.Config {
 	cfg := &config.Config{}
 	cfg.ApplyEnvironment("beta", betaConsole, betaAPI)
 	cfg.AccountID = "acct-1"
-	cfg.RefreshToken = "refresh-1"
 	cfg.APIKey = "key-1"
-	cfg.Firebase = &config.FirebaseConfig{ProjectID: "beta-project"}
 	cfg.DefaultClusterID = "cluster-1"
-	cfg.KnownAccounts = []config.KnownAccount{{AccountID: "acct-1", Active: true, RefreshToken: "refresh-1"}}
+	cfg.KnownAccounts = []config.KnownAccount{{AccountID: "acct-1", Active: true, APIKey: "key-1"}}
 	cfg.Roid = &config.RoidSignIn{Issuer: "https://id.beta.example.com", PersonID: "p_1"}
 	return cfg
 }
@@ -92,10 +90,10 @@ func TestABetaEnvironmentMovesToTheCDNDefaultAndEndsTheBetaSession(t *testing.T)
 	if cfg.Env != "prod" || cfg.ConsoleURL != "https://console.example.com" || cfg.ConductorURL != "https://api.example.com" || cfg.AuthIssuer != refreshIssuer {
 		t.Fatalf("environment not taken from the CDN default: %+v", cfg)
 	}
-	if cfg.RefreshToken != "" || cfg.APIKey != "" || cfg.Firebase != nil || cfg.Roid != nil || cfg.AccountID != "" || cfg.DefaultClusterID != "" {
+	if cfg.APIKey != "" || cfg.Roid != nil || cfg.AccountID != "" || cfg.DefaultClusterID != "" {
 		t.Fatalf("beta session carried over: %+v", cfg)
 	}
-	if len(cfg.KnownAccounts) != 1 || cfg.KnownAccounts[0].AccountID != "acct-1" || cfg.KnownAccounts[0].RefreshToken != "" {
+	if len(cfg.KnownAccounts) != 1 || cfg.KnownAccounts[0].AccountID != "acct-1" || cfg.KnownAccounts[0].APIKey != "" {
 		t.Fatalf("known accounts: want the entry kept and its credential gone, got %+v", cfg.KnownAccounts)
 	}
 	if *ended != 1 {
@@ -105,7 +103,7 @@ func TestABetaEnvironmentMovesToTheCDNDefaultAndEndsTheBetaSession(t *testing.T)
 		t.Fatalf("stderr %q, want one line naming beta", stderr)
 	}
 	saved, err := config.Load()
-	if err != nil || saved.Env != "prod" || saved.RefreshToken != "" || saved.AuthIssuer != refreshIssuer {
+	if err != nil || saved.Env != "prod" || saved.APIKey != "" || saved.AuthIssuer != refreshIssuer {
 		t.Fatalf("saved config %+v err=%v", saved, err)
 	}
 }
@@ -117,7 +115,7 @@ func TestBetaURLsWithoutTheLabelMoveToo(t *testing.T) {
 	cfg := signedInOnBeta()
 	cfg.Env, cfg.EnvAPIURL = "", ""
 
-	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); !moved || cfg.Env != "prod" || cfg.RefreshToken != "" {
+	if _, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}}); !moved || cfg.Env != "prod" || cfg.APIKey != "" {
 		t.Fatalf("moved=%v cfg=%+v", moved, cfg)
 	}
 }
@@ -131,7 +129,7 @@ func TestACustomEnvironmentIsNeverMoved(t *testing.T) {
 
 	stderr, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}})
 
-	if moved || stderr != "" || *ended != 0 || cfg.ConductorURL != "http://localhost:3025" || cfg.RefreshToken != "refresh-1" {
+	if moved || stderr != "" || *ended != 0 || cfg.ConductorURL != "http://localhost:3025" || cfg.APIKey != "key-1" {
 		t.Fatalf("moved=%v stderr=%q ended=%d cfg=%+v, want custom left alone", moved, stderr, *ended, cfg)
 	}
 }
@@ -155,7 +153,7 @@ func TestAnUnreadableCDNChangesNothing(t *testing.T) {
 
 	stderr, moved := runMove(t, cfg, textSignIn{out: &bytes.Buffer{}})
 
-	if moved || stderr != "" || *ended != 0 || cfg.Env != "beta" || cfg.RefreshToken != "refresh-1" || cfg.Roid == nil {
+	if moved || stderr != "" || *ended != 0 || cfg.Env != "beta" || cfg.APIKey != "key-1" || cfg.Roid == nil {
 		t.Fatalf("moved=%v stderr=%q ended=%d cfg=%+v", moved, stderr, *ended, cfg)
 	}
 }

@@ -156,15 +156,14 @@ func TestValidateConfigSet(t *testing.T) {
 		{"api-url http on a localhost-prefixed name rejected", "api-url", "http://localhost.example.com", true, "https"},
 		{"api-url https passes", "api-url", "https://api.runos.xyz", false, ""},
 
-		// auth-issuer: https, or http on a loopback host for local development,
-		// or "firebase" to go back to the Firebase sign-in.
+		// auth-issuer: https, or http on a loopback host for local development.
 		{"auth-issuer https passes", "auth-issuer", "https://id.example.com", false, ""},
 		{"auth-issuer http on loopback passes", "auth-issuer", "http://127.0.0.1:8443", false, ""},
 		{"auth-issuer http on localhost passes", "auth-issuer", "http://localhost:8443", false, ""},
 		{"auth-issuer http elsewhere rejected", "auth-issuer", "http://id.example.com", true, "https"},
 		{"auth-issuer with a path rejected", "auth-issuer", "https://id.example.com/x", true, "no path"},
-		{"auth-issuer empty rejected", "auth-issuer", "", true, "firebase"},
-		{"auth-issuer firebase passes", "auth-issuer", "firebase", false, ""},
+		{"auth-issuer empty rejected", "auth-issuer", "", true, "issuer URL"},
+		{"auth-issuer that is only a word rejected", "auth-issuer", "firebase", true, "scheme and host"},
 
 		// Unknown key falls through (caller handles the error message)
 		{"unknown key passes validate (caller handles unknown)", "garbage", "anything", false, ""},

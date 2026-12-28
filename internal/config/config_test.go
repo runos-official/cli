@@ -6,35 +6,6 @@ import (
 	"testing"
 )
 
-// Bug 85 regression: both non-PAT login paths route through
-// ApplySessionLogin, which MUST clear a leftover stored PAT. Without
-// the clear, ResolveToken would rank the stale api_key above the fresh
-// Firebase session and every call would 401.
-func TestApplySessionLogin_ClearsStoredAPIKey(t *testing.T) {
-	cfg := &Config{
-		APIKey:    "old-pat",
-		AccountID: "oldacct",
-	}
-	fb := &FirebaseConfig{APIKey: "fb-key", AuthDomain: "d", ProjectID: "p"}
-	cfg.ApplySessionLogin("newacct", fb, "fresh-refresh", "2026-06-08T00:00:00Z")
-
-	if cfg.APIKey != "" {
-		t.Errorf("api_key must be cleared after a non-PAT login, got %q", cfg.APIKey)
-	}
-	if cfg.RefreshToken != "fresh-refresh" {
-		t.Errorf("refresh_token = %q, want fresh-refresh", cfg.RefreshToken)
-	}
-	if cfg.AccountID != "newacct" {
-		t.Errorf("account_id = %q, want newacct", cfg.AccountID)
-	}
-	if cfg.Firebase != fb {
-		t.Error("firebase config not set")
-	}
-	if cfg.SignedInAt != "2026-06-08T00:00:00Z" {
-		t.Errorf("signed_in_at = %q, want 2026-06-08T00:00:00Z", cfg.SignedInAt)
-	}
-}
-
 func TestGetConsoleURL(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -196,13 +167,7 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 				ConductorURL:     "https://conductor.runos.com",
 				AccountID:        "acc-123",
 				DefaultClusterID: "cluster-456",
-				RefreshToken:     "some-refresh-token",
-				Firebase: &FirebaseConfig{
-					APIKey:     "firebase-key",
-					AuthDomain: "runos.firebaseapp.com",
-					ProjectID:  "runos-prod",
-				},
-				SignedInAt: "2026-03-31T12:00:00Z",
+				SignedInAt:       "2026-03-31T12:00:00Z",
 			},
 		},
 		{
@@ -216,17 +181,6 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 		{
 			name:   "empty config",
 			config: Config{},
-		},
-		{
-			name: "config without firebase",
-			config: Config{
-				Env:              "staging",
-				ConsoleURL:       "https://staging.runos.com",
-				ConductorURL:     "https://staging-api.runos.com",
-				AccountID:        "acc-789",
-				DefaultClusterID: "cluster-xyz",
-				RefreshToken:     "refresh-tok",
-			},
 		},
 	}
 
@@ -258,31 +212,8 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 			if got.DefaultClusterID != tt.config.DefaultClusterID {
 				t.Errorf("DefaultClusterID = %q, want %q", got.DefaultClusterID, tt.config.DefaultClusterID)
 			}
-			if got.RefreshToken != tt.config.RefreshToken {
-				t.Errorf("RefreshToken = %q, want %q", got.RefreshToken, tt.config.RefreshToken)
-			}
 			if got.SignedInAt != tt.config.SignedInAt {
 				t.Errorf("SignedInAt = %q, want %q", got.SignedInAt, tt.config.SignedInAt)
-			}
-
-			// Compare Firebase config.
-			if tt.config.Firebase == nil {
-				if got.Firebase != nil {
-					t.Errorf("Firebase = %+v, want nil", got.Firebase)
-				}
-			} else {
-				if got.Firebase == nil {
-					t.Fatalf("Firebase = nil, want %+v", tt.config.Firebase)
-				}
-				if got.Firebase.APIKey != tt.config.Firebase.APIKey {
-					t.Errorf("Firebase.APIKey = %q, want %q", got.Firebase.APIKey, tt.config.Firebase.APIKey)
-				}
-				if got.Firebase.AuthDomain != tt.config.Firebase.AuthDomain {
-					t.Errorf("Firebase.AuthDomain = %q, want %q", got.Firebase.AuthDomain, tt.config.Firebase.AuthDomain)
-				}
-				if got.Firebase.ProjectID != tt.config.Firebase.ProjectID {
-					t.Errorf("Firebase.ProjectID = %q, want %q", got.Firebase.ProjectID, tt.config.Firebase.ProjectID)
-				}
 			}
 		})
 	}

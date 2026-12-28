@@ -6,8 +6,8 @@ import (
 	"github.com/runos-official/cli/internal/config"
 )
 
-// 'runos access' only works with a roid sign-in, so an environment that signs
-// in through Firebase must not list it in help.
+// 'runos access' only works with a roid sign-in, so an environment with
+// no identity service must not list it in help.
 func TestAccessIsHiddenUnlessTheEnvironmentNamesAnIssuer(t *testing.T) {
 	cases := []struct {
 		name   string
@@ -16,7 +16,7 @@ func TestAccessIsHiddenUnlessTheEnvironmentNamesAnIssuer(t *testing.T) {
 		hidden bool
 	}{
 		{"no config file", false, "", true},
-		{"Firebase environment", true, "", true},
+		{"environment without an issuer", true, "", true},
 		{"roid environment", true, "https://id.example.com", false},
 	}
 	t.Cleanup(func() { accessCmd.Hidden = false })

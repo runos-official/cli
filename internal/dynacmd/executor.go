@@ -227,11 +227,11 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 		return wrapPreNetwork(err)
 	}
 
-	// `user/permissions` keys on the caller's own Firebase uid (the
-	// route accepts either the uid or the account-user docId per
+	// `user/permissions` keys on the caller's own person id (the
+	// route accepts either that id or the account-user docId per
 	// iter-12 conductor R1 fix for I12-C). LLMs and CI users shouldn't
-	// have to remember and paste their own uid every time, so default
-	// the positional from the JWT when omitted. Regression target: I12-D.
+	// have to remember and paste their own id every time, so default
+	// the positional from the sign-in when omitted. Regression target: I12-D.
 	//
 	// I12-C R2: only inject when NEITHER the positional slot NOR the
 	// flag carry a value. Pre-fix the auto-fill ran whenever body["uid"]
@@ -239,13 +239,13 @@ func (e *Executor) Execute(cmd *cobra.Command, args []string, cmdDef manifest.Co
 	// substituted into the URL path by buildEndpoint. A user passing
 	// the docId form as positional (a path conductor R1 explicitly
 	// added support for) hit the I8-F ambiguity guard because the
-	// auto-fill silently filled `--uid` with the firebase uid while
+	// auto-fill silently filled `--uid` with the person id while
 	// the positional carried the docId, and the two disagreed.
 	if cmdDef.Command == "user/permissions" {
 		if uidProvided(args, cmdDef, body, "uid") {
 			// User-supplied; honour it verbatim and let conductor's
 			// docId-or-uid lookup handle the resolution.
-		} else if extracted := auth.PersonID(cfg, token); extracted != "" {
+		} else if extracted := auth.PersonID(cfg); extracted != "" {
 			body["uid"] = extracted
 		}
 	}
@@ -1022,7 +1022,7 @@ func logEntryKey(it map[string]any) string {
 
 // getAuthToken resolves the bearer token for outgoing requests. Prefers
 // RUNOS_API_KEY when set (CI/CD path); otherwise falls back to the
-// Firebase refresh-token exchange that `runos login` set up.
+// sign-in that `runos login` made.
 func (e *Executor) getAuthToken(cfg *config.Config) (string, error) {
 	return auth.ResolveToken(cfg)
 }
@@ -1868,7 +1868,7 @@ func parseDurationOrInt(raw string) (int, error) {
 // uidProvided reports whether the named field has been set by the user
 // via EITHER its positional slot OR the explicit `--<flag>` form. Used
 // by the `user/permissions` auto-fill (I12-C R2 / I12-D) to skip
-// injecting the session firebase uid when the user already supplied a
+// injecting the person id of the sign-in when the user already supplied a
 // value. Pre-fix the auto-fill ran whenever body[name] was empty, but
 // `body` doesn't carry positional args (those are URL-path-substituted
 // by buildEndpoint), so the auto-fill clobbered the positional path

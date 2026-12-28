@@ -41,7 +41,7 @@ func sessionNextStep(credential auth.CredentialKind) string {
 		return "unset RUNOS_API_KEY, then run 'runos login' to sign in as a person, then 'runos vpn up'"
 	case credential == auth.CredentialStoredKey:
 		return "run 'runos login' to sign in as a person, then 'runos vpn up'"
-	case credential == auth.CredentialInteractive:
+	case credential == auth.CredentialRoid:
 		return "run 'runos vpn up'"
 	default:
 		return "run 'runos login', then 'runos vpn up'"

@@ -6,11 +6,11 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/runos-official/cli/internal/api"
+	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/spf13/cobra"
 )
@@ -129,10 +129,15 @@ func gateCommand(t *testing.T, apiURL string) *cobra.Command {
 	t.Helper()
 	isolateConfigEnv(t)
 	cfg := &config.Config{}
-	cfg.ApplyEnvironment(config.EnvCustom, "https://console.example.com", apiURL)
+	cfg.ApplyEnvironment(config.EnvCustom, apiURL, apiURL)
+	cfg.AuthIssuer = apiURL
 	if err := cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
+	t.Setenv(auth.PassphraseEnvVar, "synthetic passphrase")
+	prepareRoidStore(t)
+	stubIssuerCheck(t, nil)
+	signInWithoutWaiting(t, apiURL, apiURL)
 	cmd := &cobra.Command{}
 	cmd.SetErr(&bytes.Buffer{})
 	return cmd
@@ -149,14 +154,19 @@ func TestLoginStopsWhenTheVersionGateRefusesTheFirstCall(t *testing.T) {
 	}
 }
 
-// The sign-in's JSON stream (RunOS Desktop reads it) says so with a failure event, not a URL.
-func TestLoginJSONStreamNamesTheGateWhenThePollIsRefused(t *testing.T) {
+// The API server can refuse this version after the approval, when the CLI asks for the accounts. The
+// sign-in's JSON stream (RunOS Desktop reads it) says so with a failure event, not a URL.
+func TestLoginJSONStreamNamesTheGateWhenTheAccountsAreRefused(t *testing.T) {
 	srv := serveGate(t, `{"code":"cli.update_required"}`, func(w http.ResponseWriter, r *http.Request) bool {
-		if r.URL.Path == "/auth/device/initiate" {
-			fmt.Fprint(w, `{"deviceId":"d1","token":"t1"}`)
-			return true
+		switch r.URL.Path {
+		case "/device/authorize":
+			respondJSON(w, http.StatusOK, `{"device_code":"synthetic-device","user_code":"TEST","expires_in":600}`)
+		case "/device/token":
+			respondJSON(w, http.StatusOK, fakeTokens)
+		default:
+			return serveFakeIdentity(w, r)
 		}
-		return false
+		return true
 	})
 	cmd := gateCommand(t, srv.URL)
 	var stdout bytes.Buffer
@@ -166,8 +176,8 @@ func TestLoginJSONStreamNamesTheGateWhenThePollIsRefused(t *testing.T) {
 		t.Fatalf("err = %v, want the typed error", err)
 	}
 	out := stdout.String()
-	if !strings.Contains(out, "update_required") || strings.Contains(out, srv.URL) || strings.Contains(out, url.QueryEscape("raw")) {
-		t.Fatalf("stream %q, want a failed event with reason update_required and no URL", out)
+	if !strings.Contains(out, `"reason":"update_required"`) || !strings.Contains(out, "runos update") || strings.Contains(out, srv.URL) {
+		t.Fatalf("stream %q, want an error event with reason update_required and no URL", out)
 	}
 }
 
@@ -177,7 +187,6 @@ func TestVPNUpStopsWhenTheVersionGateRefusesTheEnrolment(t *testing.T) {
 	conductor := newFakeConductor(t)
 	conductor.enrolReplies = []enrolReply{{status: http.StatusUpgradeRequired, body: `{"error":"raw body text","code":"cli.update_required"}`}}
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	result := runUp(t, daemon.path)

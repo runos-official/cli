@@ -95,29 +95,24 @@ export RUNOS_ACCOUNT_ID=...
 export RUNOS_API_URL=https://api.your-env.runos.com
 ```
 
-When `RUNOS_API_KEY` is set, the CLI bypasses Firebase auth entirely. No `~/.runos/config.json` is required, and no interactive `runos login` is needed.
+When `RUNOS_API_KEY` is set, the CLI uses that key and no sign-in. No `~/.runos/config.json` is required, and no interactive `runos login` is needed.
 
 ### Sign-in through the RunOS identity service
 
-An environment can sign in through the RunOS identity service instead of Firebase. Nothing changes for an environment that does not name one: `runos login` uses Firebase as before.
+`runos login` signs you in through the RunOS identity service of the environment. The CLI knows the service by its issuer URL:
 
-The switch is per environment:
+- **Published environments.** The environment's entry in the CDN config names the issuer: `"auth": {"provider": "roid", "issuer": "https://<issuer>"}`. A fresh install picks it up on first run. An existing install picks it up at the next `runos login`. The issuer is held to the same rule as `config set auth-issuer` (below); an issuer that breaks it is ignored with one line on stderr.
+- **By hand, for development.** `runos config set auth-issuer <issuer URL>` names an issuer. The issuer must use https; plain http is allowed only on a loopback host. It is an origin: no path, query or credentials.
 
-- **Published environments.** The environment's entry in the CDN config carries an auth block: `"auth": {"provider": "roid", "issuer": "https://<issuer>"}`. A fresh install picks the block up on first run. An existing install picks it up on `runos config env <name>`. An environment with no block, or with another provider, keeps Firebase. The issuer is held to the same rule as `config set auth-issuer` (below); an issuer that breaks it is ignored with one line on stderr, and the environment keeps Firebase.
-- **By hand, for development.** `runos config set auth-issuer <issuer URL>` names an issuer. The issuer must use https; plain http is allowed only on a loopback host. It is an origin: no path, query or credentials. `runos config set auth-issuer firebase` goes back to Firebase.
+Without an issuer `runos login` stops and says so. A sign-in that an older CLI version stored no longer works: the CLI then says "Run runos login to sign in again."
 
-With an issuer set:
+How a sign-in works:
 
-- Before a new sign-in starts, the CLI asks the issuer for its discovery document (`/.well-known/openid-configuration`). Three outcomes:
-  - The issuer answers a valid document: the sign-in goes through the identity service.
-  - The issuer's host answers HTTP 404 or 410, which means the service is not deployed there yet: the CLI says so and that login uses Firebase. `runos login --json` carries the same message as a `notice` event.
-  - Anything else (a timeout, a reset, a TLS error, a 5xx, a redirect, a document that does not match) stops the sign-in with an error that names the issuer. It does not fall back to Firebase, because a flaky or filtered network must not move you to a weaker sign-in. Try again later, or run `runos config set auth-issuer firebase` to sign in through Firebase on purpose. `runos login --json` reports it as an `error` event with reason `identity_service_unavailable`.
-
-  A sign-in you already have through the identity service is never replaced this way.
-- Before any sign-in request, `runos login` checks that the API URL, the Console URL and the issuer name one environment. They do when their hosts share a parent domain (`console.dev.example.com`, `api.dev.example.com` and `id.dev.example.com` share `dev.example.com`), when all of them are on this machine, or when the issuer is Firebase and the two URLs agree. A profile that mixes them is refused before the CLI asks any issuer or any RunOS server to approve a sign-in. The command exits non-zero, names the conflicting URLs and prints the command that fixes them, and `runos login --json` reports an `error` event with reason `environment_mismatch`. `runos config set api-url` and `runos config set console-url` away from an environment's preset clear the issuer that the preset named; an issuer you set yourself stays. After the issuer starts the sign-in, the approval link it returns must be on the Console of the profile, or the sign-in stops before it shows a code or opens a browser.
+- Before a new sign-in starts, the CLI asks the issuer for its discovery document (`/.well-known/openid-configuration`). When the issuer does not answer a valid document, the sign-in stops with an error that names the issuer. `runos login --json` reports it as an `error` event with reason `identity_service_unavailable`.
+- Before any sign-in request, `runos login` checks that the API URL, the Console URL and the issuer name one environment. They do when their hosts share a parent domain (`console.dev.example.com`, `api.dev.example.com` and `id.dev.example.com` share `dev.example.com`) or when all of them are on this machine. A profile that mixes them is refused before the CLI asks any issuer or any RunOS server to approve a sign-in. The command exits non-zero, names the conflicting URLs and prints the command that fixes them, and `runos login --json` reports an `error` event with reason `environment_mismatch`. `runos config set api-url` and `runos config set console-url` away from an environment's preset clear the issuer that the preset named; an issuer you set yourself stays. After the issuer starts the sign-in, the approval link it returns must be on the Console of the profile, or the sign-in stops before it shows a code or opens a browser.
 - `runos login` runs a device sign-in that you approve in the browser. Each token is bound to a new proof key made for this sign-in, and each request carries a single-use proof of that key.
 - The proof key and refresh token go to the OS credential store (macOS Keychain, Linux Secret Service, or Windows Credential Manager). The sign-in record in `config.json` holds the issuer, your person ID, and metadata that identifies the credential generation. On a host without an OS credential store, set `RUNOS_CREDENTIAL_PASSPHRASE` to keep the credentials in an encrypted file.
-- `runos logout`, `runos login --api-key` and a Firebase sign-in revoke the identity service sign-in and delete its secrets, even when the environment no longer names that issuer. `runos config env <name>` alone does not: it only changes which issuer the environment uses, and switching back restores the sign-in. It prints a note when it leaves one behind.
+- `runos logout` and `runos login --api-key` revoke the identity service sign-in and delete its secrets, even when the environment no longer names that issuer. `runos config env <name>` alone does not: it only changes which issuer the environment uses, and switching back restores the sign-in. It prints a note when it leaves one behind.
 - `runos whoami` shows the credential in use and, for an identity service sign-in, who you are and your accounts. For `RUNOS_API_KEY` or a stored key, it also makes one live check and reports whether the server accepted the credential, needs a human sign-in for that check, or could not be reached; see `runos whoami --help` for the exit codes.
 - `runos access` manages roles, groups and grants. It is listed in help only when the environment names an issuer.
 - `runos kube access` adds a cluster to your kubeconfig so kubectl runs as you, with your RunOS role. The entry holds no token: kubectl runs the hidden `runos kube credential`, which asks the identity service for a short token with your `runos login` browser sign-in. It reads the cluster's API server address and CA from RunOS (the public `clusters kube-connection` route, open to every member); `--server`, `--ca-file` and `--tls-server-name` override it. Your access covers the namespaces that an account administrator labelled `runos.com/roid-access=true`; cluster-scoped reads, such as listing nodes or namespaces, are not part of it. A personal access token or API key does not work.
@@ -495,7 +490,7 @@ cli/
 ├── internal/
 │   ├── api/                # HTTP client for the RunOS API
 │   ├── apps/               # apps pull / diff / sync (apps as IaC)
-│   ├── auth/               # Firebase + PAT authentication
+│   ├── auth/               # Sign-in + API key authentication
 │   ├── cache/              # File-based TTL cache
 │   ├── config/             # Configuration management
 │   ├── deploy/             # Deployment pipeline (archive, upload)

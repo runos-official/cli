@@ -59,8 +59,8 @@ func runAccountList(cmd *cobra.Command, _ []string) error {
 	}
 	memberships, omitted := signedInMemberships(cfg)
 	// An omitted list is empty and says nothing about a membership.
-	if memberships != nil && omitted == "" && auth.Kind(cfg) == auth.CredentialInteractive {
-		known = dropAccountsTheLoginLeft(known, memberships, cfg.RefreshToken)
+	if memberships != nil && omitted == "" && auth.Kind(cfg) == auth.CredentialRoid {
+		known = dropAccountsTheLoginLeft(known, memberships)
 	}
 	result := accountListResult{SchemaVersion: 1, Accounts: mergeAccountList(known, cfg.AccountID, memberships), AccountsOmitted: omitted}
 	for i := range result.Accounts {
@@ -81,13 +81,13 @@ func runAccountList(cmd *cobra.Command, _ []string) error {
 }
 
 /*
-The accounts this machine knows, joined with the accounts the signed-in login is a member of.
+The accounts this machine knows, joined with the accounts the signed-in person is a member of.
 
 Local accounts come first, in the order they were added. A membership the CLI has never stored comes
-after them, in conductor's order, because the login can reach it and `account switch` opens it
+after them, in conductor's order, because the person can reach it and `account switch` opens it
 without a browser. A local account that is not in the membership list is listed with no label.
-runAccountList has already dropped the accounts the signed-in login left, so what remains belongs
-to another login or to an API key.
+runAccountList has already dropped the accounts the signed-in person left, so what remains belongs
+to an API key.
 */
 func mergeAccountList(known []config.KnownAccount, activeAccountID string, memberships []api.UserAccount) []accountListEntry {
 	byID := make(map[string]api.UserAccount, len(memberships))
@@ -128,21 +128,19 @@ func mergeAccountList(known []config.KnownAccount, activeAccountID string, membe
 }
 
 /*
-dropAccountsTheLoginLeft removes the local accounts that the signed-in login is no longer a member of.
+dropAccountsTheLoginLeft removes the local accounts that the signed-in person is no longer a member of.
 
-The login left them, from this CLI or from the console. Listing one offered a switch that conductor
-refuses. Call it only with a membership list that was read for an interactive sign-in: nil means
-unread, and an API key's list names only its own account.
+The person left them, from this CLI or from the console. Listing one offered a switch that conductor
+refuses. Call it only with a membership list that was read for a sign-in: nil means unread, and an API
+key's list names only its own account.
 
-The list speaks only for the active sign-in. So a local account stays when it holds an API key or
-another login's sign-in. An account with nothing stored is dropped, because nothing on this machine
-opens it.
+An account with a stored API key stays, because the key opens it. An account with nothing stored is
+dropped, because nothing on this machine opens it.
 */
-func dropAccountsTheLoginLeft(known []config.KnownAccount, memberships []api.UserAccount, session string) []config.KnownAccount {
+func dropAccountsTheLoginLeft(known []config.KnownAccount, memberships []api.UserAccount) []config.KnownAccount {
 	kept := make([]config.KnownAccount, 0, len(known))
 	for _, account := range known {
-		otherLogin := account.RefreshToken != "" && account.RefreshToken != session
-		if hasMembership(memberships, account.AccountID) || account.APIKey != "" || otherLogin {
+		if hasMembership(memberships, account.AccountID) || account.APIKey != "" {
 			kept = append(kept, account)
 		}
 	}

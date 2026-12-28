@@ -1,7 +1,9 @@
 package cmd
 
 import (
+	"errors"
 	"net/http"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -22,7 +24,6 @@ exit code passes on the broken code in three of the cases below.
 func TestUpEnrolsThenMintsThenBringsTheTunnelUp(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	result := runUp(t, daemon.path)
@@ -56,7 +57,6 @@ stream a UI can actually see.
 func TestUpWithoutASignInReportsTheRemedyOnTheStreamAUICanSee(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", false) // no credentials on disk
 
 	result := runUp(t, daemon.path)
@@ -94,7 +94,6 @@ them apart. It is asserted because the account-switch case below depends on it.
 func TestAConfirmationReRunsTheWholeSequenceNotJustTheMint(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	conductor.mintReplies = []mintReply{signInRequiredOnMint(), {status: http.StatusCreated}}
@@ -121,7 +120,6 @@ func TestAConfirmationReRunsTheWholeSequenceNotJustTheMint(t *testing.T) {
 func TestAConfirmationStreamsTheDeviceCodeAndTheURL(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 	conductor.mintReplies = []mintReply{signInRequiredOnMint(), {status: http.StatusCreated}}
 
@@ -163,11 +161,10 @@ and the person connects the new account deliberately.
 func TestAConfirmationOnAnotherAccountStopsAndTakesTheTunnelDown(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	conductor.mintReplies = []mintReply{signInRequiredOnMint(), {status: http.StatusCreated}}
-	conductor.signInAccount = "bbbbb" // the browser signs in as somebody else
+	conductor.signInAccount = "bbbbb" // the person is not a member of aaaaa any more
 
 	result := runUp(t, daemon.path)
 
@@ -206,12 +203,33 @@ func TestAConfirmationOnAnotherAccountStopsAndTakesTheTunnelDown(t *testing.T) {
 	assertNoCall(t, daemon.recorded(), "logout")
 }
 
+// The check is for the person who is signed in. Somebody else who approves it changes nothing.
+func TestAConfirmationBySomebodyElseChangesNothing(t *testing.T) {
+	conductor := newFakeConductor(t)
+	daemon := newFakeDaemon(t)
+	writeConfig(t, conductor.server.URL, "aaaaa", true)
+	before := readConfig(t)
+	conductor.mintReplies = []mintReply{signInRequiredOnMint(), {status: http.StatusCreated}}
+	conductor.signInPerson = "p_somebody_else"
+
+	result := runUp(t, daemon.path)
+
+	if !errors.Is(result.err, errDifferentApprover) {
+		t.Fatalf("err = %v, want a refusal of the other person", result.err)
+	}
+	if after := readConfig(t); !reflect.DeepEqual(before["roid"], after["roid"]) || after["account_id"] != "aaaaa" {
+		t.Errorf("the sign-in changed from %v to %v (account %v)", before["roid"], after["roid"], after["account_id"])
+	}
+	if ups := daemon.ups(); len(ups) != 0 {
+		t.Errorf("the tunnel came up: %v", ups)
+	}
+}
+
 // The sign-in still counts: the person IS now on the new account, and a second `vpn up` connects it
 // cleanly. Losing the credential here would make the switch impossible to complete.
 func TestTheNewAccountIsKeptSoASecondConnectWorks(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 	conductor.mintReplies = []mintReply{signInRequiredOnMint(), {status: http.StatusCreated}}
 	conductor.signInAccount = "bbbbb"
@@ -240,7 +258,6 @@ func TestTheNewAccountIsKeptSoASecondConnectWorks(t *testing.T) {
 func TestAnExpiredSessionAtEnrolmentIsAlsoFixedByOneConfirmation(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	conductor.enrolReplies = []enrolReply{
@@ -273,7 +290,6 @@ route.
 func TestARevokedKeyIsRotatedAndTheRotatedKeyIsTheOneEnrolled(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	conductor.enrolReplies = []enrolReply{
@@ -307,7 +323,6 @@ func TestARevokedKeyIsRotatedAndTheRotatedKeyIsTheOneEnrolled(t *testing.T) {
 func TestAConfirmationThatDoesNotSatisfyConductorEndsWithAnExplanation(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 
 	conductor.mintReplies = []mintReply{signInRequiredOnMint()} // the last reply repeats: always refuses
@@ -336,7 +351,6 @@ a browser window appearing on its own at login is worse than staying disconnecte
 func TestANonInteractiveConnectNeverOpensABrowser(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", true)
 	conductor.mintReplies = []mintReply{signInRequiredOnMint(), {status: http.StatusCreated}}
 

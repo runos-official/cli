@@ -133,7 +133,7 @@ A roid sign-in that the environment no longer names (F4).
 Removing the auth block from the CDN config does not end the sign-in of a person who already has
 one: `runos config env <name>` clears the environment's issuer and leaves the sign-in record and its
 secrets where they are, so switching back restores it. What must hold is that every path that ENDS a
-sign-in (`runos logout`, a Firebase sign-in, a PAT login) revokes the recorded roid sign-in against
+sign-in (`runos logout`, another sign-in, a PAT login) revokes the recorded roid sign-in against
 the issuer it was made with, whether or not the environment names that issuer today.
 */
 
@@ -249,25 +249,26 @@ func TestLogoutRevokesARoidSignInTheEnvironmentNoLongerNames(t *testing.T) {
 	}
 }
 
-func TestAFirebaseSignInRevokesALeftoverRoidSignIn(t *testing.T) {
+func TestALoginWithAnAPIKeyRevokesALeftoverSignIn(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
-	fakeFirebase(t)
 	writeConfig(t, conductor.server.URL, "aaaaa", false)
 	issuer := newLeftoverIssuer(t)
 	store := seedLeftoverSignIn(t, issuer.server.URL).(leftoverStore)
 
-	if err := runLogin(newLoginTestCommand(daemon.path), nil); err != nil {
+	cmd := newLoginTestCommand(daemon.path)
+	cmd.Flags().String("account-id", "bbbbb", "")
+	if err := loginWithAPIKey(cmd, "synthetic api key"); err != nil {
 		t.Fatalf("login: %v", err)
 	}
 	if got := readConfig(t)["roid"]; got != nil {
-		t.Fatalf("the roid record survived a Firebase sign-in: %v", got)
+		t.Fatalf("the record survived a login with an API key: %v", got)
 	}
 	if issuer.revokes() != 1 {
-		t.Fatalf("the issuer saw %d revokes; a Firebase sign-in left the roid sign-in live", issuer.revokes())
+		t.Fatalf("the issuer saw %d revokes; a login with an API key left the sign-in live", issuer.revokes())
 	}
 	if store.refreshStillThere() {
-		t.Fatal("the roid refresh token stayed in the credential store after a Firebase sign-in")
+		t.Fatal("the refresh token stayed in the credential store after a login with an API key")
 	}
 }
 
