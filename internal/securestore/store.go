@@ -5,7 +5,7 @@
 // Backends: macOS Keychain through security(1) (darwin, run on a real
 // host), Linux Secret Service through secret-tool(1) (linux, built, not
 // yet run against a Secret Service), Windows Credential Manager through
-// advapi32 (windows, built, not yet run). The roid client library owns the
+// advapi32 (windows, run on a real host). The roid client library owns the
 // reference copy of this package; keep the two in step.
 package securestore
 

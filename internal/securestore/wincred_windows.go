@@ -10,7 +10,7 @@ import (
 // WinCred stores items as generic credentials in the Windows Credential
 // Manager (advapi32 CredWriteW, CredReadW, CredDeleteW). The credential is
 // per user and persists on the local machine.
-// Built and vetted for Windows; not yet run on a Windows host.
+// The job in .github/workflows/windows.yml writes, reads and deletes an item on Windows itself.
 type WinCred struct{ Service string }
 
 var (
