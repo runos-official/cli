@@ -39,6 +39,8 @@ func TestAFailedTokenRequestHasAKindAndASentence(t *testing.T) {
 			[]string{"reach", "unaffected"}, []string{"no such host", "runos login"}, true},
 		{"the sign-in ended", fmt.Errorf("%w: %w", auth.ErrNotAuthenticated, roidauth.ErrSessionEnded), authErrorRejected,
 			[]string{"runos login"}, nil, false},
+		{"a refusal of the service that ends no sign-in claims no kind", &roidauth.Error{Status: 403, Code: "authz.needs"}, nil,
+			[]string{"authz.needs"}, nil, false},
 		{"any other failure claims no kind", errors.New("could not open the credential store"), nil,
 			[]string{"credential store"}, nil, false},
 	} {

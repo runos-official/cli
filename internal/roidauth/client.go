@@ -40,6 +40,25 @@ func (e *Error) Error() string {
 	return e.Code
 }
 
+// ErrNoVerdict marks a failed renewal that says nothing about the sign-in: the identity service was busy
+// or not well, or something else answered in its place. The stored sign-in is as good as before.
+var ErrNoVerdict = errors.New("the identity service gave no usable answer")
+
+// noVerdict adds ErrNoVerdict to err and keeps its text.
+type noVerdict struct{ error }
+
+func (e noVerdict) Unwrap() []error { return []error{e.error, ErrNoVerdict} }
+
+// isVerdict reports whether e is the identity service's own answer about the request. An answer with
+// no code in it is not from the service: a proxy or the sign-in page of a network gave it.
+func (e *Error) isVerdict() bool {
+	return e.Status < http.StatusInternalServerError && e.Status != http.StatusTooManyRequests &&
+		e.Code != noCode(e.Status)
+}
+
+// noCode is the code of an answer that names none.
+func noCode(status int) string { return fmt.Sprintf("http_%d", status) }
+
 // DeviceStart is roid's answer to a device authorization request.
 type DeviceStart struct {
 	DeviceCode              string `json:"device_code"`
@@ -131,25 +150,44 @@ func (c *Client) finish(res *api.Result, err error, out any) error {
 	if !res.OK() {
 		e := &Error{Status: res.StatusCode}
 		var envelope struct {
-			Error       string `json:"error"`
-			Description string `json:"error_description"`
-			Code        string `json:"code"`
+			Error       json.RawMessage `json:"error"`
+			Description string          `json:"error_description"`
+			Code        string          `json:"code"`
 		}
 		if res.Decode(&envelope) == nil {
-			e.Code, e.Description = envelope.Error, envelope.Description
+			e.Code, e.Description = errorCode(envelope.Error), envelope.Description
 			if e.Code == "" {
 				e.Code = envelope.Code
 			}
 		}
 		if e.Code == "" {
-			e.Code = fmt.Sprintf("http_%d", res.StatusCode)
+			e.Code = noCode(res.StatusCode)
 		}
 		return e
 	}
 	if out == nil {
 		return nil
 	}
-	return res.Decode(out)
+	if err := res.Decode(out); err != nil {
+		return noVerdict{err}
+	}
+	return nil
+}
+
+// errorCode reads the code of an error answer: the OAuth form names it in "error", every other route of
+// the service in "error.code".
+func errorCode(raw json.RawMessage) string {
+	var code string
+	if json.Unmarshal(raw, &code) == nil {
+		return code
+	}
+	var body struct {
+		Code string `json:"code"`
+	}
+	if json.Unmarshal(raw, &body) == nil {
+		return body.Code
+	}
+	return ""
 }
 
 func proofOnly(v string) http.Header { return http.Header{ProofHeader: {v}} }
@@ -204,7 +242,8 @@ func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPend
 	return Tokens{}, &Error{Code: "expired_token", Description: "the sign-in code expired before it was approved"}
 }
 
-// Refresh spends a refresh token and returns its replacement.
+// Refresh spends a refresh token and returns its replacement. An error that is no verdict on the
+// refresh token is ErrNoVerdict, or a transport error.
 func (c *Client) Refresh(refresh string, key *Key) (Tokens, error) {
 	var t Tokens
 	hdr, err := c.proof(key, purposeRefresh, subjectHash(refresh), http.MethodPost, "/cli/token")
@@ -214,7 +253,16 @@ func (c *Client) Refresh(refresh string, key *Key) (Tokens, error) {
 	err = c.call(api.Request{Method: http.MethodPost, Path: "/cli/token",
 		JSON:   map[string]string{"grant_type": "refresh_token", "refresh_token": refresh},
 		Header: hdr}, &t)
-	return t, err
+	var oe *Error
+	switch {
+	case errors.As(err, &oe) && !oe.isVerdict():
+		return Tokens{}, noVerdict{err}
+	case err != nil:
+		return Tokens{}, err
+	case t.AccessToken == "" || t.RefreshToken == "":
+		return Tokens{}, noVerdict{errors.New("the answer of the identity service holds no token")}
+	}
+	return t, nil
 }
 
 // Logout revokes the whole token family the refresh token belongs to.

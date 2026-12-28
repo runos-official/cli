@@ -43,6 +43,7 @@ type fakeRoid struct {
 	refreshes  int
 	logouts    int
 	accessTTL  int
+	answer     http.HandlerFunc // answers /cli/token in place of the service, when set
 	api        *httptest.Server // set by splitAPIHost: the host that serves the identity routes
 	// conductorGateway makes the fake behave like DEV: the API host goes to conductor, which answers a plain
 	// 404 for the rapi routes, and the issuer host serves every route.
@@ -60,6 +61,13 @@ type fakeHit struct {
 	ProofID      string
 	ProofSubject string
 	Status       int
+}
+
+// answerRenewalsWith puts h in place of the renewal route. nil takes it away.
+func (f *fakeRoid) answerRenewalsWith(h http.HandlerFunc) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.answer = h
 }
 
 func newFakeRoid(t *testing.T) *fakeRoid {
@@ -274,6 +282,10 @@ func (f *fakeRoid) cliToken(w http.ResponseWriter, r *http.Request) {
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if f.answer != nil {
+		f.answer(w, r)
+		return
+	}
 	if fam, reused := f.spent[in.RefreshToken]; reused {
 		f.revoked[fam] = true
 		oauthError(w, 400, "invalid_grant", "refresh token reuse: family revoked")

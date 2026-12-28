@@ -14,7 +14,7 @@
 
 - `runos account switch` and `runos account add` sign in through the RunOS identity service, like `runos login`. A switch to an account that you are a member of needs no browser. When the person who approves is not a member of the account that you asked for, nothing changes.
 - `runos account leave` keeps you signed in when you leave the active account. It goes on with your default account, or with no account when you have none.
-- `runos status` says that it could not reach the sign-in service when the network is the reason, and no longer that you are not logged in.
+- `runos status` says that it could not reach the sign-in service when the network or the service is the reason, and no longer that you are not logged in. RunOS Desktop then does not ask you to sign in again.
 - `runos run` no longer ends with exit code 0 when the run failed and the server recorded no exit code of its command, for example because the image build failed. It now ends with 1 and says that the command did not start or that its exit code is not known. Before, a CI step could pass for a run that never happened. The exit code of a command that failed is still passed on, now also when the job was cancelled after it. With `--json`, `exitCode` is `null` when it is not known; before, it was 0.
 - `runos apps pull` now ends with exit code 1 when something that you asked for is missing: an app that the server refused, a secret file, an override, the file of a linked service, or the source with `--code`. It still writes everything else, and names what is missing. Before, it printed a warning and ended with 0. With `--json` the list `skipped` names each missing part, now also when the CLI could not load its command list for the linked services. The MCP tool `apps_pull` returns such a pull as an error with the same summary. `--no-services` leaves the linked services out.
 - MCP tools that return a password, key, token or app secret now hide it by default. The tool reads nothing and says how to ask; pass `reveal=true` to get the value. The right to read secrets is still needed. The same commands in the terminal, and their `--json` output, are unchanged.
@@ -28,6 +28,7 @@
 
 ### Fixed
 
+- An answer without a token no longer replaces the stored sign-in. Before, one such answer could sign you out.
 - `runos vpn status` after a sign-in now says to run `runos vpn up`. Before, it said to sign in again first.
 - A refusal by the server of `runos deploy`, `runos run`, `runos apps build` and the reads that they make now shows the message, the HTTP status and the code. Before, it printed the raw JSON answer. `--json` is unchanged, except when `runos run` is refused with a 409: there it now has the message and the fields of the server, such as `inFlightJobId`, and no longer the JSON inside a text.
 - The help of a flag that takes a list of objects, such as `--hosts` and `--zones` of `runos clusters dns-apply`, now shows a value that works, and says that `'[]'` is the empty list. The refusal of `key=value` for such a flag names the fields of that list. Before, it showed the fields of a port mapping for every flag.

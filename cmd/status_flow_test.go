@@ -192,6 +192,47 @@ func TestStatusSeparatesAnUnreachableTokenServiceFromASignOut(t *testing.T) {
 	}
 }
 
+// An answer that is no verdict on the sign-in is not a sign-out either: the service restarts or is
+// busy, or a proxy or the sign-in page of a network answers in its place.
+func TestStatusSeparatesAServiceInTroubleFromASignOut(t *testing.T) {
+	const page = "<!DOCTYPE html><html><body>Accept the terms to continue</body></html>"
+	for _, tc := range []struct {
+		name   string
+		status int
+		body   string
+	}{
+		{"the service failing", http.StatusInternalServerError, `{"error":"server_error"}`},
+		{"a proxy with no service behind it", http.StatusBadGateway, page},
+		{"the service restarting", http.StatusServiceUnavailable, `{"code":"store_unavailable"}`},
+		{"too many requests", http.StatusTooManyRequests, `{"error":"rate_limited"}`},
+		{"a network that wants a sign-in", http.StatusNetworkAuthenticationRequired, page},
+		{"a proxy that wants a sign-in", http.StatusProxyAuthRequired, page},
+		{"a page in place of the service", http.StatusOK, page},
+		{"an answer with no token", http.StatusOK, `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			conductor := profileConductor(t, http.StatusOK, `{}`, "")
+			service := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			t.Cleanup(service.Close)
+			writeConfig(t, conductor.URL, "aaaaa", true)
+			moveSignInTo(t, service.URL)
+
+			status := statusJSON(t)
+
+			if status["authenticated"] != false || status["authErrorKind"] != authErrorNetwork {
+				t.Fatalf("authenticated = %v, kind = %v, want false and %q", status["authenticated"], status["authErrorKind"], authErrorNetwork)
+			}
+			message, _ := status["authError"].(string)
+			if !strings.Contains(message, "unaffected") || strings.Contains(message, "runos login") {
+				t.Errorf("the sentence must keep the sign-in, got %q", message)
+			}
+		})
+	}
+}
+
 // The identity service refusing a new token IS a sign-out, and it gets the browser remedy.
 func TestStatusReportsARefusedRefreshAsASignOut(t *testing.T) {
 	conductor := profileConductor(t, http.StatusOK, `{}`, "")
