@@ -1157,7 +1157,7 @@ func TestWarnLegacyEnv(t *testing.T) {
 }
 
 // ---------------------------------------------------------------------------
-// isHidden()
+// IsHidden()
 // ---------------------------------------------------------------------------
 
 func TestIsHidden(t *testing.T) {
@@ -1180,9 +1180,9 @@ func TestIsHidden(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := isHidden(tt.path)
+			got := IsHidden(tt.path)
 			if got != tt.expect {
-				t.Errorf("isHidden(%q) = %v, want %v", tt.path, got, tt.expect)
+				t.Errorf("IsHidden(%q) = %v, want %v", tt.path, got, tt.expect)
 			}
 		})
 	}
@@ -1596,7 +1596,7 @@ func TestCreateTarball(t *testing.T) {
 
 		files := extractTarballFiles(t, buf)
 		for _, f := range files {
-			if isHidden(f) {
+			if IsHidden(f) {
 				t.Errorf("hidden file %q should not be in tarball", f)
 			}
 		}

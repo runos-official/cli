@@ -53,6 +53,7 @@ func (w pullWorld) pull(t *testing.T, dir string, args ...string) (exit int, std
 		} else if _, err := fmt.Sscanf(body, "%d ", &status); err == nil {
 			body = body[4:]
 		}
+		body = strings.ReplaceAll(body, "{server}", "http://"+r.Host)
 		rw.Header().Set("Content-Type", "application/json")
 		rw.WriteHeader(status)
 		_, _ = io.WriteString(rw, body)

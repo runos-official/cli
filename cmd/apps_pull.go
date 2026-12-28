@@ -51,10 +51,13 @@ Each app's directory contains the yaml plus its referenced files:
     .secret-files/<name>          # secret files (0600)
     overrides/<name>.yaml         # manifest overrides (0644)
 
-Source code: pass --code to also pull the most recent CLI-deploy archive
-into the same directory, or --code-version <cliUploadID> for a specific
-older archive (see "runos apps list-previous-uploads"). --code is single-
-app only, bulk runs (--all) do not pull code.
+Source code: pass --code to also pull the most recent CLI-deploy archive,
+or --code-version <cliUploadID> for a specific older archive (see
+"runos apps list-previous-uploads"). The code goes into the app's directory,
+or into the folder that sourceDir in the yaml names. That folder must lie in
+the project: the git repository, the folder where you start the command, or
+the folder that holds runos.<cid>.<id>/. --code is single-app only, bulk
+runs (--all) do not pull code.
 
 Code rollback workflow:
 
@@ -243,6 +246,7 @@ type pulledCodeEntry struct {
 	PushTime     string `json:"pushTime,omitempty"`
 	Size         int64  `json:"size,omitempty"`
 	FilesWritten int    `json:"filesWritten"`
+	Folder       string `json:"folder"`
 }
 
 // allInSync is true when nothing on disk needed a change for this app:
@@ -809,6 +813,10 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 	// they don't need a "your local yaml differs from server"
 	// refusal that's irrelevant to the source-only operation.
 	if codeOnly {
+		folder, err := pulledCodeRoot(appDir, localSourceDir(appDir, cid, target.ID))
+		if err != nil {
+			return nil, nil, nil, err
+		}
 		if err := os.MkdirAll(appDir, 0755); err != nil {
 			return nil, nil, nil, fmt.Errorf("create app dir: %w", err)
 		}
@@ -817,7 +825,7 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 			Name: target.Name,
 		}
 		var skips []pullSkipEntry
-		codeEntry, codeSkip := pullCode(svc, target.ID, cid, appDir, localSourceDir(appDir, cid, target.ID), codeVersion)
+		codeEntry, codeSkip := pullCode(svc, target.ID, cid, appDir, folder, codeVersion)
 		if codeSkip != nil {
 			codeSkip.ID = target.ID
 			codeSkip.Name = target.Name
@@ -1011,7 +1019,25 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 	// local yaml win (re-pulls don't clobber user edits) and fall back
 	// to the caller-specified default (".." for subdir modes, "" for
 	// flat modes) only when both local and server are empty.
-	serverState.SourceDir = pickSourceDir(yamlPath, serverState.SourceDir, pulledSourceDirDefault(defaultSourceDir, codeFlag), serverState.DeployType)
+	serverSourceDir := serverState.SourceDir
+	serverState.SourceDir = pickSourceDir(yamlPath, serverSourceDir, pulledSourceDirDefault(defaultSourceDir, codeFlag), serverState.DeployType)
+
+	// Look at the folder of the code before the first write. A pull without code looks at a value of
+	// the server too, because it goes into the yaml and the next deploy packs that folder. A value that
+	// the same yaml already has does not stop such a pull.
+	var folder codeFolder
+	if codeFlag || (serverSourceDir != "" && sourceDirIn(yamlPath) == "") {
+		folder, err = pulledCodeRoot(appDir, serverState.SourceDir)
+		switch {
+		case err == nil:
+		case !codeFlag && serverState.DeployType == "vcs":
+			// The app is built from its repository, and this pull has no checkout around it.
+			fmt.Fprintf(os.Stderr, "Warning: %v. The pulled file has no sourceDir.\n", err)
+			serverState.SourceDir = ""
+		default:
+			return nil, skips, nil, err
+		}
+	}
 	serverState.Dockerfile = pickDockerfile(yamlPath, serverState.Dockerfile)
 
 	// V1: id-flat mode goes through SaveYAMLSuffixed so concurrent pulls
@@ -1172,7 +1198,7 @@ func pullOne(svc *apps.Service, appDir, cid, aid string, target apps.AppSummary,
 	skips = append(skips, overrideSkips...)
 
 	if codeFlag {
-		codeEntry, codeSkip := pullCode(svc, target.ID, cid, appDir, serverState.SourceDir, codeVersion)
+		codeEntry, codeSkip := pullCode(svc, target.ID, cid, appDir, folder, codeVersion)
 		if codeSkip != nil {
 			codeSkip.ID = serverState.ID
 			codeSkip.Name = serverState.App
@@ -1431,7 +1457,7 @@ func printUpdatedApp(a pulledAppEntry) {
 		fmt.Printf("    overrides:   %s\n", writtenInSyncLabel(a.OverridesWritten, a.OverridesTotal-a.OverridesWritten))
 	}
 	if a.Code != nil {
-		fmt.Printf("    code: %s (%d files extracted from cliUploadID %s)\n", humanSize(a.Code.Size), a.Code.FilesWritten, a.Code.CliUploadID)
+		fmt.Printf("    code: %s (%d files extracted from cliUploadID %s into %s)\n", humanSize(a.Code.Size), a.Code.FilesWritten, a.Code.CliUploadID, a.Code.Folder)
 	}
 	if note := codeStaleNote(a.CodeVersion); note != "" {
 		fmt.Printf("    %s\n", note)

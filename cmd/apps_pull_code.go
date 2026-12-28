@@ -3,9 +3,10 @@ package cmd
 import (
 	"context"
 	"fmt"
-	"os"
+	"maps"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/runos-official/cli/internal/apps"
@@ -23,21 +24,6 @@ func pulledSourceDirDefault(modeDefault string, codeFlag bool) string {
 	return modeDefault
 }
 
-// pulledCodeRoot returns the directory apps pull --code unpacks into: the
-// archive root that the yaml's sourceDir names, relative to appDir. runos
-// deploy archives from that same root, so pull and deploy agree on where
-// the source lives (FCR 754). The path is lexical: pull creates it.
-func pulledCodeRoot(appDir, sourceDir string) (string, error) {
-	trimmed := strings.TrimSpace(sourceDir)
-	if trimmed == "" {
-		return appDir, nil
-	}
-	if filepath.IsAbs(trimmed) {
-		return "", fmt.Errorf("sourceDir must be relative (got %q)", trimmed)
-	}
-	return filepath.Clean(filepath.Join(appDir, trimmed)), nil
-}
-
 // localSourceDir reads the sourceDir of the yaml already in appDir, for the
 // code-only pull that does not load server state. "" when there is none.
 func localSourceDir(appDir, cid, appID string) string {
@@ -45,7 +31,11 @@ func localSourceDir(appDir, cid, appID string) string {
 	if err != nil {
 		return ""
 	}
-	app, err := apps.LoadLocalApp(filepath.Join(appDir, leaf))
+	return sourceDirIn(filepath.Join(appDir, leaf))
+}
+
+func sourceDirIn(yamlPath string) string {
+	app, err := apps.LoadLocalApp(yamlPath)
 	if err != nil {
 		return ""
 	}
@@ -53,13 +43,9 @@ func localSourceDir(appDir, cid, appID string) string {
 }
 
 // pullCode resolves the target archive (latest if codeVersion is empty),
-// streams it down, and extracts into appDir. Returns nil entry + a
+// streams it down, and extracts into folder. Returns nil entry + a
 // non-nil skip when there is no source, also when none was ever uploaded.
-func pullCode(svc *apps.Service, appID, cid, appDir, sourceDir, codeVersion string) (*pulledCodeEntry, *pullSkipEntry) {
-	codeRoot, err := pulledCodeRoot(appDir, sourceDir)
-	if err != nil {
-		return nil, &pullSkipEntry{Reason: fmt.Sprintf("code: %v", err)}
-	}
+func pullCode(svc *apps.Service, appID, cid, appDir string, folder codeFolder, codeVersion string) (*pulledCodeEntry, *pullSkipEntry) {
 	target, err := resolveCodeArchive(svc, appID, codeVersion)
 	if err != nil {
 		return nil, &pullSkipEntry{Reason: fmt.Sprintf("code: %v", err)}
@@ -74,31 +60,79 @@ func pullCode(svc *apps.Service, appID, cid, appDir, sourceDir, codeVersion stri
 	}
 	defer body.Close()
 
-	if err := os.MkdirAll(codeRoot, 0755); err != nil {
-		return nil, &pullSkipEntry{Reason: fmt.Sprintf("code: mkdir %s: %v", codeRoot, err)}
+	root, err := folder.open()
+	if err != nil {
+		return nil, &pullSkipEntry{Reason: fmt.Sprintf("code: open %s: %v", folder.path, err)}
 	}
-	written, err := apps.ExtractTarGz(body, codeRoot, apps.PulledCodeSkipPaths(cid, appID))
+	defer root.Close()
+	written, leftOut, err := apps.ExtractTarGz(body, root, pulledFilesIn(folder, appDir, cid, appID))
 	if err != nil {
 		return nil, &pullSkipEntry{Reason: fmt.Sprintf("code: extract: %v", err)}
+	}
+	entry := &pulledCodeEntry{
+		CliUploadID:  target.CliUploadID,
+		PushTime:     target.PushTime,
+		Size:         target.Size,
+		FilesWritten: written,
+		Folder:       folder.path,
+	}
+	var missing []string
+	if len(leftOut) > 0 {
+		missing = append(missing, leftOutText(leftOut))
 	}
 	// Record which archive this directory's source comes from so the
 	// pre-deploy gate can detect upstream deploys that landed after
 	// this pull. Failure here is non-fatal, the user still has the
 	// extracted code; only drift detection is degraded.
 	if err := apps.WriteSourceVersion(appDir, cid, appID, target.CliUploadID); err != nil {
-		return &pulledCodeEntry{
-			CliUploadID:  target.CliUploadID,
-			PushTime:     target.PushTime,
-			Size:         target.Size,
-			FilesWritten: written,
-		}, &pullSkipEntry{Reason: fmt.Sprintf("code: record source version: %v", err)}
+		missing = append(missing, fmt.Sprintf("record source version: %v", err))
 	}
-	return &pulledCodeEntry{
-		CliUploadID:  target.CliUploadID,
-		PushTime:     target.PushTime,
-		Size:         target.Size,
-		FilesWritten: written,
-	}, nil
+	if len(missing) > 0 {
+		return entry, &pullSkipEntry{Reason: "code: " + strings.Join(missing, "; ")}
+	}
+	return entry, nil
+}
+
+// leftOutText names the entries of the archive that were not unpacked because of their names.
+func leftOutText(names []string) string {
+	const most = 10
+	var quoted []string
+	for _, name := range names[:min(len(names), most)] {
+		quoted = append(quoted, strconv.Quote(name))
+	}
+	text := "not unpacked, because the name is one that RunOS uses or has control characters: " + strings.Join(quoted, ", ")
+	if len(names) > most {
+		text += fmt.Sprintf(" and %d more", len(names)-most)
+	}
+	return text
+}
+
+// pulledFilesIn names the files that the CLI itself writes, relative to the folder of the code. The
+// archive must not replace them. The folder of the app can lie below the one of the code.
+func pulledFilesIn(folder codeFolder, appDir, cid, appID string) map[string]bool {
+	own := apps.PulledCodeSkipPaths(cid, appID)
+	files := maps.Clone(own)
+	keep := func(name string) {
+		if real, err := realPath(name); err == nil {
+			if rel, err := filepath.Rel(filepath.Join(folder.project, folder.rel), real); err == nil && filepath.IsLocal(rel) {
+				files[filepath.ToSlash(rel)] = true
+			}
+		}
+	}
+	for name := range own {
+		keep(filepath.Join(appDir, filepath.FromSlash(name)))
+	}
+	if leaf, err := apps.YAMLFilename(appDir, cid, appID); err == nil {
+		if app, err := apps.LoadLocalApp(filepath.Join(appDir, leaf)); err == nil {
+			for _, name := range []string{app.SecretEnv, app.Env} {
+				if name != "" {
+					_, name = apps.ResolveLocalEnvPath(appDir, name, "")
+					keep(name)
+				}
+			}
+		}
+	}
+	return files
 }
 
 // pullIncompleteError is a pull that did not deliver all it was asked for

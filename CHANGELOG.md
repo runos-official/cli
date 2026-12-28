@@ -29,6 +29,8 @@
 ### Fixed
 
 - The guard that Cursor starts before every MCP call no longer loads the command list. It sends no request and writes no file, so it answers faster.
+- Stability improvements for `runos apps pull --code`. It puts the code only into the project folder: the git repository, the folder where you start the command, or the folder that holds the folder of the app. For a folder further up, start the command there. It does not unpack into the home folder. The output names the folder, with `--json` in `folder`. A link in the place of a pulled file becomes a plain file. The files that RunOS makes for your apps and services, such as `runos.yaml`, are never taken from the archive. Code with such a name in other capitals, for example a folder `Overrides`, is left out too: the pull names it and exits 1.
+- `runos apps pull` without `--code` stops when `sourceDir` leads out of the project folder. For an app that is built from a repository it leaves the line out and says so.
 - `runos account forget` of the active account also ends the sign-in. Before, it removed only the record of it.
 - `runos account switch` and `runos account add` name the person who signed in.
 - An answer without a token no longer replaces the stored sign-in. Before, one such answer could sign you out.

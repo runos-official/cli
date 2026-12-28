@@ -52,7 +52,7 @@ func CreateBuildContextTarball(dir string) (*bytes.Buffer, error) {
 // are unit-testable for both the app-deploy and build-context option sets
 // without staging real directory trees.
 func excludeFromTarball(relPath string, isDir bool, patterns []string, opts tarballOptions) bool {
-	if opts.excludeHidden && isHidden(relPath) {
+	if opts.excludeHidden && IsHidden(relPath) {
 		return true
 	}
 	if opts.excludeRunosManaged && shouldAlwaysExclude(relPath, isDir) {
@@ -197,8 +197,8 @@ func createTarball(dir string, opts tarballOptions) (*bytes.Buffer, error) {
 	return &buf, nil
 }
 
-// isHidden checks if any component of the path starts with a dot
-func isHidden(path string) bool {
+// IsHidden checks if any component of the path starts with a dot
+func IsHidden(path string) bool {
 	parts := strings.Split(filepath.ToSlash(path), "/")
 	for _, part := range parts {
 		if strings.HasPrefix(part, ".") {
@@ -256,7 +256,7 @@ var alwaysIncludeFiles = []string{
 // visible (non-dot-prefixed) RunOS manifest files: leaving them in the
 // source archive would leak cross-cluster config when one project
 // directory holds multiple runos.<cid>.<id>.yaml files. The hidden-file
-// rule (isHidden) already covers .runos.<cid>.<id>.env,
+// rule (IsHidden) already covers .runos.<cid>.<id>.env,
 // .runos*.source-version, .runos*.source-fingerprint and .secret-files/.
 var alwaysExcludePatterns = []string{
 	"runos.yaml",
@@ -291,7 +291,20 @@ var alwaysExcludePatterns = []string{
 //     intermixed with sibling app dirs, those subdirs must be pruned.
 var alwaysExcludeDirPatterns = []string{
 	"overrides",
-	"runos.*",
+	appDirPattern,
+}
+
+const appDirPattern = "runos.*"
+
+// IsAppConfig reports whether name, one part of a path in an archive, is by the lists above the config
+// of an app or a service, or a folder that holds it. "overrides" is not among them: an archive of an
+// older CLI can hold code in such a folder. The lists are in small letters, and so is the comparison.
+func IsAppConfig(name string, isDir bool) bool {
+	if isDir {
+		matched, err := filepath.Match(appDirPattern, name)
+		return err == nil && matched
+	}
+	return shouldAlwaysExclude(name, false)
 }
 
 // shouldAlwaysExclude reports whether path must be skipped regardless

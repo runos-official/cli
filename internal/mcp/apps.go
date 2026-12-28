@@ -46,6 +46,8 @@ Modes (precedence, first match wins):
 Each app's directory contains runos.yaml, .env, .secret-files/, overrides/, and optionally
 the extracted source. Pass code=true to also pull the latest CLI-deploy archive, or
 code_version=<cliUploadID> for a specific older version (discover via apps_list_previous_uploads).
+The source goes into the app's directory, or into the folder that sourceDir in the yaml names. That
+folder must lie in the project: the git repository, the cwd, or the folder that holds runos.<cid>.<id>/.
 
 A pull that misses an app, a file, a service or the source returns an error. The error holds the
 same summary: apps lists what was written and stays on disk, skipped names what is missing and why.
