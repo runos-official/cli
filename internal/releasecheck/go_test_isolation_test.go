@@ -45,6 +45,10 @@ func TestTheReleaseGateHidesThePersonFromTheTests(t *testing.T) {
 	if _, err := os.Stat(home); !os.IsNotExist(err) {
 		t.Errorf("the home folder of the tests is still there: %v", err)
 	}
+	// Without this Go leaves a process behind that writes into the home while the script removes it.
+	if raw, _ := os.ReadFile(s.log + ".telemetry"); string(raw) != "off "+home+"\n" {
+		t.Errorf("the telemetry of Go for the home folder of the tests: %q, want off", raw)
+	}
 	if env["umask"] != "0022" {
 		t.Errorf("go test got the umask %q, want 0022", env["umask"])
 	}

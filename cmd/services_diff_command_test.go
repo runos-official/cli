@@ -132,6 +132,12 @@ func runServiceCommand(t *testing.T, fixture *serviceCommandFixture, mode, conte
 	var stdout, stderr strings.Builder
 	child.Stdout, child.Stderr = &stdout, &stderr
 	err := child.Run()
+	// Go leaves a process behind that writes there while the test removes the folder.
+	for _, config := range []string{"Library/Application Support", ".config"} {
+		if _, statErr := os.Stat(filepath.Join(home, config, "go")); statErr == nil {
+			t.Errorf("the child started Go under the home folder of the test")
+		}
+	}
 	exitCode := 0
 	if err != nil {
 		if exit, ok := err.(*exec.ExitError); ok {

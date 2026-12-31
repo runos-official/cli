@@ -144,6 +144,38 @@ func TestABuildKeepsTheCachesOfTheMachine(t *testing.T) {
 	}
 }
 
+/*
+No Go command may run under the HOME of a test.
+
+A Go command that finds no telemetry folder under its HOME makes one and starts a process that goes on
+after the command. That process wrote into the temp home of a test while the cleanup removed it. A test
+binary that starts itself again with another HOME must not do it either, so nothing here runs Go early.
+*/
+func TestNoGoCommandRunsUnderTheHomeOfATest(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		command func() *exec.Cmd
+	}{
+		{"the start of a test binary", func() *exec.Cmd { return exec.Command(os.Args[0], "-test.run=^$") }},
+		{"a build", func() *exec.Cmd {
+			command := exec.Command("go", "env", "GOOS")
+			command.Env = BuildCommand("runos").Env
+			return command
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			home := t.TempDir()
+			for _, name := range []string{"HOME", "XDG_CONFIG_HOME", "USERPROFILE", "LocalAppData", "AppData"} {
+				t.Setenv(name, home)
+			}
+			build(t, tc.command())
+			if left := files(t, home); left != files(t, t.TempDir()) {
+				t.Errorf("a Go command ran under the home folder of the test and left\n%s", left)
+			}
+		})
+	}
+}
+
 // A program that is built as for a release has no guard: it uses the home folder of the person.
 func TestAReleasedProgramHasNoGuard(t *testing.T) {
 	m := newMachine(t)
@@ -156,7 +188,7 @@ func TestAReleasedProgramHasNoGuard(t *testing.T) {
 }
 
 var (
-	goBuild    = regexp.MustCompile(`"go",\s*"(build|install|run)"`)
+	startsGo   = regexp.MustCompile(`exec\.Command(Context)?\(([^"()]+,\s*)?"go"`)
 	setsGuard  = regexp.MustCompile(`testguard\.tempRoot`)
 	thisFolder = filepath.Join("internal", "testprogram")
 )
@@ -185,8 +217,8 @@ func TestNoOtherPlaceBuildsAProgramForATest(t *testing.T) {
 		}
 		if strings.HasSuffix(name, "_test.go") {
 			seen++
-			if goBuild.Match(data) {
-				t.Errorf("%s builds a program by itself: use testprogram.BuildCommand, which switches the guards on", name)
+			if startsGo.Match(data) {
+				t.Errorf("%s starts Go by itself: use testprogram.BuildCommand, which switches the guards on and keeps Go out of the home folder of a test", name)
 			}
 		}
 		if setsGuard.Match(data) {
