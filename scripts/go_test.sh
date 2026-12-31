@@ -26,7 +26,7 @@ root="$(mktemp -d /tmp/runos-test.XXXXXX)"
 trap 'rm -rf -- "$root"' EXIT
 mkdir "$root/home" "$root/tmp"
 
-for name in "${!RUNOS_@}" KUBECONFIG; do unset "$name"; done
+for name in "${!RUNOS_@}" KUBECONFIG XDG_CONFIG_HOME; do unset "$name"; done
 export HOME="$root/home" TMPDIR="$root/tmp"
 # In a new home every go command starts a telemetry process that goes on after the command. It would write
 # there while the trap removes the folder. This is the one go command that starts none, and no variable
