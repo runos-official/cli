@@ -203,6 +203,10 @@ func findingsFor(in ReportInput, st *Status) []string {
 
 	switch in.Socket.State {
 	case "not-running":
+		if in.Socket.Installed {
+			add("the VPN service is installed but does not answer. If it stays like this, run 'sudo runos vpn restart' (Windows: from an elevated prompt).")
+			break
+		}
 		add("the VPN service is not reachable: it is not installed or not running. Run 'sudo runos vpn install' (Windows: from an elevated prompt).")
 	case "permission-denied":
 		add("this user cannot open the VPN service control socket (%s). The service is running; the socket belongs to a group this user is not in.", in.Socket.Detail)

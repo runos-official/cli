@@ -191,6 +191,9 @@ stderr, and in `--json` mode prints the JSON error with `code` `cli.update_requi
   `vpn install` anywhere in the text. Two other CLI errors also contain those words (the socket
   permission error, and the older-service error that offers `vpn install` as a fallback), so Desktop
   can take them for a missing service. See "Known gap" below.
+- A service that is installed and does not answer reads `the RunOS VPN service is installed but does not
+  answer (<socket path>).` and then names `runos vpn restart`. It never has the words `service is not
+  running (`, so a Desktop that matches on them does not offer an install.
 
 ## Known gap
 

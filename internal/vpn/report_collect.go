@@ -28,7 +28,7 @@ func ProbeDaemon(c *Client) (SocketProbe, *Status) {
 		}
 		return SocketProbe{State: "permission-denied", Detail: detail}, nil
 	case errors.As(err, &down):
-		return SocketProbe{State: "not-running", Detail: down.Path}, nil
+		return SocketProbe{State: "not-running", Detail: down.Path, Installed: down.Installed}, nil
 	default:
 		return SocketProbe{State: "error", Detail: err.Error()}, nil
 	}

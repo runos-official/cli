@@ -160,6 +160,30 @@ func (c *Client) call(req Request, timeout time.Duration) (*Response, error) {
 	return &resp, nil
 }
 
+// answerInterval is the pause between two questions of WaitForAnswer.
+const answerInterval = 250 * time.Millisecond
+
+// WaitForAnswer asks the daemon for its status until it answers, for at most limit. An answer that is
+// an error counts too, because the service runs then: the status is nil. Otherwise it returns the
+// reason of the last try, without the advice of NotRunningError.
+func (c *Client) WaitForAnswer(limit time.Duration) (*Status, error) {
+	deadline := time.Now().Add(limit)
+	for {
+		resp, err := c.call(Request{Op: OpStatus}, time.Until(deadline))
+		if resp != nil {
+			return resp.Status, nil
+		}
+		if time.Until(deadline) <= answerInterval {
+			var down *NotRunningError
+			if errors.As(err, &down) {
+				err = down.Err
+			}
+			return nil, err
+		}
+		time.Sleep(answerInterval)
+	}
+}
+
 // NotRunningError means the daemon socket could not be reached: the service is not installed or
 // not running. The CLI turns this into an actionable message.
 type NotRunningError struct {
@@ -169,11 +193,17 @@ type NotRunningError struct {
 	Err       error
 }
 
+// notRunning asks about the service only for its own socket: it says nothing about another one (--socket).
 func notRunning(path string, installed func() bool, err error) *NotRunningError {
-	return &NotRunningError{Path: path, Err: err}
+	return &NotRunningError{Path: path, Installed: path == SocketPath && installed(), Err: err}
 }
 
 func (e *NotRunningError) Error() string {
+	if e.Installed {
+		return fmt.Sprintf("the RunOS VPN service is installed but does not answer (%s).\n"+
+			"It can still be starting, so try again in some seconds. If that does not help, restart it:\n%s",
+			e.Path, restartServiceHint())
+	}
 	return fmt.Sprintf("the RunOS VPN service is not running (%s). Run 'sudo runos vpn install' first.", e.Path)
 }
 

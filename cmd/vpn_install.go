@@ -38,7 +38,7 @@ var vpnRestartCmd = &cobra.Command{
 		"place, so after an update the running daemon lags the binary on disk until it restarts;\n" +
 		"the symptom is a version-skew error naming this command. Needs admin, because the service\n" +
 		"runs as root. Keys, enrolment and the session survive a restart; the tunnel re-converges\n" +
-		"on its own within seconds.",
+		"on its own within seconds. The command ends when the service answers.",
 	RunE: runVPNRestart,
 }
 
@@ -109,12 +109,26 @@ func runVPNRestart(cmd *cobra.Command, args []string) error {
 // killed one again after 20 seconds, and the answer then waits for the stored session.
 const restartAnswerLimit = 45 * time.Second
 
-// restartVPNService restarts the service and reports what happened to it.
+// restartVPNService restarts the service and reports success only when the service answers. The service
+// manager takes the order at once, also when the new process does not start.
 func restartVPNService(out io.Writer, service interface{ Restart() error }, client *vpn.Client, limit time.Duration) error {
 	if err := service.Restart(); err != nil {
 		return err
 	}
-	fmt.Fprintln(out, "RunOS VPN service restarted; it now runs the current runos build.")
+	status, err := client.WaitForAnswer(limit)
+	if err != nil {
+		return fmt.Errorf("the RunOS VPN service was restarted, but it did not answer within %s.\n"+
+			"Reason: %w\n"+
+			"Check in some seconds with 'runos vpn status'. The log is in 'runos vpn logs'.", limit, err)
+	}
+	switch {
+	case status == nil || status.Version == "":
+		fmt.Fprintln(out, "RunOS VPN service restarted.")
+	case status.Version == version.Version:
+		fmt.Fprintln(out, "RunOS VPN service restarted; it now runs the current runos build.")
+	default:
+		fmt.Fprintf(out, "RunOS VPN service restarted. It runs runos %s, and this CLI is %s.\n", status.Version, version.Version)
+	}
 	fmt.Fprintln(out, "  The tunnel re-converges on its own. Check with: runos vpn status")
 	return nil
 }

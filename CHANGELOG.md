@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+
+- `runos vpn restart` now ends only when the VPN service answers, and fails with the reason when it does not answer within 45 seconds. Before, it reported success at once, also while the service was not back yet.
+- When the VPN service is installed but does not answer, the commands and `runos vpn diagnose` name `runos vpn restart`. Before, they told you to install it.
+
 ## v1.28.0
 
 ### Added
