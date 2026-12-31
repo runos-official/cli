@@ -29,3 +29,8 @@ type service interface {
 	// runs in the background and starts at boot, not where the unit file lives.
 	Describe() string
 }
+
+// launchdInstalled decides Installed on a Mac.
+func launchdInstalled(plist bool, loaded func() (bool, error)) bool {
+	return plist
+}

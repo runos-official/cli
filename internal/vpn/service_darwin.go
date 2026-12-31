@@ -86,9 +86,9 @@ func (s launchdService) Restart() error {
 	return nil
 }
 
-func (launchdService) Installed() bool {
+func (s launchdService) Installed() bool {
 	_, err := os.Stat(launchdPlistPath())
-	return err == nil
+	return launchdInstalled(err == nil, s.Running)
 }
 
 func (s launchdService) Running() (bool, error) {

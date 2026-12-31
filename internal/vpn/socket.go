@@ -163,6 +163,9 @@ func (c *Client) call(req Request, timeout time.Duration) (*Response, error) {
 // answerInterval is the pause between two questions of WaitForAnswer.
 const answerInterval = 250 * time.Millisecond
 
+// answerTryLimit is how long one question of WaitForAnswer waits for its answer. A variable for tests.
+var answerTryLimit = 10 * time.Second
+
 // WaitForAnswer asks the daemon for its status until it answers, for at most limit. An answer that is
 // an error counts too, because the service runs then: the status is nil. Otherwise it returns the
 // reason of the last try, without the advice of NotRunningError.

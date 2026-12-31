@@ -2,8 +2,10 @@ package vpn
 
 import (
 	"errors"
+	"net"
 	"strings"
 	"testing"
+	"time"
 )
 
 /*
@@ -57,5 +59,50 @@ func TestTheReportNamesTheRestartForAnInstalledService(t *testing.T) {
 	}
 	if got := finding(false); !strings.Contains(got, "vpn install") {
 		t.Errorf("missing: %q", got)
+	}
+}
+
+// launchd can only restart a service that it has loaded. A plist alone, as a failed install leaves it,
+// needs the install again.
+func TestOnAMacAServiceThatIsNotLoadedNeedsTheInstall(t *testing.T) {
+	loaded := func(is bool, err error) func() (bool, error) {
+		return func() (bool, error) { return is, err }
+	}
+	for _, tc := range []struct {
+		name   string
+		plist  bool
+		loaded func() (bool, error)
+		want   bool
+	}{
+		{"loaded", true, loaded(true, nil), true},
+		{"the plist alone", true, loaded(false, nil), false},
+		{"launchd does not say", true, loaded(false, errQueryTimedOut), true},
+		{"no plist", false, loaded(true, nil), false},
+	} {
+		if got := launchdInstalled(tc.plist, tc.loaded); got != tc.want {
+			t.Errorf("%s: installed = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A service that takes the question and is slow to answer it runs: it still restores its session.
+func TestWaitForAnswerAcceptsAServiceThatTakesTheQuestion(t *testing.T) {
+	previous := answerTryLimit
+	answerTryLimit = 200 * time.Millisecond
+	t.Cleanup(func() { answerTryLimit = previous })
+	socket := shortSocketPath(t, "runos-slow.sock")
+	listener, err := net.Listen("unix", socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	begin := time.Now()
+	status, err := NewClient(socket).WaitForAnswer(3 * time.Second)
+	if err != nil || status != nil {
+		t.Errorf("status = %+v, err = %v, want a service without a status yet", status, err)
+	}
+	if took := time.Since(begin); took > 2*time.Second {
+		t.Errorf("one question held the caller for %s", took)
 	}
 }

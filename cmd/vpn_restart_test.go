@@ -106,7 +106,7 @@ func TestRestartAcceptsAServiceThatIsStillStarting(t *testing.T) {
 	if err := restartVPNService(&out, fakeRestart{}, vpn.NewClient(socket), 20*time.Second); err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(out.String(), "current runos build") || !strings.Contains(out.String(), "restarted") {
+	if strings.Contains(out.String(), "current runos build") || !strings.Contains(out.String(), "restarted; it is still starting") {
 		t.Errorf("the build is not known, output = %q", out.String())
 	}
 }
