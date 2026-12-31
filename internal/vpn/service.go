@@ -16,7 +16,8 @@ type service interface {
 	Install(execPath, socketGroup string, groupExplicit bool) error
 	// Uninstall stops and removes the service and the socket. Idempotent.
 	Uninstall() error
-	// Installed reports whether the service exists on this machine, running or not. It needs no admin.
+	// Installed reports whether the service exists on this machine, so that Restart can start it,
+	// running or not. It needs no admin.
 	Installed() bool
 	// Running reports whether the service is loaded.
 	Running() (bool, error)
@@ -30,7 +31,13 @@ type service interface {
 	Describe() string
 }
 
-// launchdInstalled decides Installed on a Mac.
+// launchdInstalled decides Installed on a Mac. A plist that launchd has not loaded, as a failed install
+// leaves it, does not count: a restart cannot start it, and a new install loads it. When launchd does
+// not say, the plist decides.
 func launchdInstalled(plist bool, loaded func() (bool, error)) bool {
-	return plist
+	if !plist {
+		return false
+	}
+	is, err := loaded()
+	return is || err != nil
 }

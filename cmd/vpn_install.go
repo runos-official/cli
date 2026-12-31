@@ -38,7 +38,7 @@ var vpnRestartCmd = &cobra.Command{
 		"place, so after an update the running daemon lags the binary on disk until it restarts;\n" +
 		"the symptom is a version-skew error naming this command. Needs admin, because the service\n" +
 		"runs as root. Keys, enrolment and the session survive a restart; the tunnel re-converges\n" +
-		"on its own within seconds. The command ends when the service answers.",
+		"on its own within seconds. The command ends when the service runs again.",
 	RunE: runVPNRestart,
 }
 
@@ -105,11 +105,11 @@ func runVPNRestart(cmd *cobra.Command, args []string) error {
 	return restartVPNService(cmd.OutOrStdout(), vpn.NewService(), vpnSocketClient(cmd), restartAnswerLimit)
 }
 
-// restartAnswerLimit is how long a restarted service may take to answer. launchd was seen to start a
-// killed one again after 20 seconds, and the answer then waits for the stored session.
+// restartAnswerLimit is how long a restarted service may take to open its socket. launchd was seen to
+// start a killed one again after 20 seconds.
 const restartAnswerLimit = 45 * time.Second
 
-// restartVPNService restarts the service and reports success only when the service answers. The service
+// restartVPNService restarts the service and reports success only when the service runs. The service
 // manager takes the order at once, also when the new process does not start.
 func restartVPNService(out io.Writer, service interface{ Restart() error }, client *vpn.Client, limit time.Duration) error {
 	if err := service.Restart(); err != nil {
@@ -117,13 +117,13 @@ func restartVPNService(out io.Writer, service interface{ Restart() error }, clie
 	}
 	status, err := client.WaitForAnswer(limit)
 	if err != nil {
-		return fmt.Errorf("the RunOS VPN service was restarted, but it did not answer within %s.\n"+
+		return fmt.Errorf("the RunOS VPN service was restarted, but it did not come back within %s.\n"+
 			"Reason: %w\n"+
 			"Check in some seconds with 'runos vpn status'. The log is in 'runos vpn logs'.", limit, err)
 	}
 	switch {
-	case status == nil || status.Version == "":
-		fmt.Fprintln(out, "RunOS VPN service restarted.")
+	case status == nil:
+		fmt.Fprintln(out, "RunOS VPN service restarted; it is still starting.")
 	case status.Version == version.Version:
 		fmt.Fprintln(out, "RunOS VPN service restarted; it now runs the current runos build.")
 	default:

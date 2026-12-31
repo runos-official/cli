@@ -63,7 +63,7 @@ func TestRestartFailsWhenTheServiceNeverAnswers(t *testing.T) {
 	if err == nil {
 		t.Fatal("a service that never answers must make the restart fail")
 	}
-	for _, want := range []string{"did not answer", socket, "runos vpn status", "runos vpn logs"} {
+	for _, want := range []string{"did not come back", socket, "runos vpn status", "runos vpn logs"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("the error must contain %q, got %q", want, err)
 		}

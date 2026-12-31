@@ -114,6 +114,16 @@ const callTimeout = 120 * time.Second
 
 // call is Call with its own deadline, for the callers that must not wait that long.
 func (c *Client) call(req Request, timeout time.Duration) (*Response, error) {
+	resp, err := c.ask(req, timeout)
+	var down *NotRunningError
+	if errors.As(err, &down) {
+		return nil, notRunning(down.Path, func() bool { return NewService().Installed() }, down.Err)
+	}
+	return resp, err
+}
+
+// ask is call without the look at the service manager, which starts a program on some systems.
+func (c *Client) ask(req Request, timeout time.Duration) (*Response, error) {
 	conn, err := net.DialTimeout("unix", c.socketPath, 3*time.Second)
 	if err != nil {
 		// PERMISSION DENIED IS THE OPPOSITE OF NOT RUNNING, and saying the wrong one sent two
@@ -123,7 +133,7 @@ func (c *Client) call(req Request, timeout time.Duration) (*Response, error) {
 		if errors.Is(err, fs.ErrPermission) {
 			return nil, &PermissionError{Path: c.socketPath, Group: socketGroupName(c.socketPath), Err: err}
 		}
-		return nil, notRunning(c.socketPath, func() bool { return NewService().Installed() }, err)
+		return nil, &NotRunningError{Path: c.socketPath, Err: err}
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
@@ -166,15 +176,18 @@ const answerInterval = 250 * time.Millisecond
 // answerTryLimit is how long one question of WaitForAnswer waits for its answer. A variable for tests.
 var answerTryLimit = 10 * time.Second
 
-// WaitForAnswer asks the daemon for its status until it answers, for at most limit. An answer that is
-// an error counts too, because the service runs then: the status is nil. Otherwise it returns the
-// reason of the last try, without the advice of NotRunningError.
+// WaitForAnswer asks the daemon for its status until it runs, for at most limit. The status is nil when
+// the daemon runs and is still starting: it took the question, and has no answer yet or answers with an
+// error. Otherwise it returns the reason of the last try, without the advice of NotRunningError.
 func (c *Client) WaitForAnswer(limit time.Duration) (*Status, error) {
 	deadline := time.Now().Add(limit)
 	for {
-		resp, err := c.call(Request{Op: OpStatus}, time.Until(deadline))
+		resp, err := c.ask(Request{Op: OpStatus}, answerTryLimit)
 		if resp != nil {
 			return resp.Status, nil
+		}
+		if errors.Is(err, os.ErrDeadlineExceeded) {
+			return nil, nil
 		}
 		if time.Until(deadline) <= answerInterval {
 			var down *NotRunningError

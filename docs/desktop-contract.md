@@ -187,16 +187,12 @@ stderr, and in `--json` mode prints the JSON error with `code` `cli.update_requi
   120. `vpn up` adds a second paragraph that starts `Stuck? 'runos vpn diagnose'`; Desktop skips it
   and shows the last line before it.
 - A missing VPN service reads `the RunOS VPN service is not running (<socket path>). Run 'sudo runos
-  vpn install' first.` Desktop recognises it by the socket path `/var/run/runos-vpn.sock` or the words
-  `vpn install` anywhere in the text. Two other CLI errors also contain those words (the socket
-  permission error, and the older-service error that offers `vpn install` as a fallback), so Desktop
-  can take them for a missing service. See "Known gap" below.
+  vpn install' first.` Desktop 0.4.7 and later recognise it by the words `VPN service is not running (`.
+  An older Desktop takes the socket path or the words `vpn install` anywhere in the text, so it can take
+  other errors for a missing service. This repo pins the wording; it does not change Desktop.
 - A service that is installed and does not answer reads `the RunOS VPN service is installed but does not
-  answer (<socket path>).` and then names `runos vpn restart`. It never has the words `service is not
-  running (`, so a Desktop that matches on them does not offer an install.
-
-## Known gap
-
-Desktop's check for a missing service matches on text that two other errors share. Desktop should
-match `service is not running (` as well as the path, or the CLI should offer a machine-readable
-marker. This repo pins the wording Desktop relies on; it does not change Desktop.
+  answer (<socket path>).` and then names `runos vpn restart`. It never has the words of the missing
+  service, because a restart is the repair. On a Mac a service that launchd has not loaded counts as
+  missing: only an install loads it.
+- `runos vpn restart` ends when the service runs again, normally within seconds. When the service does
+  not come back it fails after about 45 seconds, and later when the service manager is slow too.
