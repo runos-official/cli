@@ -20,10 +20,10 @@ type stubbedRelease struct {
 const stubLogLine = `printf '%s %s\n' "$(basename "$0")" "$*" >> "$STUB_LOG"`
 
 var releaseStubs = map[string]string{
-	// `go env` answers with a made-up path. `go telemetry` writes down its HOME. Neither is a gate.
+	// `go env` answers with a made-up path. `go telemetry` writes down whose setting it changes. Neither is a gate.
 	// `go test` writes down its environment.
 	"go": `if [ "$1" = env ]; then echo "/stub/$2"; exit; fi` + "\n" +
-		`if [ "$1" = telemetry ]; then echo "$2 $HOME" >> "$STUB_LOG.telemetry"; exit; fi` + "\n" + stubLogLine + "\n" +
+		`if [ "$1" = telemetry ]; then echo "$2 ${XDG_CONFIG_HOME:-$HOME}" >> "$STUB_LOG.telemetry"; exit; fi` + "\n" + stubLogLine + "\n" +
 		`if [ "$1" = test ]; then { env; echo "umask=$(umask)"; } > "$STUB_LOG.env"; if [ -n "$STUB_FAIL_GO_TEST" ]; then exit 1; fi; fi`,
 	"make":    stubLogLine,
 	"python3": stubLogLine + "\necho 'stub: clean'",

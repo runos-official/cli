@@ -188,7 +188,7 @@ func TestAReleasedProgramHasNoGuard(t *testing.T) {
 }
 
 var (
-	startsGo   = regexp.MustCompile(`exec\.Command(Context)?\(([^"()]+,\s*)?"go"`)
+	startsGo   = regexp.MustCompile(`exec\.Command(Context)?\([^"\n]*"go"`)
 	setsGuard  = regexp.MustCompile(`testguard\.tempRoot`)
 	thisFolder = filepath.Join("internal", "testprogram")
 )

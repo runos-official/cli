@@ -17,6 +17,7 @@ func TestTheReleaseGateHidesThePersonFromTheTests(t *testing.T) {
 		t.Fatal(err)
 	}
 	personal := []string{"RUNOS_API_KEY=synthetic-key", "RUNOS_CONFIG_DIR=/personal/.runos", "RUNOS_TEST_KEYCHAIN=1", "KUBECONFIG=/personal/.kube/config",
+		"XDG_CONFIG_HOME=/personal/.config",
 		"BASH_ENV=" + filepath.Join(s.home, "shell.sh")}
 	if out, err := s.run("release.sh", personal, "", "--check"); err != nil {
 		t.Fatalf("release.sh: %v\n%s", err, out)
@@ -29,7 +30,7 @@ func TestTheReleaseGateHidesThePersonFromTheTests(t *testing.T) {
 	for _, line := range strings.Split(string(raw), "\n") {
 		if name, value, ok := strings.Cut(line, "="); ok {
 			env[name] = value
-			if strings.HasPrefix(name, "RUNOS_") || name == "KUBECONFIG" {
+			if strings.HasPrefix(name, "RUNOS_") || name == "KUBECONFIG" || name == "XDG_CONFIG_HOME" {
 				t.Errorf("go test got the variable %s of the caller", name)
 			}
 		}
