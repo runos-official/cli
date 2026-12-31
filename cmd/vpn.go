@@ -59,7 +59,7 @@ var vpnStatusCmd = &cobra.Command{
 
 func init() {
 	vpnUpCmd.Flags().BoolP("json", "j", false, "Output as JSON")
-	vpnUpCmd.Flags().Bool("no-browser", false, "Report the sign-in link instead of opening a browser; the caller opens it. Use when a UI shows the device code and opens the link on a click")
+	registerNoBrowserFlag(vpnUpCmd)
 	vpnUpCmd.Flags().Bool("non-interactive", false, "Never open a browser: fail if a fresh sign-in is needed (for unattended callers such as connect-at-startup)")
 	vpnDownCmd.Flags().BoolP("json", "j", false, "Output as JSON")
 	vpnStatusCmd.Flags().BoolP("json", "j", false, "Output as JSON")
@@ -409,7 +409,7 @@ the whole session aged out, and refusing the session mint because the sign-in is
 One remedy, one implementation; two copies of a re-auth path is how they end up differing.
 
 Under --json the sign-in reports as events on stdout, so a caller driving this from a UI can show
-the device id, the URL and a status that changes. See login_events.go.
+the code, the URL and a status that changes. See login_events.go.
 */
 func signInAndReload(cmd *cobra.Command) (*config.Config, string, error) {
 	nonInteractive, _ := cmd.Flags().GetBool("non-interactive")

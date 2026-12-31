@@ -32,6 +32,11 @@ func TestCatalogTimeoutLetsLoginReachTheConfiguredIssuer(t *testing.T) {
 			var issuerCalls atomic.Int32
 			issuer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				issuerCalls.Add(1)
+				if r.Method == http.MethodGet && r.URL.Path == roidauth.DiscoveryPath {
+					base := "http://" + r.Host
+					respondJSON(w, http.StatusOK, `{"issuer":"`+base+`","device_authorization_endpoint":"`+base+`/device/authorize"}`)
+					return
+				}
 				if r.Method != http.MethodPost || r.URL.Path != "/device/authorize" {
 					t.Errorf("unexpected issuer call: %s %s", r.Method, r.URL.Path)
 					http.NotFound(w, r)
@@ -64,8 +69,9 @@ func TestCatalogTimeoutLetsLoginReachTheConfiguredIssuer(t *testing.T) {
 			if !errors.As(err, &issuerErr) || issuerErr.Description != "configured issuer reached" {
 				t.Errorf("login did not reach the configured issuer: %v", err)
 			}
-			if catalogCalls != 1 || issuerCalls.Load() != 1 {
-				t.Errorf("calls = %d catalog, %d issuer, want one of each", catalogCalls, issuerCalls.Load())
+			// The issuer is asked for its discovery document, then to start the sign-in.
+			if catalogCalls != 1 || issuerCalls.Load() != 2 {
+				t.Errorf("calls = %d catalog, %d issuer, want one and two", catalogCalls, issuerCalls.Load())
 			}
 			unchanged()
 		})

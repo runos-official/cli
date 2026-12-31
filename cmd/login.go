@@ -26,6 +26,10 @@ var loginCmd = &cobra.Command{
 	Short: "Authenticate with RunOS",
 	Long: `Opens a browser to authenticate with RunOS using your existing account.
 
+The terminal shows an address and a code. Open the address, type the code on
+the page and approve. With --no-browser the CLI opens no browser, so you can
+open the address on any computer.
+
 For headless / CI use, pass --api-key to store a credential (a personal
 access token or an account API key) instead of the browser flow. Put the
 credential in RUNOS_API_KEY, from your secret store, and pass --api-key
@@ -52,7 +56,7 @@ precedence over a stored key.`,
 
 func init() {
 	loginCmd.Flags().BoolP("json", "j", false, "Report the browser sign-in as a stream of JSON events, one per line (device_code, pending, authorized, error)")
-	loginCmd.Flags().Bool("no-browser", false, "Print the sign-in link instead of opening a browser; the caller opens it. Use when a UI shows the device code and opens the link on a click")
+	registerNoBrowserFlag(loginCmd)
 	registerLoginAPIKeyFlag(loginCmd.Flags())
 	loginCmd.Flags().String("account-id", "", "Account ID your requests target (required with --api-key; a credential may be authorized in more than one account, this only sets the default)")
 	// Signing in to another account takes that account's tunnel down, so this command dials the
@@ -98,12 +102,11 @@ func runLogin(cmd *cobra.Command, args []string) error {
 	}
 	noBrowser, _ := cmd.Flags().GetBool("no-browser")
 	if useJSON, _ := cmd.Flags().GetBool("json"); useJSON {
-		// The device id and the URL become readable by something other than a person: RunOS Desktop
-		// shows them in a window so the id can be checked against the browser and the URL used when
-		// the browser does not open.
+		// The code and the address become readable by something other than a person: RunOS Desktop
+		// shows them in a window, so the person can type the code on the page at the address.
 		return interactiveLoginReporting(cmd, &jsonSignIn{out: cmd.OutOrStdout()}, false, !noBrowser)
 	}
-	return interactiveLoginReporting(cmd, textSignIn{out: os.Stdout}, true, !noBrowser)
+	return interactiveLoginReporting(cmd, textSignIn{out: cmd.OutOrStdout()}, true, !noBrowser)
 }
 
 /*
@@ -142,13 +145,11 @@ func interactiveLoginReportingWith(cmd *cobra.Command, report signInReporter, ch
 	if err := checkLoginEnvironment(cmd, cfg, config.ConsistencyFull, report); err != nil {
 		return err
 	}
-	if err := checkSignInService(cfg, report); err != nil {
+	found, err := checkSignInService(cfg, report)
+	if err != nil {
 		return err
 	}
-	if t, ok := report.(textSignIn); ok {
-		report = roidTextSignIn{t}
-	}
-	return roidLoginReporting(cmd, cfg, report, chatty, autoOpenBrowser, opts)
+	return roidLoginReporting(cmd, cfg, found, report, chatty, autoOpenBrowser, opts)
 }
 
 /*

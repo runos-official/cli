@@ -16,6 +16,7 @@ import (
 
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
+	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/runos-official/cli/internal/vpn"
 
 	"github.com/spf13/cobra"
@@ -73,6 +74,13 @@ type fakeConductor struct {
 	signInAccount string
 	// signInPerson is the person who approves in the browser.
 	signInPerson string
+
+	// announcesSignInWays puts the signal for the new ways to sign in into the discovery document.
+	announcesSignInWays bool
+	// discoveryStatus, when non-zero, is what the discovery document answers instead of 200.
+	discoveryStatus int
+	// pendingPolls is how many token polls answer that the approval is still outstanding.
+	pendingPolls int
 
 	// memberships is what GET /user/accounts answers: the accounts the signed-in login is a member
 	// of. Nil answers with signInAccount alone, which is a login with one account.
@@ -138,6 +146,23 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 		respondJSON(w, http.StatusOK, `{"accounts":[`+strings.Join(rows, ",")+`]`+omittedField+`}`)
 	})
 
+	// The discovery document is read before every browser sign-in. It is not recorded in calls,
+	// because the order tests are about what changes state.
+	mux.HandleFunc(roidauth.DiscoveryPath, func(w http.ResponseWriter, _ *http.Request) {
+		c.mu.Lock()
+		status, announces := c.discoveryStatus, c.announcesSignInWays
+		c.mu.Unlock()
+		if status != 0 {
+			respondJSON(w, status, `{"error":"discovery unavailable"}`)
+			return
+		}
+		ways := ""
+		if announces {
+			ways = `,"runos_cli_sign_in":["local","code"]`
+		}
+		respondJSON(w, http.StatusOK, fmt.Sprintf(`{"issuer":%q,"device_authorization_endpoint":%q%s}`,
+			c.server.URL, c.server.URL+"/device/authorize", ways))
+	})
 	mux.HandleFunc("/device/authorize", func(w http.ResponseWriter, _ *http.Request) {
 		c.record("device-auth initiate")
 		// The session of this sign-in is open now, so this opens no second credential file.
@@ -145,14 +170,21 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 			t.Error(err)
 		}
 		respondJSON(w, http.StatusOK, fmt.Sprintf(
-			`{"device_code":"synthetic-device","user_code":"DEV123","verification_uri":%q,"expires_in":600}`,
-			c.server.URL+"/approve",
+			`{"device_code":"synthetic-device","user_code":%q,"verification_uri":%q,"verification_uri_complete":%q,"expires_in":600}`,
+			fakeUserCode, c.server.URL+"/device", c.server.URL+"/device?user_code="+fakeUserCode,
 		))
 	})
 	mux.HandleFunc("/device/token", func(w http.ResponseWriter, _ *http.Request) {
 		c.mu.Lock()
-		account := c.signInAccount
+		account, pending := c.signInAccount, c.pendingPolls > 0
+		if pending {
+			c.pendingPolls--
+		}
 		c.mu.Unlock()
+		if pending {
+			respondJSON(w, http.StatusBadRequest, `{"error":"authorization_pending"}`)
+			return
+		}
 		c.record("device-auth poll -> " + account)
 		respondJSON(w, http.StatusOK, fakeTokens)
 	})
@@ -390,8 +422,9 @@ func (d *fakeDaemon) ups() []string {
 // ---------------------------------------------------------------------------
 
 const (
-	fakePerson = "p_fixture"
-	fakeTokens = `{"access_token":"at_fixture","refresh_token":"rt_fixture","expires_in":600}`
+	fakeUserCode = "DEV123"
+	fakePerson   = "p_fixture"
+	fakeTokens   = `{"access_token":"at_fixture","refresh_token":"rt_fixture","expires_in":600}`
 )
 
 // serveFakeIdentity answers what a saved sign-in asks the identity service: a fresh token, and the

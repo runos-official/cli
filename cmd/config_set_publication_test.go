@@ -103,7 +103,7 @@ func testConfigSetDuringPublication(t *testing.T, key string, setting func(strin
 	go func() {
 		cmd := &cobra.Command{}
 		cmd.SetContext(ctx)
-		loggedIn <- roidLoginReporting(cmd, cfg, textSignIn{out: io.Discard}, false, false, signInOptions{})
+		loggedIn <- roidLoginReporting(cmd, cfg, roidauth.Discovery{}, textSignIn{out: io.Discard}, false, false, signInOptions{})
 	}()
 	select {
 	case <-entered:
