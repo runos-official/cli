@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.28.1
+
 ### Fixed
 
 - `runos vpn restart` now ends only when the VPN service runs again, and fails with the reason when it does not come back within 45 seconds. Before, it reported success at once, also while the service was not back yet.
