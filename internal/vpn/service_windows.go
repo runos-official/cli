@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/svc"
 	"golang.org/x/sys/windows/svc/mgr"
 )
@@ -97,6 +98,25 @@ func (windowsService) Uninstall() error {
 		return fmt.Errorf("remove socket: %w", err)
 	}
 	return nil
+}
+
+func (windowsService) Installed() bool {
+	// Not mgr.Connect: it asks for rights that only an elevated prompt has.
+	manager, err := windows.OpenSCManager(nil, nil, windows.SC_MANAGER_CONNECT)
+	if err != nil {
+		return false
+	}
+	defer func() { _ = windows.CloseServiceHandle(manager) }()
+	name, err := windows.UTF16PtrFromString(serviceName)
+	if err != nil {
+		return false
+	}
+	service, err := windows.OpenService(manager, name, windows.SERVICE_QUERY_STATUS)
+	if err != nil {
+		return false
+	}
+	_ = windows.CloseServiceHandle(service)
+	return true
 }
 
 func (windowsService) Running() (bool, error) {

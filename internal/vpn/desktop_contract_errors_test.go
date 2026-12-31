@@ -19,6 +19,7 @@ func TestDesktopContractDaemonFacingErrorsAreFitForADesktopMenu(t *testing.T) {
 	const path = "/var/run/runos-vpn.sock"
 	texts := map[string]string{
 		"not running":                 (&NotRunningError{Path: path}).Error(),
+		"installed, no answer":        (&NotRunningError{Path: path, Installed: true}).Error(),
 		"permission denied":           (&PermissionError{Path: path, Group: "staff"}).Error(),
 		"permission denied, no group": (&PermissionError{Path: path}).Error(),
 		"older daemon":                "the RunOS VPN service on this machine is running an older build than this CLI (unknown op \"x\").\nRestart it to pick up the current binary:\n" + restartServiceHint(),

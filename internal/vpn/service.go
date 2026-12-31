@@ -16,6 +16,8 @@ type service interface {
 	Install(execPath, socketGroup string, groupExplicit bool) error
 	// Uninstall stops and removes the service and the socket. Idempotent.
 	Uninstall() error
+	// Installed reports whether the service exists on this machine, running or not. It needs no admin.
+	Installed() bool
 	// Running reports whether the service is loaded.
 	Running() (bool, error)
 	// Restart stops and starts the service so it picks up the binary currently on disk. The

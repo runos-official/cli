@@ -112,6 +112,38 @@ func TestTheProgramOfATestNeverReachesTheMachine(t *testing.T) {
 	}
 }
 
+/*
+A test that sets its own HOME must not move the caches of Go with it.
+
+Without GOMODCACHE in the environment Go derives it from HOME. The build then downloaded every module
+into the temp home of the test. Go makes those folders read-only, so the cleanup of the test failed.
+It showed only when that test was the first one to build the program, as in the public CI.
+*/
+func TestABuildKeepsTheCachesOfTheMachine(t *testing.T) {
+	names := []string{"GOMODCACHE", "GOCACHE", "GOPATH", "GOENV"}
+	ask := func(env []string) string {
+		command := exec.Command("go", append([]string{"env"}, names...)...)
+		command.Env = env
+		out, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("go env: %v\n%s", err, out)
+		}
+		return string(out)
+	}
+	want := ask(nil)
+
+	home := t.TempDir()
+	for _, name := range []string{"HOME", "USERPROFILE", "LocalAppData", "AppData"} {
+		t.Setenv(name, home)
+	}
+	for _, name := range names {
+		t.Setenv(name, "") // as on a machine that sets none of them
+	}
+	if got := ask(BuildCommand(filepath.Join(home, "runos")).Env); got != want {
+		t.Errorf("a build under another HOME uses\n%s\nwant the caches of the machine\n%s", got, want)
+	}
+}
+
 // A program that is built as for a release has no guard: it uses the home folder of the person.
 func TestAReleasedProgramHasNoGuard(t *testing.T) {
 	m := newMachine(t)

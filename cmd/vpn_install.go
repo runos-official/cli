@@ -2,10 +2,12 @@ package cmd
 
 import (
 	"fmt"
+	"io"
 	"net"
 	"os"
 	"os/user"
 	"strings"
+	"time"
 
 	"github.com/runos-official/cli/internal/vpn"
 	"github.com/runos-official/cli/version"
@@ -100,11 +102,20 @@ func runVPNRestart(cmd *cobra.Command, args []string) error {
 	if !vpn.IsAdmin() {
 		return fmt.Errorf("restarting the VPN service needs admin: %s", strings.Replace(vpn.AdminHint, "install", "restart", 1))
 	}
-	if err := vpn.NewService().Restart(); err != nil {
+	return restartVPNService(cmd.OutOrStdout(), vpn.NewService(), vpnSocketClient(cmd), restartAnswerLimit)
+}
+
+// restartAnswerLimit is how long a restarted service may take to answer. launchd was seen to start a
+// killed one again after 20 seconds, and the answer then waits for the stored session.
+const restartAnswerLimit = 45 * time.Second
+
+// restartVPNService restarts the service and reports what happened to it.
+func restartVPNService(out io.Writer, service interface{ Restart() error }, client *vpn.Client, limit time.Duration) error {
+	if err := service.Restart(); err != nil {
 		return err
 	}
-	fmt.Fprintln(cmd.OutOrStdout(), "RunOS VPN service restarted; it now runs the current runos build.")
-	fmt.Fprintln(cmd.OutOrStdout(), "  The tunnel re-converges on its own. Check with: runos vpn status")
+	fmt.Fprintln(out, "RunOS VPN service restarted; it now runs the current runos build.")
+	fmt.Fprintln(out, "  The tunnel re-converges on its own. Check with: runos vpn status")
 	return nil
 }
 

@@ -56,6 +56,11 @@ func (s systemdService) Restart() error {
 	return nil
 }
 
+func (systemdService) Installed() bool {
+	_, err := os.Stat(systemdUnitPath)
+	return err == nil
+}
+
 func (s systemdService) Running() (bool, error) {
 	out, err := runBounded("systemctl", "is-active", "runos-vpn.service")
 	if errors.Is(err, errQueryTimedOut) {

@@ -25,6 +25,8 @@ type SocketProbe struct {
 	// reachable | not-running | permission-denied | error
 	State  string `json:"state"`
 	Detail string `json:"detail,omitempty"`
+	// Installed goes with not-running: the service exists on this machine and does not answer.
+	Installed bool `json:"installed,omitempty"`
 }
 
 // ReportInput is everything BuildReport needs. Collecting it is the command's job; building the

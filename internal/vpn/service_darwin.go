@@ -86,6 +86,11 @@ func (s launchdService) Restart() error {
 	return nil
 }
 
+func (launchdService) Installed() bool {
+	_, err := os.Stat(launchdPlistPath())
+	return err == nil
+}
+
 func (s launchdService) Running() (bool, error) {
 	out, err := runBounded("launchctl", "print", "system/"+launchdLabel)
 	if errors.Is(err, errQueryTimedOut) {

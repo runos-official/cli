@@ -123,7 +123,7 @@ func (c *Client) call(req Request, timeout time.Duration) (*Response, error) {
 		if errors.Is(err, fs.ErrPermission) {
 			return nil, &PermissionError{Path: c.socketPath, Group: socketGroupName(c.socketPath), Err: err}
 		}
-		return nil, &NotRunningError{Path: c.socketPath, Err: err}
+		return nil, notRunning(c.socketPath, func() bool { return NewService().Installed() }, err)
 	}
 	defer conn.Close()
 	_ = conn.SetDeadline(time.Now().Add(timeout))
@@ -164,7 +164,13 @@ func (c *Client) call(req Request, timeout time.Duration) (*Response, error) {
 // not running. The CLI turns this into an actionable message.
 type NotRunningError struct {
 	Path string
-	Err  error
+	// Installed says that the service exists on this machine, so an install is not the repair.
+	Installed bool
+	Err       error
+}
+
+func notRunning(path string, installed func() bool, err error) *NotRunningError {
+	return &NotRunningError{Path: path, Err: err}
 }
 
 func (e *NotRunningError) Error() string {
