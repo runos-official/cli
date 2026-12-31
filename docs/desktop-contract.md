@@ -164,10 +164,17 @@ know. Known events: `device_code` (`deviceId`, `url`), `browser_opened` (`browse
 Reasons Desktop may see: a `notice` with `reason` `identity_service_enabled` (the stored sign-in address was empty and the CLI filled it in, so this sign-in goes through the RunOS identity service), a `notice` with `reason` `environment_retired` (the stored environment no
 longer exists, so the CLI moved to the default one and ended the old sign-in; sign in again), an
 `error` with `reason` `identity_service_unknown` (the CLI knows no identity service for this
-environment, so it can not sign in), and an
+environment, so it can not sign in), an `error` with `reason` `identity_service_unavailable` (the
+identity service did not answer its discovery document, so no sign-in started, also when a sign-in
+already exists, and that sign-in stays as it is), and an
 `error` with `reason` `update_required` (RunOS refused this CLI version; run `runos update`). Every
 other command that RunOS refuses for the same cause exits 1 with `Error: ` and the same sentence on
 stderr, and in `--json` mode prints the JSON error with `code` `cli.update_required`.
+
+In `device_code`, `deviceId` is the code that the person types on the approval page, and `url` is the
+address of that page. When the sign-in service announces the new ways to sign in, `url` holds no code.
+When it does not, `url` holds the code. Desktop shows the code in both cases and asks the person to
+type it.
 
 | Key | Type | Always sent | Desktop |
 | --- | --- | --- | --- |

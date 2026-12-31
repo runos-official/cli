@@ -260,7 +260,7 @@ func TestRoidLoginProcess(t *testing.T) {
 	session.Client.Sleep = func(time.Duration) {}
 	cmd := &cobra.Command{}
 	report := processLoginReporter{textSignIn{out: io.Discard}, bufio.NewScanner(os.Stdin), os.Args[4] == "true"}
-	if err := roidLoginReporting(cmd, cfg, report, false, false, signInOptions{}); err != nil {
+	if err := roidLoginReporting(cmd, cfg, roidauth.Discovery{}, report, false, false, signInOptions{}); err != nil {
 		t.Fatal(err)
 	}
 	fmt.Println("done")

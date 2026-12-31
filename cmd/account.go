@@ -25,6 +25,8 @@ func init() {
 	// The same hidden escape hatch every other daemon-talking command has. Both of these change the
 	// active identity, so both take the tunnel down with it (FPL26 D3).
 	registerSocketFlag(accountAddCmd, accountSwitchCmd, accountListCmd, accountForgetCmd)
+	// A switch that needs no sign-in ignores the flag.
+	registerNoBrowserFlag(accountAddCmd, accountSwitchCmd)
 }
 
 var accountForgetCmd = &cobra.Command{Use: "forget <account-id>", Args: cobra.ExactArgs(1), Short: "Forget local account data", RunE: runAccountForget}
@@ -104,7 +106,8 @@ func authenticateAndSwitchAccount(cmd *cobra.Command, requestedAccountID string)
 
 	socketPath, _ := cmd.Flags().GetString("socket")
 	var vpnResult vpnSynchronization
-	err = interactiveLoginReportingWith(cmd, textSignIn{out: progress}, false, true, signInOptions{
+	noBrowser, _ := cmd.Flags().GetBool("no-browser")
+	err = interactiveLoginReportingWith(cmd, textSignIn{out: progress}, false, !noBrowser, signInOptions{
 		account: requestedAccountID,
 		accountChanged: func(previous, current string) {
 			vpnResult = disconnectVPNForAccountChange(socketPath, previous, current)

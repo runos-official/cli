@@ -20,16 +20,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// roidTextSignIn is the terminal reporter for a roid sign-in. roid's
-// approval page asks the person to type the code from the terminal, so
-// the code line says that instead of "verify this matches".
-type roidTextSignIn struct{ textSignIn }
-
-func (t roidTextSignIn) DeviceCode(userCode, _ string) {
-	fmt.Fprintf(t.out, "Opening browser to sign in...\n")
-	fmt.Fprintf(t.out, "Code: %s - type this code in the browser to approve this sign-in\n", userCode)
-}
-
 /*
 pickRoidAccount chooses the account the CLI addresses after a roid sign-in.
 
@@ -82,7 +72,7 @@ left the person signed out of the CLI, the Console and the Desktop app (FCR 1562
 retired afterwards, so exactly one is live when this returns and a sign-in that never finished
 changes nothing.
 */
-func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInReporter, chatty, autoOpenBrowser bool, opts signInOptions) error {
+func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, found roidauth.Discovery, report signInReporter, chatty, autoOpenBrowser bool, opts signInOptions) error {
 	ctx := cmd.Context()
 	if ctx == nil {
 		ctx = context.Background()
@@ -99,23 +89,7 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, report signInRep
 	session.OnPending = report.Pending
 	var account string
 	id, err := session.LoginAndPublish(ctx, func(d roidauth.DeviceStart) error {
-		// The approval page is the Console of the issuer's environment. A link on another origin
-		// means the profile mixes environments, so no code is shown and no browser opens.
-		if mm := config.CheckApprovalOrigin(cfg.AuthIssuer, cfg.GetConsoleURL(), d.VerificationURI, d.VerificationURIComplete); mm != nil {
-			return mm
-		}
-		link := d.VerificationURIComplete
-		if link == "" {
-			link = d.VerificationURI
-		}
-		report.DeviceCode(d.UserCode, link)
-		if autoOpenBrowser {
-			time.Sleep(browserOpenDelay)
-			report.BrowserOpened(openBrowser(link) == nil, link)
-		} else {
-			report.BrowserOpened(false, link)
-		}
-		return nil
+		return showCodeRequest(cfg, report, d, found.BrowserSignIn, autoOpenBrowser)
 	}, func(id roidauth.Identity, previousGeneration, generation string, writeCredentials func() error) error {
 		if err := checkRoidApprover(held, id.PersonID, opts.requireSamePerson); err != nil {
 			return err

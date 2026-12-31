@@ -236,5 +236,6 @@ func TestFillingTheIssuerSaysSoOnceOnStderrAndInTheStream(t *testing.T) {
 // of the identity service (interactiveLoginReportingWith puts the environment gate between the two).
 func refreshThenCheckSignIn(cfg *config.Config, report signInReporter, notice io.Writer) error {
 	refreshEmptyAuthIssuer(cfg, report, notice)
-	return checkSignInService(cfg, report)
+	_, err := checkSignInService(cfg, report)
+	return err
 }

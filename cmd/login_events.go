@@ -12,9 +12,9 @@ How the browser device-code flow reports itself.
 
 It used to write sentences straight to an io.Writer, which is right for a terminal and useless to
 anything else. RunOS Desktop runs the CLI and reads its output, so a person clicking Sign In there
-got a spinner: no device id to check against the browser, no URL to fall back on when the browser
-did not open, and no way to tell "waiting for you" from "hung". The two facts a person needs to
-complete this safely were on stdout and unreachable.
+got a spinner: no code to type, no address to fall back on when the browser did not open, and no way
+to tell "waiting for you" from "hung". The two facts a person needs to complete the sign-in were on
+stdout and unreachable.
 
 ONE FLOW, TWO REPORTERS. The state transitions live in roidLoginReporting and are not duplicated;
 a second code path for authentication is exactly the thing that drifts and then differs in the one
@@ -22,15 +22,14 @@ case nobody tested.
 */
 type signInReporter interface {
 	/*
-	 DeviceCode fires once, as soon as the device id and URL exist, and BEFORE any browser opens.
+	 DeviceCode fires once, as soon as the code and the address exist, and BEFORE any browser opens.
 
-	 The order is the point. The id is what the person compares against the browser, so they have to
-	 see it first; a browser that takes focus before the code is on screen leaves nothing to compare
-	 against and the check quietly does not happen.
+	 The order is the point. The person types the code on the page, so the code has to be on screen
+	 before a browser takes focus.
 	*/
-	DeviceCode(deviceID, browserURL string)
+	DeviceCode(userCode, address string)
 	// BrowserOpened fires after the attempt, saying whether there is now a browser to look at.
-	BrowserOpened(opened bool, browserURL string)
+	BrowserOpened(opened bool, address string)
 	// Pending fires on each poll that finds the authorization still outstanding.
 	Pending()
 	// Authorized fires once the browser has authorised, before the token exchange.
@@ -39,23 +38,24 @@ type signInReporter interface {
 	Failed(reason, message string)
 }
 
-// textSignIn writes the flow as prose, for a terminal. This is the output `runos login` has always
-// produced and it is unchanged.
+// textSignIn writes the flow as prose, for a terminal.
 type textSignIn struct{ out io.Writer }
 
-func (t textSignIn) DeviceCode(deviceID, _ string) {
-	fmt.Fprintf(t.out, "Opening browser to authenticate...\n")
-	fmt.Fprintf(t.out, "Device ID: %s - verify this matches the browser\n", deviceID)
+// DeviceCode shows the address and the code together. The same words are true for an address with
+// no code and for the complete link: both pages ask the person to type the code.
+func (t textSignIn) DeviceCode(userCode, address string) {
+	fmt.Fprintf(t.out, "To sign in, open this address in a browser, on this computer or another one:\n\n  %s\n\n", address)
+	fmt.Fprintf(t.out, "Then type this code on that page: %s\n", userCode)
+	fmt.Fprintf(t.out, "Approve only if you started this sign-in yourself.\n")
 }
 
-func (t textSignIn) BrowserOpened(opened bool, browserURL string) {
+// BrowserOpened adds nothing when no browser opened, by choice or by failure, because the address
+// is already on screen.
+func (t textSignIn) BrowserOpened(opened bool, _ string) {
 	if opened {
-		fmt.Fprintf(t.out, "If the browser doesn't open, visit: %s\n\n", browserURL)
-	} else {
-		fmt.Fprintf(t.out, "\nCouldn't open browser automatically (this is normal on remote servers).\n")
-		fmt.Fprintf(t.out, "Please open this URL in your browser:\n\n  %s\n\n", browserURL)
+		fmt.Fprintf(t.out, "A browser should open that address now.\n")
 	}
-	fmt.Fprintf(t.out, "Waiting for authorization")
+	fmt.Fprintf(t.out, "\nWaiting for authorization")
 }
 
 func (t textSignIn) Pending()           { fmt.Fprint(t.out, ".") }
@@ -99,8 +99,10 @@ func (j *jsonSignIn) emit(event signInEvent) {
 	}
 }
 
-func (j *jsonSignIn) DeviceCode(deviceID, browserURL string) {
-	j.emit(signInEvent{Event: "device_code", DeviceID: deviceID, URL: browserURL})
+// DeviceCode keeps the key names that RunOS Desktop reads: deviceId is the code that the person
+// types.
+func (j *jsonSignIn) DeviceCode(userCode, address string) {
+	j.emit(signInEvent{Event: "device_code", DeviceID: userCode, URL: address})
 }
 
 func (j *jsonSignIn) BrowserOpened(opened bool, _ string) {

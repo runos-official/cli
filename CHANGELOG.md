@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+
+- `runos account add` and `runos account switch` take `--no-browser`, like `runos login` and `runos vpn up`. The CLI then opens no browser and prints the address and the code, so you can open the address on any computer.
+
+### Changed
+
+- When the sign-in service offers it, the address that `runos login`, `runos vpn up`, `runos account add` and `runos account switch` print and open holds no code. You type the code on the page. With a sign-in service that does not offer it, the address is the same as before.
+- The CLI asks the sign-in service what it offers before every browser sign-in, also when you are already signed in. When the service does not answer, the command stops and your sign-in stays as it is.
+- The terminal and the recovery steps for agents now say to type the code on the page. They no longer say to compare it.
+
 ## v1.28.1
 
 ### Fixed

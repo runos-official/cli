@@ -115,8 +115,7 @@ func TestAConfirmationReRunsTheWholeSequenceNotJustTheMint(t *testing.T) {
 	assertSequence(t, "daemon up", daemon.ups(), []string{"aaaaa/device-for-aaaaa"})
 }
 
-// The person watching the window must see the device code, or the code cannot be compared against
-// the browser, which is the whole anti-spoofing property of the flow.
+// The person watching the window must see the code, because they type it on the page.
 func TestAConfirmationStreamsTheDeviceCodeAndTheURL(t *testing.T) {
 	conductor := newFakeConductor(t)
 	daemon := newFakeDaemon(t)
@@ -137,7 +136,7 @@ func TestAConfirmationStreamsTheDeviceCodeAndTheURL(t *testing.T) {
 	if code.DeviceID == "" || code.URL == "" {
 		t.Errorf("device_code must carry both the id and the URL, got %+v", *code)
 	}
-	// The code arrives BEFORE anything about a browser, so it is on screen to compare against.
+	// The code arrives BEFORE anything about a browser, so it is on screen when a browser takes focus.
 	if indexOfEvent(events, "device_code") > indexOfEvent(events, "browser_opened") {
 		t.Error("the device code must be emitted before the browser event")
 	}

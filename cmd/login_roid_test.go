@@ -1,10 +1,6 @@
 package cmd
 
-import (
-	"bytes"
-	"strings"
-	"testing"
-)
+import "testing"
 
 func TestPickRoidAccountKeepsThePreviousAccountWhenStillAMember(t *testing.T) {
 	cases := []struct {
@@ -24,13 +20,5 @@ func TestPickRoidAccountKeepsThePreviousAccountWhenStillAMember(t *testing.T) {
 				t.Fatalf("pickRoidAccount(%q, %v) = %q, want %q", tc.previous, tc.accounts, got, tc.want)
 			}
 		})
-	}
-}
-
-func TestRoidTextSignInTellsThePersonToTypeTheCode(t *testing.T) {
-	var out bytes.Buffer
-	roidTextSignIn{textSignIn{out: &out}}.DeviceCode("WDJB-MJHT", "https://console.example.com/device?user_code=WDJB-MJHT")
-	if !strings.Contains(out.String(), "WDJB-MJHT") || !strings.Contains(out.String(), "type") {
-		t.Fatalf("output %q does not show the code and say to type it", out.String())
 	}
 }
