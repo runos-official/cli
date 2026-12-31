@@ -86,9 +86,7 @@ steps:
       done
       test -n "$run_id" || { echo "no release run found for ${{ version }}"; exit 1; }
       echo "watching run $run_id"
-      gh run watch "$run_id" --exit-status >/dev/null 2>&1 \
-        || { echo "release workflow $run_id failed (gh run view $run_id --log-failed)"; exit 1; }
-      echo "release workflow succeeded"
+      bash scripts/release-run-result.sh "$run_id"
     timeout: 1800
 
   - name: Verify the published attestation

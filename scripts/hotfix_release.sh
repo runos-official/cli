@@ -59,8 +59,7 @@ while [[ -z "$RUN_ID" && $waited -lt 120 ]]; do
   sleep 10; waited=$((waited + 10))
 done
 [[ -n "$RUN_ID" ]] || hotfix_die "no release run for $VERSION at $SOURCE (gh run list --workflow=$HOTFIX_RELEASE_WORKFLOW)"
-gh run watch "$RUN_ID" --exit-status >/dev/null 2>&1 \
-  || hotfix_die "release workflow run $RUN_ID failed (gh run view $RUN_ID --log-failed)"
+bash "$HERE/release-run-result.sh" "$RUN_ID" || hotfix_die "release workflow run $RUN_ID did not succeed (see above)"
 hotfix_say "release workflow $RUN_ID succeeded"
 
 # 3. Verify the published artefact was built by this workflow at this tag.
