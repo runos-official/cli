@@ -169,7 +169,7 @@ func TestNoGoCommandRunsUnderTheHomeOfATest(t *testing.T) {
 				t.Setenv(name, home)
 			}
 			build(t, tc.command())
-			if left := files(t, home); left != files(t, t.TempDir()) {
+			if left := files(t, home); left != "" {
 				t.Errorf("a Go command ran under the home folder of the test and left\n%s", left)
 			}
 		})

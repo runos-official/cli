@@ -28,4 +28,8 @@ mkdir "$root/home" "$root/tmp"
 
 for name in "${!RUNOS_@}" KUBECONFIG; do unset "$name"; done
 export HOME="$root/home" TMPDIR="$root/tmp"
+# In a new home every go command starts a telemetry process that goes on after the command. It would write
+# there while the trap removes the folder. This is the one go command that starts none, and no variable
+# of the environment does the same.
+go telemetry off
 go test "$@"
