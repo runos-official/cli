@@ -56,6 +56,31 @@ func StorePair(t testing.TB, issuer, person, refresh string) string {
 	return path
 }
 
+// RefreshToken returns the stored refresh token of a person at an issuer. The test sets HOME and
+// auth.PassphraseEnvVar before.
+func RefreshToken(t testing.TB, issuer, person string) string {
+	t.Helper()
+	dir, err := config.Dir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	store, err := securestore.NewEncryptedFile(filepath.Join(dir, "roid-credentials.enc"), []byte(os.Getenv(auth.PassphraseEnvVar)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := store.Get(itemBase(issuer, person) + ".refresh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(token)
+}
+
+// itemBase is the start of the item names of roidauth: a hash of the issuer, then the person.
+func itemBase(issuer, person string) string {
+	hash := sha256.Sum256([]byte(issuer))
+	return hex.EncodeToString(hash[:6]) + "." + person
+}
+
 // templates builds credential files with one key for each passphrase. The key of a credential file
 // is slow to derive on purpose, and with race detection it costs a second or more. The store of the
 // CLI writes these files and derives the key again when a command opens one: only the fixture reuses it.
@@ -113,15 +138,14 @@ func (s *templateStores) build(t testing.TB, passphrase string, fill func(secure
 	return raw
 }
 
-// setPair stores the pair under the item names of roidauth: a hash of the issuer, then the person.
+// setPair stores the pair under the item names of roidauth.
 func setPair(t testing.TB, store securestore.Store, issuer, person, refresh string) {
 	t.Helper()
 	key, err := roidauth.NewKey()
 	if err != nil {
 		t.Fatal(err)
 	}
-	hash := sha256.Sum256([]byte(issuer))
-	base := hex.EncodeToString(hash[:6]) + "." + person
+	base := itemBase(issuer, person)
 	if err := store.Set(base+".key", key.Seed()); err != nil {
 		t.Fatal(err)
 	}

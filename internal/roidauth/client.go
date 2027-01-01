@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,10 @@ type Error struct {
 	Status      int
 	Code        string
 	Description string
+	// Reason names the case of a refusal, when roid sends one beside the code.
+	Reason string
+	// RetryAfter is the wait that the answer asks for in its Retry-After header.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string {
@@ -76,6 +81,7 @@ type Tokens struct {
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int    `json:"expires_in"`
 	CredentialID string `json:"credential_id"`
+	Person       Person `json:"person"`
 }
 
 // Identity is who the session signs in as.
@@ -84,6 +90,12 @@ type Identity struct {
 	Method    string   `json:"method"`
 	Assurance int      `json:"assurance"`
 	Accounts  []string `json:"accounts"`
+
+	// Name and Email are of the token answer, and AccountLabels names the accounts by their id. Each
+	// is for display and can be empty.
+	Name          string            `json:"-"`
+	Email         string            `json:"-"`
+	AccountLabels map[string]string `json:"-"`
 }
 
 // Client calls roid's CLI endpoints through internal/api.
@@ -96,7 +108,8 @@ type Client struct {
 	// issuer serves both. It tries the API host and, after a 404, the issuer (roidapi.Router).
 	router *roidapi.Router
 	Now    func() time.Time
-	Sleep  func(time.Duration)
+	// Sleep replaces the wait between two requests, for a test. Nil means a wait that the context ends.
+	Sleep func(time.Duration)
 }
 
 // NewClient returns a client for the roid issuer at issuerURL.
@@ -113,7 +126,7 @@ func NewClientWithAPI(issuerURL, apiURL string) *Client {
 	if apiBase == "" {
 		apiBase = iss
 	}
-	return &Client{api: api.NewClient(iss), issuer: iss, apiBase: apiBase, router: roidapi.NewRouter(apiBase, iss), Now: time.Now, Sleep: time.Sleep}
+	return &Client{api: api.NewClient(iss), issuer: iss, apiBase: apiBase, router: roidapi.NewRouter(apiBase, iss), Now: time.Now}
 }
 
 // proof is the ProofHeader for one request to roid: method and path on
@@ -148,14 +161,15 @@ func (c *Client) finish(res *api.Result, err error, out any) error {
 		return fmt.Errorf("could not reach the RunOS identity service: %w", err)
 	}
 	if !res.OK() {
-		e := &Error{Status: res.StatusCode}
+		e := &Error{Status: res.StatusCode, RetryAfter: retryAfter(res.Header)}
 		var envelope struct {
 			Error       json.RawMessage `json:"error"`
 			Description string          `json:"error_description"`
 			Code        string          `json:"code"`
+			Reason      string          `json:"reason"`
 		}
 		if res.Decode(&envelope) == nil {
-			e.Code, e.Description = errorCode(envelope.Error), envelope.Description
+			e.Code, e.Description, e.Reason = errorCode(envelope.Error), envelope.Description, envelope.Reason
 			if e.Code == "" {
 				e.Code = envelope.Code
 			}
@@ -172,6 +186,15 @@ func (c *Client) finish(res *api.Result, err error, out any) error {
 		return noVerdict{err}
 	}
 	return nil
+}
+
+// retryAfter reads a Retry-After header that counts seconds, the form roid sends.
+func retryAfter(h http.Header) time.Duration {
+	seconds, err := strconv.Atoi(h.Get("Retry-After"))
+	if err != nil || seconds < 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 // errorCode reads the code of an error answer: the OAuth form names it in "error", every other route of
@@ -201,7 +224,9 @@ func (c *Client) StartDevice(key *Key) (DeviceStart, error) {
 }
 
 // PollDevice polls until the person approves, the code expires, or roid
-// refuses. onPending runs after each authorization_pending answer.
+// refuses. onPending runs after each authorization_pending answer. An error
+// for an answer that the CLI cannot read comes with the tokens that the
+// answer did hold: the caller revokes them.
 func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPending func()) (Tokens, error) {
 	interval := time.Duration(d.Interval) * time.Second
 	if interval < minPollInterval {
@@ -212,21 +237,29 @@ func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPend
 		if err := ctx.Err(); err != nil {
 			return Tokens{}, err
 		}
-		c.Sleep(interval)
+		if err := c.pause(ctx, interval); err != nil {
+			return Tokens{}, err
+		}
+		if err := ctx.Err(); err != nil {
+			return Tokens{}, err
+		}
 		var t Tokens
 		hdr, err := c.proof(key, purposeDevicePoll, subjectHash(d.DeviceCode), http.MethodPost, "/device/token")
 		if err != nil {
 			return Tokens{}, err
 		}
-		err = c.call(api.Request{Method: http.MethodPost, Path: "/device/token",
+		// The issuer may already have issued a credential. Keep the response
+		// under the HTTP client timeout so a cancelled sign-in can revoke it.
+		res, sendErr := c.api.SendContext(context.WithoutCancel(ctx), api.Request{Method: http.MethodPost, Path: "/device/token",
 			Form:   url.Values{"grant_type": {deviceGrantType}, "device_code": {d.DeviceCode}, "client_id": {ClientID}},
-			Header: hdr}, &t)
+			Header: hdr})
+		err = c.finish(res, sendErr, &t)
 		if err == nil {
 			return t, nil
 		}
 		var oe *Error
 		if !errors.As(err, &oe) {
-			return Tokens{}, err
+			return t, err
 		}
 		switch oe.Code {
 		case "authorization_pending":
@@ -240,6 +273,22 @@ func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPend
 		}
 	}
 	return Tokens{}, &Error{Code: "expired_token", Description: "the sign-in code expired before it was approved"}
+}
+
+// pause waits d. It returns the error of ctx as soon as ctx ends.
+func (c *Client) pause(ctx context.Context, d time.Duration) error {
+	if c.Sleep != nil {
+		c.Sleep(d)
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // Refresh spends a refresh token and returns its replacement. An error that is no verdict on the
@@ -278,28 +327,38 @@ func (c *Client) logoutContext(ctx context.Context, refresh string) error {
 // identity reads who the access token signs in as, and their accounts. Both reads are rapi routes and go
 // through the router. This runs before the token is registered with the proof transport, so each request
 // carries an explicit proof, built for the origin it goes to: the retry on the issuer gets its own.
-func (c *Client) identity(access string, key *Key) (Identity, error) {
+func (c *Client) identity(ctx context.Context, access string, key *Key) (Identity, error) {
 	get := func(path string, out any) error {
 		proofFor := func(origin string) (http.Header, error) {
 			return c.proofAt(origin, key, purposeAccess, subjectHash(access), http.MethodGet, path)
 		}
-		res, err := c.router.SendFor(api.Request{Method: http.MethodGet, Path: path, Token: access}, proofFor)
+		res, err := c.router.SendForContext(ctx, api.Request{Method: http.MethodGet, Path: path, Token: access}, proofFor)
 		return c.finish(res, err, out)
 	}
 	var id Identity
 	if err := get("/v1/me", &id); err != nil {
 		return Identity{}, err
 	}
-	// conductor's GET /user/accounts lists objects (aid, name, role); the session keeps the ids.
+	// conductor's GET /user/accounts lists objects (aid, name, role); the session keeps the ids, and
+	// the labels for display.
 	var accts struct {
 		Accounts []json.RawMessage `json:"accounts"`
 	}
 	if err := get("/user/accounts", &accts); err != nil {
 		return Identity{}, err
 	}
+	id.AccountLabels = map[string]string{}
 	for _, raw := range accts.Accounts {
-		if aid := accountID(raw); aid != "" {
-			id.Accounts = append(id.Accounts, aid)
+		aid := accountID(raw)
+		if aid == "" {
+			continue
+		}
+		id.Accounts = append(id.Accounts, aid)
+		// A bare id has no label, and a field of another type does not take the others with it.
+		var row api.UserAccount
+		_ = json.Unmarshal(raw, &row)
+		if label := row.Label(); label != "" {
+			id.AccountLabels[aid] = label
 		}
 	}
 	return id, nil

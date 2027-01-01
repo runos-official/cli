@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"os"
@@ -137,6 +138,11 @@ func Kind(cfg *config.Config) CredentialKind {
 // Returns a clear "not authenticated" error when no path is available
 // (no env var, no stored PAT and no roid sign-in).
 func ResolveToken(cfg *config.Config) (string, error) {
+	return ResolveTokenContext(context.Background(), cfg)
+}
+
+// ResolveTokenContext is ResolveToken that ends with ctx, as roidauth.Session.BearerContext says.
+func ResolveTokenContext(ctx context.Context, cfg *config.Config) (string, error) {
 	// Issue 110: a PAT pasted from Slack / docs / web UIs often carries
 	// a trailing newline or leading space. Pre-fix the trailing-newline
 	// case leaked "net/http: invalid header field value for Authorization"
@@ -150,7 +156,7 @@ func ResolveToken(cfg *config.Config) (string, error) {
 	case CredentialStoredKey:
 		return strings.TrimSpace(cfg.APIKey), nil
 	case CredentialRoid:
-		return roidBearer(cfg)
+		return roidBearer(ctx, cfg)
 	default:
 		if cfg.HadRetiredSignIn() {
 			return "", fmt.Errorf("%w: %s", ErrNotAuthenticated, SignInAgain)

@@ -22,8 +22,10 @@ const ProofHeader = "X-RunOS-Proof"
 // proof seen on an API call cannot spend the refresh token.
 const (
 	purposeDevicePoll = "device-poll"
-	purposeRefresh    = "refresh"
-	purposeAccess     = "access"
+	// purposeDeviceChange changes a local sign-in to a code sign-in.
+	purposeDeviceChange = "device-change"
+	purposeRefresh      = "refresh"
+	purposeAccess       = "access"
 )
 
 // Key is this install's proof key. Every token roid issues to the install

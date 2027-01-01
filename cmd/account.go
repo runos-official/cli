@@ -8,6 +8,7 @@ import (
 
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
+	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/runos-official/cli/internal/vpn"
 	"github.com/spf13/cobra"
 )
@@ -25,6 +26,8 @@ func init() {
 	// The same hidden escape hatch every other daemon-talking command has. Both of these change the
 	// active identity, so both take the tunnel down with it (FPL26 D3).
 	registerSocketFlag(accountAddCmd, accountSwitchCmd, accountListCmd, accountForgetCmd)
+	// A switch that needs no sign-in ignores the flag.
+	registerNoBrowserFlag(accountAddCmd, accountSwitchCmd)
 }
 
 var accountForgetCmd = &cobra.Command{Use: "forget <account-id>", Args: cobra.ExactArgs(1), Short: "Forget local account data", RunE: runAccountForget}
@@ -104,8 +107,11 @@ func authenticateAndSwitchAccount(cmd *cobra.Command, requestedAccountID string)
 
 	socketPath, _ := cmd.Flags().GetString("socket")
 	var vpnResult vpnSynchronization
-	err = interactiveLoginReportingWith(cmd, textSignIn{out: progress}, false, true, signInOptions{
-		account: requestedAccountID,
+	noBrowser, _ := cmd.Flags().GetBool("no-browser")
+	var who roidauth.Identity
+	err = interactiveLoginReportingWith(cmd, textSignIn{out: progress}, false, !noBrowser, signInOptions{
+		account:  requestedAccountID,
+		signedIn: func(id roidauth.Identity) { who = id },
 		accountChanged: func(previous, current string) {
 			vpnResult = disconnectVPNForAccountChange(socketPath, previous, current)
 		},
@@ -120,16 +126,14 @@ func authenticateAndSwitchAccount(cmd *cobra.Command, requestedAccountID string)
 		return errors.New("you are signed in, but you are not a member of any account yet")
 	}
 	forgetCommandListChecks(cfg)
-	if cfg.Roid != nil {
-		fmt.Fprintf(progress, "Signed in as %s.\n", cfg.Roid.PersonID)
-	}
+	fmt.Fprintf(progress, "Signed in as %s.\n", personLabel(who.Name, who.Email, who.PersonID))
 	if requestedAccountID == "" && previousAccountID == cfg.AccountID {
 		fmt.Fprintln(progress, "The active account did not change. Run 'runos account switch <account-id>' to use another one.")
 	}
 
 	result := accountSwitchResult{SchemaVersion: accountSwitchSchemaVersion, AccountID: cfg.AccountID, AccountChanged: previousAccountID != cfg.AccountID, VPN: vpnResult}
 	return emitAccountResult(cmd, result, func() {
-		fmt.Fprintf(cmd.OutOrStdout(), "Active account: %s\n", cfg.AccountID)
+		fmt.Fprintf(cmd.OutOrStdout(), "Active account: %s\n", accountLabel(cfg.AccountID, who.AccountLabels))
 		if vpnResult.Message != "" {
 			fmt.Fprintln(cmd.OutOrStdout(), vpnResult.Message)
 		}

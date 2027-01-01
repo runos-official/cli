@@ -1,6 +1,7 @@
 package roidauth
 
 import (
+	"context"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -105,7 +106,7 @@ func TestAnUnauthorizedIdentityReadIsNotRetried(t *testing.T) {
 	f.splitAPIHost()
 	s := loginSession(t, f)
 	key, _ := NewKey()
-	if _, err := s.Client.identity("at_not_a_token_of_this_fake", key); err == nil {
+	if _, err := s.Client.identity(context.Background(), "at_not_a_token_of_this_fake", key); err == nil {
 		t.Fatal("a bad token read an identity")
 	}
 	if hits := f.hitsAt(f.srv.URL, "/v1/me"); len(hits) != 0 {

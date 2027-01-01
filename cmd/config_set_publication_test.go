@@ -53,7 +53,8 @@ func testConfigSetDuringPublication(t *testing.T, key string, setting func(strin
 		case "/device/token":
 			respondJSON(w, http.StatusOK, `{"access_token":"example access","refresh_token":"example replacement","expires_in":600}`)
 		case "/v1/me":
-			respondJSON(w, http.StatusOK, `{"person_id":"p_replacement"}`)
+			// The recorded person signs in again: the subject is the lock, not the person.
+			respondJSON(w, http.StatusOK, `{"person_id":"p_previous"}`)
 		case "/user/accounts":
 			respondJSON(w, http.StatusOK, `{"accounts":[{"aid":"acct-replacement"}]}`)
 		case "/cli/logout":
@@ -103,7 +104,7 @@ func testConfigSetDuringPublication(t *testing.T, key string, setting func(strin
 	go func() {
 		cmd := &cobra.Command{}
 		cmd.SetContext(ctx)
-		loggedIn <- roidLoginReporting(cmd, cfg, textSignIn{out: io.Discard}, false, false, signInOptions{})
+		loggedIn <- roidLoginReporting(cmd, cfg, roidauth.Discovery{}, textSignIn{out: io.Discard}, false, false, signInOptions{})
 	}()
 	select {
 	case <-entered:
@@ -166,7 +167,7 @@ func testConfigSetDuringPublication(t *testing.T, key string, setting func(strin
 	if savedSetting[key] != value {
 		t.Errorf("setting %s = %q, want %q", key, savedSetting[key], value)
 	}
-	if got.AccountID != "acct-replacement" || got.Roid == nil || got.Roid.PersonID != "p_replacement" || got.Roid.Generation == "" {
+	if got.AccountID != "acct-replacement" || got.Roid == nil || got.Roid.PersonID != "p_previous" || got.Roid.Generation == "" {
 		t.Fatal("the setter restored the previous sign-in or account")
 	}
 	if key == "api-url" && got.GetEnv() != config.EnvCustom {

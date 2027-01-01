@@ -23,7 +23,7 @@ func stubIssuerCheck(t *testing.T, err error) *int {
 	t.Helper()
 	calls := 0
 	previous := checkRoidIssuer
-	checkRoidIssuer = func(string) error { calls++; return err }
+	checkRoidIssuer = func(string) (roidauth.Discovery, error) { calls++; return roidauth.Discovery{}, err }
 	t.Cleanup(func() { checkRoidIssuer = previous })
 	return &calls
 }
@@ -36,7 +36,7 @@ func TestASignInWithoutAnIssuerIsRefused(t *testing.T) {
 	calls := stubIssuerCheck(t, errors.New("must not be called"))
 	var stdout bytes.Buffer
 
-	err := checkSignInService(&config.Config{}, &jsonSignIn{out: &stdout})
+	_, err := checkSignInService(&config.Config{}, &jsonSignIn{out: &stdout})
 
 	if !errors.Is(err, errNoSignInService) || !strings.Contains(err.Error(), "runos config set auth-issuer <issuer-url>") {
 		t.Fatalf("err = %v, want a refusal that names the fix", err)
@@ -51,7 +51,7 @@ func TestASignInWithoutAnIssuerIsRefused(t *testing.T) {
 
 func TestASignInStartsWhenTheIssuerAnswers(t *testing.T) {
 	calls := stubIssuerCheck(t, nil)
-	if err := checkSignInService(&config.Config{AuthIssuer: gateTestIssuer}, textSignIn{out: io.Discard}); err != nil {
+	if _, err := checkSignInService(&config.Config{AuthIssuer: gateTestIssuer}, textSignIn{out: io.Discard}); err != nil {
 		t.Fatalf("a live issuer refused the sign-in: %v", err)
 	}
 	if *calls != 1 {
@@ -75,7 +75,7 @@ func TestASignInFailsClosedOnEveryFailureOfTheIssuer(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			stubIssuerCheck(t, cause)
 			var stdout bytes.Buffer
-			err := checkSignInService(&config.Config{AuthIssuer: gateTestIssuer}, &jsonSignIn{out: &stdout})
+			_, err := checkSignInService(&config.Config{AuthIssuer: gateTestIssuer}, &jsonSignIn{out: &stdout})
 			if !errors.Is(err, cause) {
 				t.Fatalf("err = %v, want the cause in it", err)
 			}
@@ -93,35 +93,41 @@ func TestASignInFailsClosedOnEveryFailureOfTheIssuer(t *testing.T) {
 	}
 }
 
-// An established sign-in is not checked first: when the issuer is down, the sign-in fails where the
-// person can see it. The same issuer in another spelling is still the established one.
-func TestAnEstablishedSignInIsNotCheckedFirst(t *testing.T) {
+// An established sign-in is checked too, because the answer decides which address the person gets.
+// A failed check changes nothing in the recorded sign-in.
+func TestAnEstablishedSignInIsCheckedToo(t *testing.T) {
 	for _, recorded := range []string{gateTestIssuer, "https://ID.example.com/"} {
 		calls := stubIssuerCheck(t, errors.New("unreachable"))
 		cfg := &config.Config{AuthIssuer: gateTestIssuer, Roid: &config.RoidSignIn{Issuer: recorded, PersonID: "p_alice"}}
-		if err := checkSignInService(cfg, textSignIn{out: io.Discard}); err != nil || *calls != 0 {
+		if _, err := checkSignInService(cfg, textSignIn{out: io.Discard}); err == nil || *calls != 1 {
 			t.Fatalf("recorded %s: err=%v checks=%d", recorded, err, *calls)
+		}
+		if cfg.Roid == nil || cfg.Roid.PersonID != "p_alice" {
+			t.Fatalf("recorded %s: the sign-in changed: %+v", recorded, cfg.Roid)
 		}
 	}
 }
 
-// A sign-in made against another issuer is not established for this one.
+// A sign-in made against another issuer is checked at the issuer of the profile.
 func TestASignInMadeAtAnotherIssuerIsChecked(t *testing.T) {
 	calls := stubIssuerCheck(t, errors.New("unreachable"))
 	cfg := &config.Config{AuthIssuer: gateTestIssuer, Roid: &config.RoidSignIn{Issuer: "https://other.example.com", PersonID: "p_alice"}}
-	if err := checkSignInService(cfg, textSignIn{out: io.Discard}); err == nil || *calls != 1 {
+	if _, err := checkSignInService(cfg, textSignIn{out: io.Discard}); err == nil || *calls != 1 {
 		t.Fatalf("a sign-in for another issuer counted as established (err=%v checks=%d)", err, *calls)
 	}
 }
 
-// The check is bounded: a dead issuer costs a new sign-in five seconds and no more. The default
+// The check is bounded: a dead issuer costs a sign-in five seconds and no more. The default
 // check hands that bound to roidauth.CheckIssuer, so this fails if either side changes it.
 func TestTheIssuerCheckIsBoundedByFiveSeconds(t *testing.T) {
 	var got time.Duration
 	previous := discoverIssuer
-	discoverIssuer = func(_ string, timeout time.Duration) error { got = timeout; return nil }
+	discoverIssuer = func(_ string, timeout time.Duration) (roidauth.Discovery, error) {
+		got = timeout
+		return roidauth.Discovery{}, nil
+	}
 	t.Cleanup(func() { discoverIssuer = previous })
-	if err := checkRoidIssuer("https://id.example.com"); err != nil {
+	if _, err := checkRoidIssuer("https://id.example.com"); err != nil {
 		t.Fatal(err)
 	}
 	if got != 5*time.Second {

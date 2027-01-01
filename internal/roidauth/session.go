@@ -95,15 +95,26 @@ func (s *Session) forgetAccess() {
 // returns who signed in. show gets the code and link to put in front of
 // the person; see LoginAndPublish for what its error does.
 func (s *Session) Login(ctx context.Context, show func(DeviceStart) error) (Identity, error) {
-	return s.LoginAndPublish(ctx, show, nil)
+	return s.LoginAndPublish(ctx, show, nil, nil)
 }
 
-// LoginAndPublish runs a device sign-in and publishes its credentials and record under one lock.
+// LoginAndPublish runs a device sign-in and ends it in FinishLogin, which says what accept and
+// publish do.
 //
 // show may refuse the sign-in: an error from it is returned as is, before the first poll, so no
 // tokens are ever requested for a device code the person was never shown. The code then expires
 // unused at the issuer.
-func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart) error, publish LoginPublisher) (Identity, error) {
+func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart) error, accept Accept, publish LoginPublisher) (Identity, error) {
+	return s.SignIn(ctx, func(ctx context.Context, key *Key) (Tokens, error) {
+		return s.ObtainByCode(ctx, key, nil, show)
+	}, accept, publish)
+}
+
+// SignIn checks the store and supplies a fresh key to obtain. Even a failed exchange can return
+// tokens. Keep signal handling active until the CLI has saved or revoked the credential.
+func (s *Session) SignIn(ctx context.Context, obtain func(context.Context, *Key) (Tokens, error), accept Accept, publish LoginPublisher) (Identity, error) {
+	ctx, release := cancelOnSignal(ctx)
+	defer release()
 	if s.Store == nil {
 		return Identity{}, &securestore.NoSecureStoreError{Reason: "no secure store"}
 	}
@@ -114,34 +125,37 @@ func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart) er
 	if err != nil {
 		return Identity{}, err
 	}
-	start, err := s.Client.StartDevice(key)
+	if ctx.Err() != nil {
+		return Identity{}, ErrSignInInterrupted
+	}
+	tokens, err := obtain(ctx, key)
 	if err != nil {
-		return Identity{}, fmt.Errorf("could not start the sign-in: %w", err)
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			err = ErrSignInInterrupted
+		}
+		return Identity{}, s.discard(tokens, err)
+	}
+	return s.finishLogin(ctx, tokens, key, accept, publish)
+}
+
+// ObtainByCode polls an existing request or starts one when start is nil.
+func (s *Session) ObtainByCode(ctx context.Context, key *Key, start *DeviceStart, show func(DeviceStart) error) (Tokens, error) {
+	if start == nil {
+		d, err := s.Client.StartDevice(key)
+		if err != nil {
+			return Tokens{}, fmt.Errorf("could not start the sign-in: %w", err)
+		}
+		start = &d
+	}
+	if err := ctx.Err(); err != nil {
+		return Tokens{}, err
 	}
 	if show != nil {
-		if err := show(start); err != nil {
-			return Identity{}, err
+		if err := show(*start); err != nil {
+			return Tokens{}, err
 		}
 	}
-	tokens, err := s.Client.PollDevice(ctx, start, key, s.OnPending)
-	if err != nil {
-		return Identity{}, err
-	}
-	issuedAt := s.now()
-	id, err := s.Client.identity(tokens.AccessToken, key)
-	if err != nil {
-		return Identity{}, fmt.Errorf("signed in, but could not read who you are: %w", err)
-	}
-	if !personIDShape.MatchString(id.PersonID) {
-		return Identity{}, fmt.Errorf("the identity service returned an unexpected person id")
-	}
-	if err := s.publishLogin(id, tokens, key, issuedAt, publish); err != nil {
-		if revokeErr := s.Client.Logout(tokens.RefreshToken); revokeErr != nil {
-			err = errors.Join(err, fmt.Errorf("could not revoke the unfinished sign-in: %w", revokeErr))
-		}
-		return Identity{}, err
-	}
-	return id, nil
+	return s.Client.PollDevice(ctx, *start, key, s.OnPending)
 }
 
 // SignedInPerson is the person this session signs in as, empty after Logout or before a sign-in.
@@ -154,11 +168,18 @@ func (s *Session) SignedInPerson() string {
 // Bearer returns an access token to send. It reuses a fresh protected token
 // or renews it under the session lock shared by CLI processes.
 func (s *Session) Bearer() (string, error) {
-	access, _, err := s.bearerWithKey()
+	return s.BearerContext(context.Background())
+}
+
+// BearerContext is Bearer that ends with ctx: in the wait for the session lock, and before a renewal
+// is sent. A renewal that was sent runs to its end, because its answer holds the only copy of the
+// next refresh token. So a caller that must not wait for it calls this beside its own work.
+func (s *Session) BearerContext(ctx context.Context) (string, error) {
+	access, _, err := s.bearerWithKey(ctx)
 	return access, err
 }
 
-func (s *Session) bearerWithKey() (access string, key *Key, err error) {
+func (s *Session) bearerWithKey(ctx context.Context) (access string, key *Key, err error) {
 	requestedAt := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -170,7 +191,7 @@ func (s *Session) bearerWithKey() (access string, key *Key, err error) {
 	if s.Person == "" || s.Store == nil {
 		return "", nil, ErrNotSignedIn
 	}
-	unlock, err := filelock.Lock(s.LockPath)
+	unlock, err := filelock.LockContext(ctx, s.LockPath)
 	if err != nil {
 		return "", nil, err
 	}
@@ -208,15 +229,22 @@ func (s *Session) bearerWithKey() (access string, key *Key, err error) {
 			return record.Token, key, nil
 		}
 	}
-	access, err = s.renewAccess(string(rt), key)
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	access, err = s.renewAccess(ctx, string(rt), key)
 	return access, key, err
 }
 
-func (s *Session) renewAccess(rt string, key *Key) (string, error) {
+func (s *Session) renewAccess(ctx context.Context, rt string, key *Key) (string, error) {
 	if err := s.checkCredentialWrite(map[string]int{s.refreshItem(): max(len(rt), representativeRefreshBytes)}); err != nil {
 		return "", err
 	}
 	started := s.now()
+	// CheckWrite can block. Once sent, the renewal must finish to save the rotated token.
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	tokens, err := s.Client.Refresh(rt, key)
 	if err != nil {
 		var oe *Error
@@ -275,9 +303,9 @@ func (s *Session) checkCredentialWrite(itemSizes map[string]int) error {
 
 // Identity reads who this session signs in as.
 func (s *Session) Identity() (Identity, error) {
-	access, key, err := s.bearerWithKey()
+	access, key, err := s.bearerWithKey(context.Background())
 	if err != nil {
 		return Identity{}, err
 	}
-	return s.Client.identity(access, key)
+	return s.Client.identity(context.Background(), access, key)
 }

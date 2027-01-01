@@ -2,6 +2,27 @@
 
 ## Unreleased
 
+### Added
+
+- `runos account add` and `runos account switch` take `--no-browser`, like `runos login` and `runos vpn up`. The CLI then opens no browser and prints the address and the code, so you can open the address on any computer.
+
+### Changed
+
+- `runos login`, `runos account add` and `runos account switch` ask before another person replaces the sign-in on this computer. The default is No, and then nothing changes. With `--json`, or without a terminal, they do not ask: they refuse, and `--json` reports the reason `different_person`. A script that signs in as another person must run `runos logout` first. For a sign-in with a typed code, when the earlier sign-in is already over, which is when `runos status` says that you are not logged in, a script can replace it.
+- After a sign-in, the CLI names the person by name and email when the sign-in service sends them, and by the person id when it does not. It names the account by its name and id. `runos vpn up`, which still refuses another person, names both persons.
+- When the sign-in service offers one-click approval, `runos login`, `runos vpn up`, `runos account add` and `runos account switch` open the browser on your computer. Click Approve to sign in. While you wait or when the wait ends, type `c` and press Enter to switch to a code. Use `--no-browser` to start with a code. The address for the code holds no code. Older services still give the CLI the complete link.
+- For one-click approval, `runos login --json` and `runos vpn up --json` send `browser_sign_in` with the approval address. With `--no-browser` they keep the existing events.
+- The CLI asks the sign-in service what it offers before every browser sign-in, also when you are already signed in. When the service does not answer, the command stops and your sign-in stays as it is.
+- The terminal and the recovery steps for agents now say to type the code on the page. They no longer say to compare it.
+
+### Fixed
+
+- A sign-in that fails no longer prints the list of flags of `runos login` after the error.
+- The CLI now ends a new sign-in that it does not keep. Before, the sign-in stayed valid on the server when the CLI could not read who had signed in, or when the answer of the sign-in service was not complete.
+- `Ctrl-C`, `SIGTERM` or a closed terminal between your approval and the saved sign-in now ends the new sign-in. The command exits 1 and your earlier sign-in stays as it is. When the CLI cannot end the new sign-in, the error says so.
+- A sign-in no longer overwrites a sign-in that another command changed while it waited for your approval: another sign-in, or `runos logout`. The command changes nothing and says to run it again, and `--json` reports the reason `sign_in_changed`. So of two sign-ins that run at the same time on one computer, the second one to be approved is refused.
+- A sign-in that could not write the new credential to the credential store of your system now restores your earlier one also when the failed write changed the store. Before, your earlier sign-in could stop working. When the store refuses the restore, the error says so.
+
 ## v1.28.1
 
 ### Fixed

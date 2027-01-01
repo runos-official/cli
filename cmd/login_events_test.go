@@ -9,9 +9,8 @@ import (
 
 /*
 RunOS Desktop runs the CLI and reads its output. A person clicking Sign In there got a spinner: no
-device id to check against the browser, no URL to fall back on when the browser did not open, and
-no way to tell "waiting for you" from "hung". The device id in particular is the whole
-anti-spoofing property of this flow, and it was on stdout as prose, unreachable.
+code to type, no URL to fall back on when the browser did not open, and no way to tell "waiting for
+you" from "hung". The code in particular was on stdout as prose, unreachable.
 */
 func decodeEvents(t *testing.T, raw string) []map[string]any {
 	t.Helper()
@@ -36,7 +35,7 @@ func TestJSONSignInEmitsOneObjectPerLine(t *testing.T) {
 	var out bytes.Buffer
 	report := &jsonSignIn{out: &out}
 	report.DeviceCode("a1b2c3", "https://console.example/account/connect-device/a1b2c3-tok")
-	report.BrowserOpened(true, "https://console.example/account/connect-device/a1b2c3-tok")
+	report.BrowserOpened(true, wayCode)
 	report.Pending()
 	report.Pending()
 	report.Authorized()
@@ -45,8 +44,8 @@ func TestJSONSignInEmitsOneObjectPerLine(t *testing.T) {
 	if len(events) != 5 {
 		t.Fatalf("expected 5 events, got %d: %q", len(events), out.String())
 	}
-	// THE CODE COMES FIRST, before anything about a browser. A browser that takes focus before the
-	// code is on screen leaves nothing to compare it against, and the check quietly does not happen.
+	// THE CODE COMES FIRST, before anything about a browser. The person types it on the page, so it
+	// has to be on screen before a browser takes focus.
 	if events[0]["event"] != "device_code" {
 		t.Fatalf("the device code must come first, got %v", events[0]["event"])
 	}
@@ -54,7 +53,7 @@ func TestJSONSignInEmitsOneObjectPerLine(t *testing.T) {
 		t.Fatalf("the browser result must follow the code, got %v", events[1]["event"])
 	}
 	if events[0]["deviceId"] != "a1b2c3" {
-		t.Fatalf("the device id is what the person checks against the browser; got %v", events[0]["deviceId"])
+		t.Fatalf("deviceId is the code that the person types; got %v", events[0]["deviceId"])
 	}
 	if events[0]["url"] == "" || events[0]["url"] == nil {
 		t.Fatal("the URL must be present: it is the only way in when the browser does not open")
@@ -70,7 +69,7 @@ func TestJSONSignInReportsBrowserOpenedEitherWay(t *testing.T) {
 	// the absence of a field.
 	for _, opened := range []bool{true, false} {
 		var out bytes.Buffer
-		(&jsonSignIn{out: &out}).BrowserOpened(opened, "https://example")
+		(&jsonSignIn{out: &out}).BrowserOpened(opened, wayCode)
 		events := decodeEvents(t, out.String())
 		got, ok := events[0]["browserOpened"].(bool)
 		if !ok || got != opened {
@@ -93,19 +92,25 @@ func TestJSONSignInReportsAFailureWithAReasonAndASentence(t *testing.T) {
 	}
 }
 
-func TestTextSignInStillReadsAsItAlwaysDid(t *testing.T) {
-	// The terminal output is unchanged by the refactor. It names the device id and tells the person
-	// to verify it, which is the instruction that makes the check happen at all.
-	var out bytes.Buffer
-	report := textSignIn{out: &out}
-	report.DeviceCode("a1b2c3", "https://console.example/x")
-	report.BrowserOpened(true, "https://console.example/x")
-	report.Pending()
-	got := out.String()
-	if !strings.Contains(got, "Device ID: a1b2c3 - verify this matches the browser") {
-		t.Fatalf("the verify instruction must survive: %q", got)
-	}
-	if !strings.Contains(got, "https://console.example/x") {
-		t.Fatalf("the URL must survive: %q", got)
+func TestTextSignInShowsTheAddressAndSaysToTypeTheCode(t *testing.T) {
+	const address = "https://console.example.com/device"
+	for _, opened := range []bool{true, false} {
+		var out bytes.Buffer
+		report := textSignIn{out: &out}
+		report.DeviceCode("WDJB-MJHT", address)
+		report.BrowserOpened(opened, wayCode)
+		report.Pending()
+
+		want := "To sign in, open this address in a browser, on this computer or another one:\n\n" +
+			"  " + address + "\n\n" +
+			"Then type this code on that page: WDJB-MJHT\n" +
+			"Approve only if you started this sign-in yourself.\n"
+		if opened {
+			want += "A browser should open that address now.\n"
+		}
+		want += "\nWaiting for authorization."
+		if out.String() != want {
+			t.Errorf("opened=%v:\n%q\nwant\n%q", opened, out.String(), want)
+		}
 	}
 }

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -16,6 +17,7 @@ import (
 
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
+	"github.com/runos-official/cli/internal/roidauth"
 	"github.com/runos-official/cli/internal/vpn"
 
 	"github.com/spf13/cobra"
@@ -73,6 +75,28 @@ type fakeConductor struct {
 	signInAccount string
 	// signInPerson is the person who approves in the browser.
 	signInPerson string
+	// tokenAnswer is what the approved sign-in gets; empty means fakeTokens.
+	tokenAnswer string
+	// identityAsked, when set, gets each read of who signed in, which then gets no answer.
+	identityAsked chan struct{}
+	// logoutStatus, when non-zero, is what the end of a sign-in answers instead of 204.
+	logoutStatus int
+	// renewal and profile, when set, answer the renewal of the recorded sign-in and the profile
+	// read of the API server: the two reads that say if a sign-in is over.
+	renewal, profile http.HandlerFunc
+	// onAccounts, when set, runs before each answer to the read of the accounts.
+	onAccounts func()
+	// newMemberships, when set, are the accounts of the person whose token is that of newTokens.
+	newMemberships []string
+	// revoked holds the token of each request to end a sign-in.
+	revoked []string
+
+	// announcesSignInWays puts the signal for the new ways to sign in into the discovery document.
+	announcesSignInWays bool
+	// discoveryStatus, when non-zero, is what the discovery document answers instead of 200.
+	discoveryStatus int
+	// pendingPolls is how many token polls answer that the approval is still outstanding.
+	pendingPolls int
 
 	// memberships is what GET /user/accounts answers: the accounts the signed-in login is a member
 	// of. Nil answers with signInAccount alone, which is a login with one account.
@@ -91,6 +115,10 @@ type fakeConductor struct {
 }
 
 func newFakeConductor(t *testing.T) *fakeConductor {
+	return newFakeConductorWith(t, nil)
+}
+
+func newFakeConductorWith(t *testing.T, wrap func(*fakeConductor, http.HandlerFunc) http.HandlerFunc) *fakeConductor {
 	t.Helper()
 	c := &fakeConductor{signInAccount: "aaaaa", signInPerson: fakePerson}
 	mux := http.NewServeMux()
@@ -106,6 +134,8 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 			c.handleEnrol(w, r, parts[0])
 		case len(parts) == 5 && parts[1] == "vpn" && parts[2] == "devices" && parts[4] == "session":
 			c.handleMint(w, parts[0], parts[3])
+		case len(parts) == 3 && parts[1] == "account" && parts[2] == "profile" && c.profile != nil:
+			c.profile(w, r)
 		default:
 			c.record("unexpected " + r.Method + " " + r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -115,8 +145,14 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 
 	mux.HandleFunc("/user/accounts", func(w http.ResponseWriter, r *http.Request) {
 		c.record("user-accounts")
+		if c.onAccounts != nil {
+			c.onAccounts()
+		}
 		c.mu.Lock()
 		status, members, omitted := c.membershipStatus, c.memberships, c.membershipsOmitted
+		if c.newMemberships != nil && strings.HasSuffix(r.Header.Get("Authorization"), " at_new") {
+			members = c.newMemberships
+		}
 		if members == nil && omitted == "" {
 			members = []string{c.signInAccount}
 		}
@@ -138,6 +174,23 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 		respondJSON(w, http.StatusOK, `{"accounts":[`+strings.Join(rows, ",")+`]`+omittedField+`}`)
 	})
 
+	// The discovery document is read before every browser sign-in. It is not recorded in calls,
+	// because the order tests are about what changes state.
+	mux.HandleFunc(roidauth.DiscoveryPath, func(w http.ResponseWriter, _ *http.Request) {
+		c.mu.Lock()
+		status, announces := c.discoveryStatus, c.announcesSignInWays
+		c.mu.Unlock()
+		if status != 0 {
+			respondJSON(w, status, `{"error":"discovery unavailable"}`)
+			return
+		}
+		ways := ""
+		if announces {
+			ways = `,"runos_cli_sign_in":["local","code"]`
+		}
+		respondJSON(w, http.StatusOK, fmt.Sprintf(`{"issuer":%q,"device_authorization_endpoint":%q%s}`,
+			c.server.URL, c.server.URL+"/device/authorize", ways))
+	})
 	mux.HandleFunc("/device/authorize", func(w http.ResponseWriter, _ *http.Request) {
 		c.record("device-auth initiate")
 		// The session of this sign-in is open now, so this opens no second credential file.
@@ -145,28 +198,60 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 			t.Error(err)
 		}
 		respondJSON(w, http.StatusOK, fmt.Sprintf(
-			`{"device_code":"synthetic-device","user_code":"DEV123","verification_uri":%q,"expires_in":600}`,
-			c.server.URL+"/approve",
+			`{"device_code":"synthetic-device","user_code":%q,"verification_uri":%q,"verification_uri_complete":%q,"expires_in":600}`,
+			fakeUserCode, c.server.URL+"/device", c.server.URL+"/device?user_code="+fakeUserCode,
 		))
 	})
 	mux.HandleFunc("/device/token", func(w http.ResponseWriter, _ *http.Request) {
 		c.mu.Lock()
-		account := c.signInAccount
+		account, pending := c.signInAccount, c.pendingPolls > 0
+		if pending {
+			c.pendingPolls--
+		}
 		c.mu.Unlock()
+		if pending {
+			respondJSON(w, http.StatusBadRequest, `{"error":"authorization_pending"}`)
+			return
+		}
 		c.record("device-auth poll -> " + account)
-		respondJSON(w, http.StatusOK, fakeTokens)
-	})
-	mux.HandleFunc("/v1/me", func(w http.ResponseWriter, _ *http.Request) {
 		c.mu.Lock()
-		person := c.signInPerson
+		answer := cmp.Or(c.tokenAnswer, fakeTokens)
 		c.mu.Unlock()
+		respondJSON(w, http.StatusOK, answer)
+	})
+	mux.HandleFunc("/v1/me", func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		person, asked := c.signInPerson, c.identityAsked
+		c.mu.Unlock()
+		if asked != nil {
+			asked <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
 		respondJSON(w, http.StatusOK, fmt.Sprintf(`{"person_id":%q}`, person))
 	})
-	for _, path := range []string{"/cli/token", "/cli/logout"} {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { serveFakeIdentity(w, r) })
-	}
+	mux.HandleFunc("/cli/token", func(w http.ResponseWriter, r *http.Request) {
+		if c.renewal != nil {
+			c.renewal(w, r)
+			return
+		}
+		serveFakeIdentity(w, r)
+	})
+	mux.HandleFunc("/cli/logout", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Token string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		c.mu.Lock()
+		c.revoked = append(c.revoked, in.Token)
+		status := cmp.Or(c.logoutStatus, http.StatusNoContent)
+		c.mu.Unlock()
+		w.WriteHeader(status)
+	})
 
-	c.server = httptest.NewServer(mux)
+	handler := http.HandlerFunc(mux.ServeHTTP)
+	if wrap != nil {
+		handler = wrap(c, handler)
+	}
+	c.server = httptest.NewServer(handler)
 	t.Cleanup(c.server.Close)
 	return c
 }
@@ -246,6 +331,12 @@ func (c *fakeConductor) recorded() []string {
 
 // signInRequiredOnMint is conductor's "confirm it is you" refusal: 403 with the machine code the
 // CLI branches on.
+func (c *fakeConductor) revokedTokens() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.revoked...)
+}
+
 func signInRequiredOnMint() mintReply {
 	return mintReply{
 		status: http.StatusForbidden,
@@ -390,8 +481,9 @@ func (d *fakeDaemon) ups() []string {
 // ---------------------------------------------------------------------------
 
 const (
-	fakePerson = "p_fixture"
-	fakeTokens = `{"access_token":"at_fixture","refresh_token":"rt_fixture","expires_in":600}`
+	fakeUserCode = "DEV123"
+	fakePerson   = "p_fixture"
+	fakeTokens   = `{"access_token":"at_fixture","refresh_token":"rt_fixture","expires_in":600}`
 )
 
 // serveFakeIdentity answers what a saved sign-in asks the identity service: a fresh token, and the

@@ -35,11 +35,11 @@ func goodDoc(base string) any {
 
 func TestCheckIssuerAcceptsAValidDiscoveryDocument(t *testing.T) {
 	srv := discoveryServer(t, 200, goodDoc)
-	if err := CheckIssuer(srv.URL, time.Second); err != nil {
+	if _, err := CheckIssuer(srv.URL, time.Second); err != nil {
 		t.Fatalf("a valid discovery document was refused: %v", err)
 	}
 	// A trailing slash on the configured issuer names the same issuer.
-	if err := CheckIssuer(srv.URL+"/", time.Second); err != nil {
+	if _, err := CheckIssuer(srv.URL+"/", time.Second); err != nil {
 		t.Fatalf("trailing slash: %v", err)
 	}
 }
@@ -71,7 +71,7 @@ func TestCheckIssuerRefusesAnIssuerThatDoesNotAnswerADiscoveryDocument(t *testin
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			err := CheckIssuer(tc.issuer, time.Second)
+			_, err := CheckIssuer(tc.issuer, time.Second)
 			if err == nil {
 				t.Fatalf("CheckIssuer accepted %s", tc.name)
 			}
@@ -98,7 +98,7 @@ func TestCheckIssuerDoesNotFollowARedirect(t *testing.T) {
 	t.Cleanup(redirector.Close)
 	redirectorURL = redirector.URL
 
-	err := CheckIssuer(redirector.URL, time.Second)
+	_, err := CheckIssuer(redirector.URL, time.Second)
 	if err == nil {
 		t.Fatal("a redirect to another host's discovery document was accepted")
 	}
@@ -115,7 +115,7 @@ func TestCheckIssuerRefusesAnOversizedDocument(t *testing.T) {
 		doc["padding"] = strings.Repeat("A", 5<<20)
 		return doc
 	})
-	if err := CheckIssuer(big.URL, 10*time.Second); err == nil {
+	if _, err := CheckIssuer(big.URL, 10*time.Second); err == nil {
 		t.Fatal("a 5 MiB discovery document was accepted; the response cap is gone")
 	}
 }
@@ -154,7 +154,7 @@ func TestCheckIssuerNamesWhatWentWrong(t *testing.T) {
 		{"404 behind an untrusted certificate", tlsUntrusted.URL, "reach"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			err := CheckIssuer(tc.issuer, 2*time.Second)
+			_, err := CheckIssuer(tc.issuer, 2*time.Second)
 			if err == nil {
 				t.Fatal("accepted")
 			}
@@ -173,7 +173,7 @@ func TestCheckIssuerRefusesAnIssuerItWouldNotSignInAgainst(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { hits++ }))
 	t.Cleanup(srv.Close)
 	for _, issuer := range []string{"http://192.0.2.1", "http://id.example.com", srv.URL + "/realm", "ftp://id.example.com", ""} {
-		err := CheckIssuer(issuer, time.Second)
+		_, err := CheckIssuer(issuer, time.Second)
 		if err == nil {
 			t.Errorf("CheckIssuer(%q) accepted", issuer)
 			continue
@@ -195,7 +195,7 @@ func TestCheckIssuerToleratesATrailingSlashAndHostCaseInTheDocumentIssuer(t *tes
 	slash := discoveryServer(t, 200, func(base string) any {
 		return map[string]any{"issuer": base + "/", "device_authorization_endpoint": base + "/device/authorize"}
 	})
-	if err := CheckIssuer(slash.URL, time.Second); err != nil {
+	if _, err := CheckIssuer(slash.URL, time.Second); err != nil {
 		t.Fatalf("a document issuer with a trailing slash was refused: %v", err)
 	}
 	// Not tolerated: a different origin, scheme or path.
@@ -207,7 +207,7 @@ func TestCheckIssuerToleratesATrailingSlashAndHostCaseInTheDocumentIssuer(t *tes
 		srv := discoveryServer(t, 200, func(base string) any {
 			return map[string]any{"issuer": issuer(base), "device_authorization_endpoint": base + "/device/authorize"}
 		})
-		if err := CheckIssuer(srv.URL, time.Second); err == nil {
+		if _, err := CheckIssuer(srv.URL, time.Second); err == nil {
 			t.Errorf("%s in the document issuer was accepted", name)
 		}
 	}
@@ -218,10 +218,52 @@ func TestCheckIssuerGivesUpWithinItsDeadline(t *testing.T) {
 	slow := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-release }))
 	t.Cleanup(func() { close(release); slow.Close() })
 	start := time.Now()
-	if err := CheckIssuer(slow.URL, 200*time.Millisecond); err == nil {
+	if _, err := CheckIssuer(slow.URL, 200*time.Millisecond); err == nil {
 		t.Fatal("a hung issuer was accepted")
 	}
 	if took := time.Since(start); took > 2*time.Second {
 		t.Fatalf("the check took %s against a 200ms deadline", took)
+	}
+}
+
+// The signal for the new ways to sign in is true only when the document lists both of them. A value
+// that is not a list of strings fails the read: the CLI does not guess and show a link with a code.
+func TestCheckIssuerReadsTheSignalForTheNewWays(t *testing.T) {
+	const absent = "absent"
+	for _, tc := range []struct {
+		name  string
+		ways  any
+		want  bool
+		fails bool
+	}{
+		{name: "both ways", ways: []string{"local", "code"}, want: true},
+		{name: "both ways in another order with one more", ways: []string{"later", "code", "local"}, want: true},
+		{name: "local only", ways: []string{"local"}},
+		{name: "code only", ways: []string{"code"}},
+		{name: "empty", ways: []string{}},
+		{name: "null", ways: nil},
+		{name: "null item", ways: []any{nil}, fails: true},
+		{name: "local and null", ways: []any{"local", nil}, fails: true},
+		{name: "both and null", ways: []any{"code", "local", nil}, fails: true},
+		{name: "absent", ways: absent},
+		{name: "a string", ways: "local code", fails: true},
+		{name: "a list of numbers", ways: []int{1, 2}, fails: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := discoveryServer(t, 200, func(base string) any {
+				doc := goodDoc(base).(map[string]any)
+				if tc.ways != absent {
+					doc["runos_cli_sign_in"] = tc.ways
+				}
+				return doc
+			})
+			got, err := CheckIssuer(srv.URL, time.Second)
+			if (err != nil) != tc.fails {
+				t.Fatalf("err = %v, want a failure: %v", err, tc.fails)
+			}
+			if got.BrowserSignIn != tc.want {
+				t.Fatalf("BrowserSignIn = %v, want %v", got.BrowserSignIn, tc.want)
+			}
+		})
 	}
 }

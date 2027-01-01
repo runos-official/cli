@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"path/filepath"
 
@@ -37,6 +38,15 @@ func startUpTrace() {
 // need it, and so does an assistant reading the error.
 const stuckHint = "Stuck? 'runos vpn diagnose' prints a report of which step failed and why. " +
 	"It is safe to paste: it contains no tokens or keys."
+
+// traced is err as the trace records it. A person pastes the trace into a report, so the refusal of
+// another person is recorded without the names.
+func traced(err error) error {
+	if errors.Is(err, errDifferentApprover) {
+		return errDifferentApprover
+	}
+	return err
+}
 
 // vpnUpError carries the hint without changing what errors.Is and errors.As see.
 type vpnUpError struct{ err error }

@@ -36,10 +36,10 @@ func membershipTestConfig(t *testing.T, apiURL string) *config.Config {
 // pause before it.
 func signInWithTheBrowserAtOnce(t *testing.T) {
 	t.Helper()
-	previousDelay, previousOpen := browserOpenDelay, openBrowser
+	previousDelay, previousOpen := browserOpenDelay, launchBrowser
 	browserOpenDelay = 0
-	openBrowser = func(string) error { return errors.New("no browser in a test") }
-	t.Cleanup(func() { browserOpenDelay, openBrowser = previousDelay, previousOpen })
+	launchBrowser = func(string) (<-chan error, error) { return nil, errors.New("no browser in a test") }
+	t.Cleanup(func() { browserOpenDelay, launchBrowser = previousDelay, previousOpen })
 }
 
 func TestAStoredAPIKeyOfAMemberAccountSwitchesWithoutABrowser(t *testing.T) {

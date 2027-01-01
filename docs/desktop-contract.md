@@ -158,16 +158,42 @@ was (or, with `--check`, would be) replaced by. An ordinary update never sends t
 ## Sign-in events (`runos login --json`, `runos vpn up --json`)
 
 One JSON object per line on stdout, flushed as it happens. Desktop ignores an `event` it does not
-know. Known events: `device_code` (`deviceId`, `url`), `browser_opened` (`browserOpened`), `pending`,
+know. Known events: `browser_sign_in` (`url`), `device_code` (`deviceId`, `url`), `browser_opened` (`browserOpened`), `pending`,
 `authorized`, `notice` (`reason`, `message`), `error` (`reason`, `message`).
 
 Reasons Desktop may see: a `notice` with `reason` `identity_service_enabled` (the stored sign-in address was empty and the CLI filled it in, so this sign-in goes through the RunOS identity service), a `notice` with `reason` `environment_retired` (the stored environment no
 longer exists, so the CLI moved to the default one and ended the old sign-in; sign in again), an
 `error` with `reason` `identity_service_unknown` (the CLI knows no identity service for this
-environment, so it can not sign in), and an
+environment, so it can not sign in), an `error` with `reason` `identity_service_unavailable` (the
+identity service did not answer its discovery document, so no sign-in started, also when a sign-in
+already exists, and that sign-in stays as it is), an
+`error` with `reason` `different_person` (another person approved than the one who is signed in, and
+nothing changed; `runos vpn up` always refuses this, and `runos login --json` refuses it unless the
+CLI used a typed code and the recorded sign-in is over, which is when `runos status` reports signed out; the `message` names both persons and
+says to run `runos logout`), an `error` with `reason` `sign_in_changed` (another command
+changed the sign-in while this one waited for the approval; this command changed nothing; run it
+again), an `error` with `reason` `cancelled` (the command got `SIGTERM`, `Ctrl-C` or a closed
+terminal after the approval and before it saved the sign-in; nothing changed, and when the credential
+store refused to take the earlier credential back, the `message` says so), and an
 `error` with `reason` `update_required` (RunOS refused this CLI version; run `runos update`). Every
 other command that RunOS refuses for the same cause exits 1 with `Error: ` and the same sentence on
 stderr, and in `--json` mode prints the JSON error with `code` `cli.update_required`.
+
+`runos account switch` prints no events. When it refuses the person who approved, stderr says why:
+the cause is `different_person`, as above, or `not_a_member` (that person is not a member of the
+account that the command asked for). Nothing changed in both cases.
+
+With a browser on the same computer, the CLI can send `browser_sign_in` with the approval address.
+The next event is `browser_opened`. A late failure of the browser opener sends a second
+`browser_opened` with `false`. The CLI waits for the browser to return, so this sign-in has
+no `pending` or `device_code` events. It ends with `authorized` or `error`.
+Desktop uses `--no-browser` for login and VPN sign-in, so those commands still send `device_code`.
+A denial sends `access_denied` and a timeout sends `expired_token` as the reason of `error`.
+
+In `device_code`, `deviceId` is the code that the person types on the approval page, and `url` is the
+address of that page. When the sign-in service announces the new ways to sign in, `url` holds no code.
+When it does not, `url` holds the code. Desktop shows the code in both cases and asks the person to
+type it.
 
 | Key | Type | Always sent | Desktop |
 | --- | --- | --- | --- |

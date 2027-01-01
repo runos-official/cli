@@ -1,6 +1,7 @@
 package roidapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -342,6 +343,33 @@ func TestSendForBuildsTheHeaderForEachHostItGoesTo(t *testing.T) {
 		host := s.Listener.Addr().String()
 		if want := "proof-for-" + s.URL + "|yes"; gotHeader[host] != want {
 			t.Errorf("host %s got %q, want %q", host, gotHeader[host], want)
+		}
+	}
+}
+
+// A caller that stops while the second host is asked gets its stop, not the 404 of the first host.
+// A second host that does not answer a running caller still gives way to that 404.
+func TestTheSecondHostAfterA404(t *testing.T) {
+	for _, stop := range []bool{true, false} {
+		ctx, cancel := context.WithCancel(context.Background())
+		defer cancel()
+		gateway := newStubHost(t, 404, conductor404)
+		issuer := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			if stop {
+				cancel()
+				<-r.Context().Done()
+			}
+			panic(http.ErrAbortHandler) // the connection ends with no answer
+		}))
+		t.Cleanup(issuer.Close)
+
+		res, err := NewRouter(gateway.srv.URL, issuer.URL).SendForContext(ctx, api.Request{Method: http.MethodGet, Path: "/v1/me"}, nil)
+
+		if stop && !errors.Is(err, context.Canceled) {
+			t.Errorf("a stopped caller got %+v, %v", res, err)
+		}
+		if !stop && (err != nil || res.StatusCode != 404) {
+			t.Errorf("an unreachable second host gave %+v, %v, want the first 404", res, err)
 		}
 	}
 }

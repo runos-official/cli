@@ -1,6 +1,7 @@
 package auth
 
 import (
+	"context"
 	"crypto/sha256"
 	"errors"
 	"fmt"
@@ -111,12 +112,12 @@ func RoidSession(cfg *config.Config) (*roidauth.Session, error) {
 }
 
 // roidBearer is the CredentialRoid branch of ResolveToken.
-func roidBearer(cfg *config.Config) (string, error) {
+func roidBearer(ctx context.Context, cfg *config.Config) (string, error) {
 	s, err := RoidSession(cfg)
 	if err != nil {
 		return "", err
 	}
-	tok, err := s.Bearer()
+	tok, err := s.BearerContext(ctx)
 	if errors.Is(err, roidauth.ErrNotSignedIn) || errors.Is(err, roidauth.ErrSessionEnded) {
 		return "", fmt.Errorf("%w: %w", ErrNotAuthenticated, err)
 	}
