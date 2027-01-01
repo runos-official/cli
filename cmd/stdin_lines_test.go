@@ -19,7 +19,7 @@ func TestALineThatWasReadBeforeTheQuestionDoesNotAnswerIt(t *testing.T) {
 	if _, err := lines.next(stopped); !errors.Is(err, context.Canceled) {
 		t.Fatalf("error %v, want the cancelled context", err)
 	}
-	if _, err := io.WriteString(keyboard, "old\n"); err != nil {
+	if _, err := io.WriteString(keyboard, "old\nc\nyes\n"); err != nil {
 		t.Fatal(err)
 	}
 	for deadline := time.Now().Add(30 * time.Second); len(lines.lines) == 0; time.Sleep(time.Millisecond) {
@@ -30,11 +30,11 @@ func TestALineThatWasReadBeforeTheQuestionDoesNotAnswerIt(t *testing.T) {
 
 	lines.discard()
 	go func() {
-		_, _ = io.WriteString(keyboard, "new\n")
+		_, _ = io.WriteString(keyboard, "n\n")
 		keyboard.Close()
 	}()
 
-	if got, err := lines.next(context.Background()); got != "new" || err != nil {
+	if got, err := lines.next(context.Background()); got != "n" || err != nil {
 		t.Errorf("line %q, error %v, want the line typed after the question", got, err)
 	}
 	if _, err := lines.next(context.Background()); !errors.Is(err, io.EOF) {

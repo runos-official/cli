@@ -49,6 +49,9 @@ type LocalRequest struct {
 	changeUntil time.Time // until then roid changes the request to a code
 }
 
+// ChangeDeadline returns the end of the change window measured from the start request.
+func (r *LocalRequest) ChangeDeadline() time.Time { return r.changeUntil }
+
 // LocalStart is the answer to a local start.
 type LocalStart struct {
 	// Local is nil when roid answered with an ordinary code request, which Code then holds. The

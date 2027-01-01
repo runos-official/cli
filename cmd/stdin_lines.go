@@ -73,12 +73,16 @@ func (r *lineReader) next(ctx context.Context) (string, error) {
 func (r *lineReader) read() {
 	defer close(r.lines)
 	input := bufio.NewReader(r.source)
+	var discards uint64
 	for {
-		// A line is as old as its first character.
-		if _, err := input.Peek(1); err != nil {
-			return
+		// A single read can hold several lines. Keep the age of the whole batch
+		// even if sending a line blocks until after the next question.
+		if input.Buffered() == 0 {
+			if _, err := input.Peek(1); err != nil {
+				return
+			}
+			discards = r.discards.Load()
 		}
-		discards := r.discards.Load()
 		// A read that fails ends the input, as the end of the input does.
 		text, err := input.ReadString('\n')
 		if err != nil {

@@ -27,6 +27,7 @@ var loginCmd = &cobra.Command{
 	Long: `Opens a browser to authenticate with RunOS using your existing account.
 
 Approve the sign-in with one click when the browser opens on this computer.
+While you wait for approval, type c and press Enter to get a code instead.
 If the terminal shows a code, open the address, type the code and approve.
 Use --no-browser to get a code for a browser on another computer.
 

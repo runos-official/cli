@@ -101,12 +101,10 @@ func acceptSignIn(cmd *cobra.Command, cfg *config.Config, opts signInOptions, wa
 		if opts.account != "" && !slices.Contains(id.Accounts, opts.account) {
 			return &notAMemberError{account: opts.account, accounts: id.Accounts}
 		}
-		// The reporter does not say who reads: `account add --json` reports in text.
-		asJSON, _ := cmd.Flags().GetBool("json")
 		decision := decidePerson(personCase{
 			recorded: before.PersonID, approver: id.PersonID,
 			samePersonOnly: opts.requireSamePerson,
-			canAnswer:      !asJSON && stdinIsTerminal(),
+			canAnswer:      canAnswerSignIn(cmd),
 			way:            way,
 			over:           func() bool { return signInIsOver(ctx, cfg, reads) },
 		})
@@ -128,6 +126,12 @@ func acceptSignIn(cmd *cobra.Command, cfg *config.Config, opts signInOptions, wa
 		return &differentPersonError{fmt.Sprintf("%s approved, but %s is signed in here. Nothing was changed. Run 'runos logout' first", approver, recorded)}
 	}
 	return accept, reads.Wait
+}
+
+// The reporter does not say who reads: account add --json reports in text.
+func canAnswerSignIn(cmd *cobra.Command) bool {
+	asJSON, _ := cmd.Flags().GetBool("json")
+	return !asJSON && stdinIsTerminal() && stdinInForeground()
 }
 
 // askToReplace asks the person at the terminal whether approver replaces the sign-in of recorded.
