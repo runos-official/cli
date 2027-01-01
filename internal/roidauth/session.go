@@ -95,15 +95,16 @@ func (s *Session) forgetAccess() {
 // returns who signed in. show gets the code and link to put in front of
 // the person; see LoginAndPublish for what its error does.
 func (s *Session) Login(ctx context.Context, show func(DeviceStart) error) (Identity, error) {
-	return s.LoginAndPublish(ctx, show, nil)
+	return s.LoginAndPublish(ctx, show, nil, nil)
 }
 
-// LoginAndPublish runs a device sign-in and publishes its credentials and record under one lock.
+// LoginAndPublish runs a device sign-in and ends it in FinishLogin, which says what accept and
+// publish do.
 //
 // show may refuse the sign-in: an error from it is returned as is, before the first poll, so no
 // tokens are ever requested for a device code the person was never shown. The code then expires
 // unused at the issuer.
-func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart) error, publish LoginPublisher) (Identity, error) {
+func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart) error, accept Accept, publish LoginPublisher) (Identity, error) {
 	if s.Store == nil {
 		return Identity{}, &securestore.NoSecureStoreError{Reason: "no secure store"}
 	}
@@ -125,23 +126,9 @@ func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart) er
 	}
 	tokens, err := s.Client.PollDevice(ctx, start, key, s.OnPending)
 	if err != nil {
-		return Identity{}, err
+		return Identity{}, s.discard(tokens, err)
 	}
-	issuedAt := s.now()
-	id, err := s.Client.identity(tokens.AccessToken, key)
-	if err != nil {
-		return Identity{}, fmt.Errorf("signed in, but could not read who you are: %w", err)
-	}
-	if !personIDShape.MatchString(id.PersonID) {
-		return Identity{}, fmt.Errorf("the identity service returned an unexpected person id")
-	}
-	if err := s.publishLogin(id, tokens, key, issuedAt, publish); err != nil {
-		if revokeErr := s.Client.Logout(tokens.RefreshToken); revokeErr != nil {
-			err = errors.Join(err, fmt.Errorf("could not revoke the unfinished sign-in: %w", revokeErr))
-		}
-		return Identity{}, err
-	}
-	return id, nil
+	return s.FinishLogin(ctx, tokens, key, accept, publish)
 }
 
 // SignedInPerson is the person this session signs in as, empty after Logout or before a sign-in.
@@ -279,5 +266,5 @@ func (s *Session) Identity() (Identity, error) {
 	if err != nil {
 		return Identity{}, err
 	}
-	return s.Client.identity(access, key)
+	return s.Client.identity(context.Background(), access, key)
 }

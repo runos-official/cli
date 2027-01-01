@@ -9,10 +9,8 @@ import (
 	"os"
 	"slices"
 	"sort"
-	"strings"
 	"time"
 
-	"github.com/runos-official/cli/internal/api"
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/roidauth"
@@ -87,53 +85,33 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, found roidauth.D
 		return err
 	}
 	session.OnPending = report.Pending
-	var account string
-	id, err := session.LoginAndPublish(ctx, func(d roidauth.DeviceStart) error {
-		return showCodeRequest(cfg, report, d, found.BrowserSignIn, autoOpenBrowser)
-	}, func(id roidauth.Identity, previousGeneration, generation string, writeCredentials func() error) error {
-		if err := checkRoidApprover(held, id.PersonID, opts.requireSamePerson); err != nil {
-			return err
-		}
+	// The checks of the person who approved. They run before any lock.
+	accept := func(_ context.Context, id roidauth.Identity) error {
 		if opts.account != "" && !slices.Contains(id.Accounts, opts.account) {
 			return &notAMemberError{account: opts.account, accounts: id.Accounts}
 		}
+		return checkRoidApprover(held, id.PersonID, opts.requireSamePerson)
+	}
+	var account string
+	id, err := session.LoginAndPublish(ctx, func(d roidauth.DeviceStart) error {
+		return showCodeRequest(cfg, report, d, found.BrowserSignIn, autoOpenBrowser)
+	}, accept, func(ctx context.Context, id roidauth.Identity, previousGeneration, generation string, writeCredentials func() error) error {
 		account = pickRoidAccount(cmp.Or(opts.account, previousAccountID), id.Accounts)
 		record := config.RoidSignIn{
 			Issuer: cfg.AuthIssuer, PersonID: id.PersonID, Generation: generation,
 			SignedInAt: time.Now().UTC().Format(time.RFC3339),
 		}
-		if err := cfg.PublishRoidLogin(record, previousGeneration, account, writeCredentials); err != nil {
+		err := cfg.PublishRoidLogin(ctx, record, previousGeneration, account, writeCredentials)
+		if errors.Is(err, config.ErrSignInChanged) {
+			return err
+		}
+		if err != nil {
 			return fmt.Errorf("could not save the sign-in: %w", err)
 		}
 		return nil
 	})
 	if err != nil {
-		if errors.Is(err, errDifferentApprover) {
-			report.Failed("different_person", err.Error())
-			return err
-		}
-		var notAMember *notAMemberError
-		if errors.As(err, &notAMember) {
-			report.Failed("not_a_member", notAMember.Error())
-			return notAMember
-		}
-		var mismatch *config.EnvironmentMismatch
-		if errors.As(err, &mismatch) {
-			return failEnvironmentMismatch(cmd, report, mismatch)
-		}
-		// The API server refuses a CLI that is too old. The person reads that sentence alone.
-		var tooOld *api.UpdateRequiredError
-		if errors.As(err, &tooOld) {
-			report.Failed("update_required", tooOld.Error())
-			return tooOld
-		}
-		var oe *roidauth.Error
-		reason := "failed"
-		if errors.As(err, &oe) {
-			reason = oe.Code
-		}
-		report.Failed(reason, err.Error())
-		return fmt.Errorf("sign-in failed: %w", err)
+		return reportSignInFailure(cmd, report, err)
 	}
 	report.Authorized()
 	held.retire(ctx, cmd.ErrOrStderr())
@@ -213,23 +191,6 @@ func (h *heldSignIn) retire(ctx context.Context, warn io.Writer) {
 	if err := h.finish(ctx, nil); err != nil {
 		fmt.Fprintf(warn, "Warning: %v\n", err)
 	}
-}
-
-// errDifferentApprover is the plain refusal for a sign-in check approved by someone else.
-var errDifferentApprover = errors.New("you approved as a different account holder than the one signed in here. Nothing was changed. Open the sign-in link in the browser that is signed in as the right person, then try again")
-
-// notAMemberError is the refusal of a sign-in that cannot open the account it was asked for.
-type notAMemberError struct {
-	account  string
-	accounts []string
-}
-
-func (e *notAMemberError) Error() string {
-	of := "no account"
-	if len(e.accounts) > 0 {
-		of = strings.Join(slices.Sorted(slices.Values(e.accounts)), ", ")
-	}
-	return fmt.Sprintf("the person who approved this sign-in is not a member of account %s, but of %s. Nothing was changed", e.account, of)
 }
 
 // checkRoidApprover enforces the VPN reauthentication check before credential publication.

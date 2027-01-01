@@ -201,7 +201,9 @@ func (c *Client) StartDevice(key *Key) (DeviceStart, error) {
 }
 
 // PollDevice polls until the person approves, the code expires, or roid
-// refuses. onPending runs after each authorization_pending answer.
+// refuses. onPending runs after each authorization_pending answer. An error
+// for an answer that the CLI cannot read comes with the tokens that the
+// answer did hold: the caller revokes them.
 func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPending func()) (Tokens, error) {
 	interval := time.Duration(d.Interval) * time.Second
 	if interval < minPollInterval {
@@ -226,7 +228,7 @@ func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPend
 		}
 		var oe *Error
 		if !errors.As(err, &oe) {
-			return Tokens{}, err
+			return t, err
 		}
 		switch oe.Code {
 		case "authorization_pending":
@@ -278,12 +280,12 @@ func (c *Client) logoutContext(ctx context.Context, refresh string) error {
 // identity reads who the access token signs in as, and their accounts. Both reads are rapi routes and go
 // through the router. This runs before the token is registered with the proof transport, so each request
 // carries an explicit proof, built for the origin it goes to: the retry on the issuer gets its own.
-func (c *Client) identity(access string, key *Key) (Identity, error) {
+func (c *Client) identity(ctx context.Context, access string, key *Key) (Identity, error) {
 	get := func(path string, out any) error {
 		proofFor := func(origin string) (http.Header, error) {
 			return c.proofAt(origin, key, purposeAccess, subjectHash(access), http.MethodGet, path)
 		}
-		res, err := c.router.SendFor(api.Request{Method: http.MethodGet, Path: path, Token: access}, proofFor)
+		res, err := c.router.SendForContext(ctx, api.Request{Method: http.MethodGet, Path: path, Token: access}, proofFor)
 		return c.finish(res, err, out)
 	}
 	var id Identity

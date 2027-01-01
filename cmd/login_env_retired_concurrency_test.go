@@ -374,7 +374,7 @@ func TestRetiredGenerationMismatchKeepsAConcurrentReplacement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = cfg.PublishRoidLogin(replacement, stale.Roid.Generation, cfg.AccountID, func() error {
+	err = cfg.PublishRoidLogin(context.Background(), replacement, stale.Roid.Generation, cfg.AccountID, func() error {
 		if err := store.Set(base+".key", key.Seed()); err != nil {
 			return err
 		}

@@ -166,7 +166,13 @@ longer exists, so the CLI moved to the default one and ended the old sign-in; si
 `error` with `reason` `identity_service_unknown` (the CLI knows no identity service for this
 environment, so it can not sign in), an `error` with `reason` `identity_service_unavailable` (the
 identity service did not answer its discovery document, so no sign-in started, also when a sign-in
-already exists, and that sign-in stays as it is), and an
+already exists, and that sign-in stays as it is), an
+`error` with `reason` `different_person` (`runos vpn up` only: another person approved than the one
+who is signed in; nothing changed), an `error` with `reason` `sign_in_changed` (another command
+changed the sign-in while this one waited for the approval; this command changed nothing; run it
+again), an `error` with `reason` `cancelled` (the command got `SIGTERM`, `Ctrl-C` or a closed
+terminal after the approval and before it saved the sign-in; nothing changed, and when the credential
+store refused to take the earlier credential back, the `message` says so), and an
 `error` with `reason` `update_required` (RunOS refused this CLI version; run `runos update`). Every
 other command that RunOS refuses for the same cause exits 1 with `Error: ` and the same sentence on
 stderr, and in `--json` mode prints the JSON error with `code` `cli.update_required`.

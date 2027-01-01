@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"bufio"
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"net"
@@ -74,6 +75,14 @@ type fakeConductor struct {
 	signInAccount string
 	// signInPerson is the person who approves in the browser.
 	signInPerson string
+	// tokenAnswer is what the approved sign-in gets; empty means fakeTokens.
+	tokenAnswer string
+	// identityAsked, when set, gets each read of who signed in, which then gets no answer.
+	identityAsked chan struct{}
+	// logoutStatus, when non-zero, is what the end of a sign-in answers instead of 204.
+	logoutStatus int
+	// revoked holds the token of each request to end a sign-in.
+	revoked []string
 
 	// announcesSignInWays puts the signal for the new ways to sign in into the discovery document.
 	announcesSignInWays bool
@@ -186,17 +195,32 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 			return
 		}
 		c.record("device-auth poll -> " + account)
-		respondJSON(w, http.StatusOK, fakeTokens)
-	})
-	mux.HandleFunc("/v1/me", func(w http.ResponseWriter, _ *http.Request) {
 		c.mu.Lock()
-		person := c.signInPerson
+		answer := cmp.Or(c.tokenAnswer, fakeTokens)
 		c.mu.Unlock()
+		respondJSON(w, http.StatusOK, answer)
+	})
+	mux.HandleFunc("/v1/me", func(w http.ResponseWriter, r *http.Request) {
+		c.mu.Lock()
+		person, asked := c.signInPerson, c.identityAsked
+		c.mu.Unlock()
+		if asked != nil {
+			asked <- struct{}{}
+			<-r.Context().Done()
+			return
+		}
 		respondJSON(w, http.StatusOK, fmt.Sprintf(`{"person_id":%q}`, person))
 	})
-	for _, path := range []string{"/cli/token", "/cli/logout"} {
-		mux.HandleFunc(path, func(w http.ResponseWriter, r *http.Request) { serveFakeIdentity(w, r) })
-	}
+	mux.HandleFunc("/cli/token", func(w http.ResponseWriter, r *http.Request) { serveFakeIdentity(w, r) })
+	mux.HandleFunc("/cli/logout", func(w http.ResponseWriter, r *http.Request) {
+		var in struct{ Token string }
+		_ = json.NewDecoder(r.Body).Decode(&in)
+		c.mu.Lock()
+		c.revoked = append(c.revoked, in.Token)
+		status := cmp.Or(c.logoutStatus, http.StatusNoContent)
+		c.mu.Unlock()
+		w.WriteHeader(status)
+	})
 
 	c.server = httptest.NewServer(mux)
 	t.Cleanup(c.server.Close)
@@ -278,6 +302,12 @@ func (c *fakeConductor) recorded() []string {
 
 // signInRequiredOnMint is conductor's "confirm it is you" refusal: 403 with the machine code the
 // CLI branches on.
+func (c *fakeConductor) revokedTokens() []string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]string(nil), c.revoked...)
+}
+
 func signInRequiredOnMint() mintReply {
 	return mintReply{
 		status: http.StatusForbidden,
