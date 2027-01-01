@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -31,6 +32,10 @@ type Error struct {
 	Status      int
 	Code        string
 	Description string
+	// Reason names the case of a refusal, when roid sends one beside the code.
+	Reason string
+	// RetryAfter is the wait that the answer asks for in its Retry-After header.
+	RetryAfter time.Duration
 }
 
 func (e *Error) Error() string {
@@ -96,7 +101,8 @@ type Client struct {
 	// issuer serves both. It tries the API host and, after a 404, the issuer (roidapi.Router).
 	router *roidapi.Router
 	Now    func() time.Time
-	Sleep  func(time.Duration)
+	// Sleep replaces the wait between two requests, for a test. Nil means a wait that the context ends.
+	Sleep func(time.Duration)
 }
 
 // NewClient returns a client for the roid issuer at issuerURL.
@@ -113,7 +119,7 @@ func NewClientWithAPI(issuerURL, apiURL string) *Client {
 	if apiBase == "" {
 		apiBase = iss
 	}
-	return &Client{api: api.NewClient(iss), issuer: iss, apiBase: apiBase, router: roidapi.NewRouter(apiBase, iss), Now: time.Now, Sleep: time.Sleep}
+	return &Client{api: api.NewClient(iss), issuer: iss, apiBase: apiBase, router: roidapi.NewRouter(apiBase, iss), Now: time.Now}
 }
 
 // proof is the ProofHeader for one request to roid: method and path on
@@ -148,14 +154,15 @@ func (c *Client) finish(res *api.Result, err error, out any) error {
 		return fmt.Errorf("could not reach the RunOS identity service: %w", err)
 	}
 	if !res.OK() {
-		e := &Error{Status: res.StatusCode}
+		e := &Error{Status: res.StatusCode, RetryAfter: retryAfter(res.Header)}
 		var envelope struct {
 			Error       json.RawMessage `json:"error"`
 			Description string          `json:"error_description"`
 			Code        string          `json:"code"`
+			Reason      string          `json:"reason"`
 		}
 		if res.Decode(&envelope) == nil {
-			e.Code, e.Description = errorCode(envelope.Error), envelope.Description
+			e.Code, e.Description, e.Reason = errorCode(envelope.Error), envelope.Description, envelope.Reason
 			if e.Code == "" {
 				e.Code = envelope.Code
 			}
@@ -172,6 +179,15 @@ func (c *Client) finish(res *api.Result, err error, out any) error {
 		return noVerdict{err}
 	}
 	return nil
+}
+
+// retryAfter reads a Retry-After header that counts seconds, the form roid sends.
+func retryAfter(h http.Header) time.Duration {
+	seconds, err := strconv.Atoi(h.Get("Retry-After"))
+	if err != nil || seconds < 0 {
+		return 0
+	}
+	return time.Duration(seconds) * time.Second
 }
 
 // errorCode reads the code of an error answer: the OAuth form names it in "error", every other route of
@@ -214,7 +230,9 @@ func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPend
 		if err := ctx.Err(); err != nil {
 			return Tokens{}, err
 		}
-		c.Sleep(interval)
+		if err := c.pause(ctx, interval); err != nil {
+			return Tokens{}, err
+		}
 		var t Tokens
 		hdr, err := c.proof(key, purposeDevicePoll, subjectHash(d.DeviceCode), http.MethodPost, "/device/token")
 		if err != nil {
@@ -242,6 +260,22 @@ func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPend
 		}
 	}
 	return Tokens{}, &Error{Code: "expired_token", Description: "the sign-in code expired before it was approved"}
+}
+
+// pause waits d. It returns the error of ctx as soon as ctx ends.
+func (c *Client) pause(ctx context.Context, d time.Duration) error {
+	if c.Sleep != nil {
+		c.Sleep(d)
+		return ctx.Err()
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
 }
 
 // Refresh spends a refresh token and returns its replacement. An error that is no verdict on the
