@@ -3,9 +3,33 @@ package roidauth
 import (
 	"context"
 	"errors"
+	"net/http"
 	"testing"
 	"time"
 )
+
+func TestCancelDuringDevicePoll(t *testing.T) {
+	x := newLocalFlow(t)
+	start, err := x.c.StartDevice(x.key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	x.answer(func(w http.ResponseWriter, r *http.Request) bool {
+		cancel()
+		select {
+		case <-r.Context().Done():
+		case <-time.After(5 * time.Second):
+			t.Error("the poll did not cancel the request")
+		}
+		w.WriteHeader(http.StatusServiceUnavailable)
+		return true
+	})
+	if _, err := x.c.PollDevice(ctx, start, x.key, nil); !errors.Is(err, context.Canceled) {
+		t.Fatalf("poll returned %v", err)
+	}
+}
 
 // The poll waits between two requests. A cancel must not wait for that.
 func TestACancelledPollEndsBeforeTheInterval(t *testing.T) {

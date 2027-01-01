@@ -363,6 +363,7 @@ func TestRoidLoginProcess(t *testing.T) {
 	// A person at a terminal says Yes when another person approved. The subject of these tests is
 	// what happens to two sign-ins at once, not the question.
 	stdinIsTerminal = func() bool { return true }
+	stdinInForeground = func() bool { return true }
 	yes := newLineReader(strings.NewReader("y\n"), func() {})
 	terminalLines = func() *lineReader { return yes }
 	cmd := &cobra.Command{}

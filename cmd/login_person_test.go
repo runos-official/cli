@@ -195,6 +195,7 @@ func answerWith(status int) http.HandlerFunc {
 func dropConnection(http.ResponseWriter, *http.Request) { panic(http.ErrAbortHandler) }
 
 func setStdinTerminal(t *testing.T, terminal bool) {
+	setForeground(t, terminal)
 	t.Helper()
 	previous := stdinIsTerminal
 	stdinIsTerminal = func() bool { return terminal }

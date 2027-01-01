@@ -18,7 +18,7 @@ type localBrowser struct {
 	starts, redeems atomic.Int32
 	redirect        atomic.Value
 	startStatus     int
-	redeem          http.HandlerFunc
+	redeem, change  http.HandlerFunc
 	deny, offOrigin bool
 }
 
@@ -48,6 +48,10 @@ func (b *localBrowser) wrap(c *fakeConductor, next http.HandlerFunc) http.Handle
 					b.fixture.Console = "https://other.example.com"
 				}
 			}
+		}
+		if r.PostForm.Get("grant_type") == "urn:runos:params:oauth:grant-type:device_change" && b.change != nil {
+			b.change(w, r)
+			return
 		}
 		if r.PostForm.Get("grant_type") == "authorization_code" {
 			b.redeems.Add(1)

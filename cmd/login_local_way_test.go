@@ -3,6 +3,7 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -199,6 +200,17 @@ func TestLocalFallback(t *testing.T) {
 	}
 }
 
+type replacementPrompt struct {
+	shown chan struct{}
+}
+
+func (p replacementPrompt) Write(data []byte) (int, error) {
+	if strings.Contains(string(data), "[y/N]") {
+		close(p.shown)
+	}
+	return len(data), nil
+}
+
 func TestLocalAnotherPerson(t *testing.T) {
 	for _, terminal := range []bool{true, false} {
 		sc := signInCommands()[0]
@@ -214,13 +226,23 @@ func TestLocalAnotherPerson(t *testing.T) {
 			w.WriteHeader(http.StatusUnauthorized)
 		}
 		var flags []string
+		prompt := replacementPrompt{shown: make(chan struct{})}
 		if terminal {
-			typeAtTerminal(t, &typed{text: "y\n"})
+			typeAtTerminal(t, &typed{before: func() {
+				select {
+				case <-prompt.shown:
+				case <-time.After(30 * time.Second):
+					t.Error("the CLI did not ask about the other person")
+				}
+			}, text: "y\n"})
 		} else {
 			setStdinTerminal(t, false)
 			flags = []string{"json"}
 		}
-		run := runWithBrowser(t, sc, d, func(address string) error { return b.approve(t, address) }, flags...)
+		run := runWithBrowser(t, sc, d, func(address string) error {
+			sc.command.SetErr(io.MultiWriter(sc.command.ErrOrStderr(), prompt))
+			return b.approve(t, address)
+		}, flags...)
 		if terminal && (run.err != nil || !strings.Contains(run.stderr, "[y/N]")) {
 			t.Error(run.err, run.stderr)
 		}

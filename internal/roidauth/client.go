@@ -248,9 +248,10 @@ func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPend
 		if err != nil {
 			return Tokens{}, err
 		}
-		err = c.call(api.Request{Method: http.MethodPost, Path: "/device/token",
+		res, sendErr := c.api.SendContext(ctx, api.Request{Method: http.MethodPost, Path: "/device/token",
 			Form:   url.Values{"grant_type": {deviceGrantType}, "device_code": {d.DeviceCode}, "client_id": {ClientID}},
-			Header: hdr}, &t)
+			Header: hdr})
+		err = c.finish(res, sendErr, &t)
 		if err == nil {
 			return t, nil
 		}

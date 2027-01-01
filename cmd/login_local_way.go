@@ -58,10 +58,21 @@ func (f *loginFlow) obtain(ctx context.Context, key *roidauth.Key) (roidauth.Tok
 	watch := watchBrowser(f.report, request.ApprovalURI, wayLocal)
 	wait, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	answer, err := listener.Wait(wait)
+	keyboard, out := f.changeInput()
+	answer, change, err := waitForApproval(wait, listener, keyboard, out, watch)
 	watch.stop()
+	if ctx.Err() != nil {
+		return roidauth.Tokens{}, ctx.Err()
+	}
 	if errors.Is(err, context.DeadlineExceeded) {
+		change = offerAfterWait(ctx, request.ChangeDeadline(), keyboard, out)
+		if ctx.Err() != nil {
+			return roidauth.Tokens{}, ctx.Err()
+		}
 		err = &roidauth.Error{Code: "expired_token", Description: "Nobody approved the sign-in in time"}
+	}
+	if change {
+		return f.changeToCode(ctx, key, request)
 	}
 	if err != nil {
 		return roidauth.Tokens{}, f.localError(err)
