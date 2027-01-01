@@ -169,19 +169,20 @@ func allZonesIn(zones, set []string) bool {
 	return true
 }
 
-// steppedClock is the watch's clock. The watch parks in sleep and signals it; the test lets it go
-// one step at a time, and the fake time moves by exactly the requested gap.
+// steppedClock is the watch's clock. The watch parks in sleep; the test lets it go one step at a
+// time, and the fake time moves by exactly the requested gap. Every step brings its own channel,
+// which the clock closes when the watch parks again, so a step never takes an earlier park for its own.
 type steppedClock struct {
 	mu     sync.Mutex
 	t      time.Time
-	signal chan struct{} // capacity 1: the watch is parked
-	step   chan struct{}
+	parked chan struct{} // of the step that runs now; nil when none does
+	step   chan chan struct{}
 }
 
 func newSteppedClock() *steppedClock {
 	return &steppedClock{
-		t:      time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC),
-		signal: make(chan struct{}, 1), step: make(chan struct{}),
+		t:    time.Date(2026, 10, 26, 12, 0, 0, 0, time.UTC),
+		step: make(chan chan struct{}),
 	}
 }
 
@@ -192,14 +193,17 @@ func (c *steppedClock) now() time.Time {
 }
 
 func (c *steppedClock) sleep(ctx context.Context, d time.Duration) bool {
-	select {
-	case c.signal <- struct{}{}:
-	default:
+	c.mu.Lock()
+	if c.parked != nil {
+		close(c.parked)
+		c.parked = nil
 	}
+	c.mu.Unlock()
 	select {
-	case <-c.step:
+	case parked := <-c.step:
 		c.mu.Lock()
 		c.t = c.t.Add(d)
+		c.parked = parked
 		c.mu.Unlock()
 		return true
 	case <-ctx.Done():
@@ -283,19 +287,16 @@ func (h *dnsHarness) step(t *testing.T) {
 	if w == nil {
 		t.Fatal("no DNS watch to step")
 	}
+	parked := make(chan struct{})
 	select {
-	case <-h.clock.signal:
-	default:
-	}
-	select {
-	case h.clock.step <- struct{}{}:
+	case h.clock.step <- parked:
 	case <-w.settled:
 		return
 	case <-time.After(5 * time.Second):
 		t.Fatal("the DNS watch never reached its next wait")
 	}
 	select {
-	case <-h.clock.signal:
+	case <-parked:
 	case <-w.settled:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the DNS watch did not finish its look")
