@@ -2,30 +2,42 @@ package cmd
 
 import (
 	"fmt"
+	"net/url"
 	"os/exec"
 	"runtime"
-	"strings"
 )
 
-// openBrowser opens a page in the browser of this machine. A var so no test opens one.
-var openBrowser = func(url string) error {
-	// Only allow HTTPS URLs (or http://localhost for development)
-	if !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://localhost") {
-		return fmt.Errorf("refusing to open non-HTTPS URL: %s", url)
-	}
-
-	var cmd *exec.Cmd
-
-	switch runtime.GOOS {
+func browserCommand(system string) string {
+	switch system {
 	case "darwin":
-		cmd = exec.Command("open", url)
-	case "linux":
-		cmd = exec.Command("xdg-open", url)
+		return "open"
 	case "windows":
-		cmd = exec.Command("rundll32", "url.dll,FileProtocolHandler", url)
+		return "rundll32"
 	default:
-		cmd = exec.Command("xdg-open", url)
+		return "xdg-open"
 	}
+}
 
-	return cmd.Start()
+// openBrowser starts the confirmation page for runos access.
+func openBrowser(url string) error {
+	_, err := launchBrowser(url)
+	return err
+}
+
+var launchBrowser = func(address string) (<-chan error, error) {
+	u, err := url.Parse(address)
+	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && !(u.Scheme == "http" && (u.Hostname() == "localhost" || u.Hostname() == "127.0.0.1"))) {
+		return nil, fmt.Errorf("refusing to open non-HTTPS URL: %s", address)
+	}
+	args := []string{address}
+	if runtime.GOOS == "windows" {
+		args = []string{"url.dll,FileProtocolHandler", address}
+	}
+	cmd := exec.Command(browserCommand(runtime.GOOS), args...)
+	if err := cmd.Start(); err != nil {
+		return nil, err
+	}
+	exit := make(chan error, 1)
+	go func() { exit <- cmd.Wait() }()
+	return exit, nil
 }

@@ -115,6 +115,10 @@ type fakeConductor struct {
 }
 
 func newFakeConductor(t *testing.T) *fakeConductor {
+	return newFakeConductorWith(t, nil)
+}
+
+func newFakeConductorWith(t *testing.T, wrap func(*fakeConductor, http.HandlerFunc) http.HandlerFunc) *fakeConductor {
 	t.Helper()
 	c := &fakeConductor{signInAccount: "aaaaa", signInPerson: fakePerson}
 	mux := http.NewServeMux()
@@ -243,7 +247,11 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 		w.WriteHeader(status)
 	})
 
-	c.server = httptest.NewServer(mux)
+	handler := http.HandlerFunc(mux.ServeHTTP)
+	if wrap != nil {
+		handler = wrap(c, handler)
+	}
+	c.server = httptest.NewServer(handler)
 	t.Cleanup(c.server.Close)
 	return c
 }

@@ -86,13 +86,21 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, found roidauth.D
 		report.Failed("credential_store", err.Error())
 		return err
 	}
-	session.OnPending = report.Pending
-	accept, waitForReads := acceptSignIn(cmd, cfg, opts, wayCode)
-	defer waitForReads()
+	flow := loginFlow{cmd: cmd, account: opts.account, cfg: cfg, report: report, session: session, signal: found.BrowserSignIn}
+	flow.way, flow.open = signInChoice(found.BrowserSignIn, autoOpenBrowser)
+	var waitForReads func()
+	defer func() {
+		if waitForReads != nil {
+			waitForReads()
+		}
+	}()
+	accept := func(ctx context.Context, id roidauth.Identity) error {
+		var check roidauth.Accept
+		check, waitForReads = acceptSignIn(cmd, cfg, opts, flow.way)
+		return check(ctx, id)
+	}
 	var account string
-	id, err := session.LoginAndPublish(ctx, func(d roidauth.DeviceStart) error {
-		return showCodeRequest(cfg, report, d, found.BrowserSignIn, autoOpenBrowser)
-	}, accept, func(ctx context.Context, id roidauth.Identity, previousGeneration, generation string, writeCredentials func() error) error {
+	id, err := session.SignIn(ctx, flow.obtain, accept, func(ctx context.Context, id roidauth.Identity, previousGeneration, generation string, writeCredentials func() error) error {
 		account = pickRoidAccount(cmp.Or(opts.account, previousAccountID), id.Accounts)
 		record := config.RoidSignIn{
 			Issuer: cfg.AuthIssuer, PersonID: id.PersonID, Generation: generation,

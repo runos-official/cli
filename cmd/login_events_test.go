@@ -35,7 +35,7 @@ func TestJSONSignInEmitsOneObjectPerLine(t *testing.T) {
 	var out bytes.Buffer
 	report := &jsonSignIn{out: &out}
 	report.DeviceCode("a1b2c3", "https://console.example/account/connect-device/a1b2c3-tok")
-	report.BrowserOpened(true, "https://console.example/account/connect-device/a1b2c3-tok")
+	report.BrowserOpened(true, wayCode)
 	report.Pending()
 	report.Pending()
 	report.Authorized()
@@ -69,7 +69,7 @@ func TestJSONSignInReportsBrowserOpenedEitherWay(t *testing.T) {
 	// the absence of a field.
 	for _, opened := range []bool{true, false} {
 		var out bytes.Buffer
-		(&jsonSignIn{out: &out}).BrowserOpened(opened, "https://example")
+		(&jsonSignIn{out: &out}).BrowserOpened(opened, wayCode)
 		events := decodeEvents(t, out.String())
 		got, ok := events[0]["browserOpened"].(bool)
 		if !ok || got != opened {
@@ -98,7 +98,7 @@ func TestTextSignInShowsTheAddressAndSaysToTypeTheCode(t *testing.T) {
 		var out bytes.Buffer
 		report := textSignIn{out: &out}
 		report.DeviceCode("WDJB-MJHT", address)
-		report.BrowserOpened(opened, address)
+		report.BrowserOpened(opened, wayCode)
 		report.Pending()
 
 		want := "To sign in, open this address in a browser, on this computer or another one:\n\n" +

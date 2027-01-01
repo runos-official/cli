@@ -188,6 +188,8 @@ func TestACancelEndsAChange(t *testing.T) {
 func TestAChangeAnswerThatCannotBeUsed(t *testing.T) {
 	for name, body := range map[string]map[string]any{
 		"empty":          {},
+		"query":          {"device_code": "dc", "user_code": "BCDF-GHJK", "verification_uri": "https://c.example.com/device?", "expires_in": 300},
+		"fragment":       {"device_code": "dc", "user_code": "BCDF-GHJK", "verification_uri": "https://c.example.com/device#code", "expires_in": 300},
 		"no user code":   {"device_code": "dc", "verification_uri": "https://c.example.com/device", "expires_in": 300},
 		"no address":     {"device_code": "dc", "user_code": "BCDF-GHJK", "expires_in": 300},
 		"no life":        {"device_code": "dc", "user_code": "BCDF-GHJK", "verification_uri": "https://c.example.com/device"},

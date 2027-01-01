@@ -96,7 +96,12 @@ func (c *Client) StartLocal(ctx context.Context, key *Key, redirectURI string, a
 
 // isCodeRequest reports whether d holds what a code sign-in needs: the codes, the address and a life.
 func isCodeRequest(d DeviceStart) bool {
-	return d.DeviceCode != "" && d.UserCode != "" && d.VerificationURI != "" && d.ExpiresIn > 0
+	return d.DeviceCode != "" && d.UserCode != "" && d.HasPlainAddress() && d.ExpiresIn > 0
+}
+
+// HasPlainAddress checks the typed-code address, including empty query and fragment delimiters.
+func (d DeviceStart) HasPlainAddress() bool {
+	return d.VerificationURI != "" && !strings.ContainsAny(d.VerificationURI, "?#")
 }
 
 // isApprovalAddress reports whether s has the form of C2: the page /device with no query, and the

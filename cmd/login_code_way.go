@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"time"
 
@@ -29,6 +30,9 @@ func approvalAddress(d roidauth.DeviceStart, plain bool) (string, error) {
 		if d.VerificationURI == "" {
 			return "", errors.New("the sign-in service sent no address for the approval page")
 		}
+		if !d.HasPlainAddress() {
+			return "", errors.New("the sign-in service sent an approval address with a query or fragment")
+		}
 		return d.VerificationURI, nil
 	}
 	if d.VerificationURIComplete != "" {
@@ -38,26 +42,45 @@ func approvalAddress(d roidauth.DeviceStart, plain bool) (string, error) {
 }
 
 /*
-showCodeRequest shows a code request to the person and opens the approval page. An error stops the
+byCode shows a code request to the person and opens the approval page. An error stops the
 sign-in before the first poll.
 
 The approval page is the Console of the issuer's environment. An address on another origin means
 that the profile mixes environments, so no code is shown and no browser opens.
 */
-func showCodeRequest(cfg *config.Config, report signInReporter, d roidauth.DeviceStart, plain, autoOpenBrowser bool) error {
-	if mm := config.CheckApprovalOrigin(cfg.AuthIssuer, cfg.GetConsoleURL(), d.VerificationURI, d.VerificationURIComplete); mm != nil {
-		return mm
+func (f *loginFlow) byCode(ctx context.Context, key *roidauth.Key, start *roidauth.DeviceStart) (roidauth.Tokens, error) {
+	f.way = wayCode
+	var watch *browserWatch
+	defer func() { watch.stop() }()
+	f.session.OnPending = func() {
+		if watch != nil {
+			watch.mu.Lock()
+			defer watch.mu.Unlock()
+		}
+		f.report.Pending()
 	}
-	address, err := approvalAddress(d, plain)
-	if err != nil {
-		return err
-	}
-	report.DeviceCode(d.UserCode, address)
-	if !autoOpenBrowser {
-		report.BrowserOpened(false, address)
+	return f.session.ObtainByCode(ctx, key, start, func(d roidauth.DeviceStart) error {
+		cfg, report, plain := f.cfg, f.report, f.signal
+		if mm := config.CheckApprovalOrigin(cfg.AuthIssuer, cfg.GetConsoleURL(), d.VerificationURI, d.VerificationURIComplete); mm != nil {
+			return mm
+		}
+		address, err := approvalAddress(d, plain)
+		if err != nil {
+			return err
+		}
+		report.DeviceCode(d.UserCode, address)
+		if !f.open {
+			report.BrowserOpened(false, wayCode)
+			return nil
+		}
+		timer := time.NewTimer(browserOpenDelay)
+		defer timer.Stop()
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-timer.C:
+		}
+		watch = watchBrowser(report, address, wayCode)
 		return nil
-	}
-	time.Sleep(browserOpenDelay)
-	report.BrowserOpened(openBrowser(address) == nil, address)
-	return nil
+	})
 }

@@ -48,7 +48,11 @@ func signInCommands() []signInCommand {
 // signInSetup makes a config whose sign-in service is the fake, with or without a sign-in.
 func signInSetup(t *testing.T, sc signInCommand, signedIn bool) (*fakeConductor, *fakeDaemon) {
 	t.Helper()
-	conductor := newFakeConductor(t)
+	return prepareSignIn(t, sc, signedIn, newFakeConductor(t))
+}
+
+func prepareSignIn(t *testing.T, sc signInCommand, signedIn bool, conductor *fakeConductor) (*fakeConductor, *fakeDaemon) {
+	t.Helper()
 	daemon := newFakeDaemon(t)
 	if sc.prepare != nil {
 		sc.prepare(conductor)
@@ -72,12 +76,29 @@ type signInRun struct {
 // does not register fails the test.
 func runSignInCommand(t *testing.T, sc signInCommand, daemon *fakeDaemon, flags ...string) signInRun {
 	t.Helper()
+	// The code tests exercise the fallback of a replica that only starts code requests.
+	t.Setenv("SSH_CONNECTION", "")
+	t.Setenv("SSH_TTY", "")
+	t.Setenv("DISPLAY", "test")
+	old := browserAvailable
+	browserAvailable = func() bool { return true }
+	defer func() { browserAvailable = old }()
+	return runWithBrowser(t, sc, daemon, func(string) error { return nil }, flags...)
+}
+
+func runWithBrowser(t *testing.T, sc signInCommand, daemon *fakeDaemon, open func(string) error, flags ...string) signInRun {
+	t.Helper()
 	var run signInRun
 
-	previousDelay, previousOpen := browserOpenDelay, openBrowser
+	previousDelay, previousOpen := browserOpenDelay, launchBrowser
 	browserOpenDelay = 0
-	openBrowser = func(url string) error { run.opened = append(run.opened, url); return nil }
-	defer func() { browserOpenDelay, openBrowser = previousDelay, previousOpen }()
+	launchBrowser = func(url string) (<-chan error, error) {
+		run.opened = append(run.opened, url)
+		exit := make(chan error, 1)
+		exit <- open(url)
+		return exit, nil
+	}
+	defer func() { browserOpenDelay, launchBrowser = previousDelay, previousOpen }()
 
 	// Parsing nothing adds the flags of the parent commands to Flags(), as a real run does.
 	if err := sc.command.ParseFlags(nil); err != nil {
@@ -181,12 +202,19 @@ func TestApprovalAddress(t *testing.T) {
 		fails           bool
 	}{
 		{name: "signal", uri: plain, completeAt: complete, signal: true, want: plain},
+		{name: "query", uri: complete, signal: true, fails: true},
+		{name: "fragment", uri: plain + "#code", signal: true, fails: true},
+		{name: "empty query", uri: plain + "?", signal: true, fails: true},
+		{name: "empty fragment", uri: plain + "#", signal: true, fails: true},
 		{name: "signal without the plain address", completeAt: complete, signal: true, fails: true},
 		{name: "no signal", uri: plain, completeAt: complete, want: complete},
 		{name: "no signal and no complete link", uri: plain, want: plain},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got, err := approvalAddress(roidauth.DeviceStart{VerificationURI: tc.uri, VerificationURIComplete: tc.completeAt}, tc.signal)
+			if err != nil && tc.uri != "" && strings.Contains(err.Error(), tc.uri) {
+				t.Error("error prints the address")
+			}
 			if got != tc.want || (err != nil) != tc.fails {
 				t.Fatalf("approvalAddress = %q, %v; want %q, failure %v", got, err, tc.want, tc.fails)
 			}

@@ -227,6 +227,15 @@ func CheckApprovalOrigin(issuer, consoleURL string, links ...string) *Environmen
 	if !isRemoteHTTPS(issuer) || !isRemoteHTTPS(consoleURL) {
 		return nil
 	}
+	return checkApprovalOrigin(issuer, consoleURL, links...)
+}
+
+// CheckLocalApprovalOrigin also checks loopback profiles before launching a local sign-in.
+func CheckLocalApprovalOrigin(issuer, consoleURL, address string) *EnvironmentMismatch {
+	return checkApprovalOrigin(issuer, consoleURL, address)
+}
+
+func checkApprovalOrigin(issuer, consoleURL string, links ...string) *EnvironmentMismatch {
 	want := originOf(consoleURL)
 	for _, link := range links {
 		if link == "" || originOf(link) == want {

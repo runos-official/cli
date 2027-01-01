@@ -8,9 +8,10 @@
 
 ### Changed
 
-- `runos login`, `runos account add` and `runos account switch` ask before another person replaces the sign-in on this computer. The default is No, and then nothing changes. With `--json`, or without a terminal, they do not ask: they refuse, and `--json` reports the reason `different_person`. A script that signs in as another person must run `runos logout` first. One exception: when the earlier sign-in is already over, which is when `runos status` says that you are not logged in, a script can replace it.
+- `runos login`, `runos account add` and `runos account switch` ask before another person replaces the sign-in on this computer. The default is No, and then nothing changes. With `--json`, or without a terminal, they do not ask: they refuse, and `--json` reports the reason `different_person`. A script that signs in as another person must run `runos logout` first. For a sign-in with a typed code, when the earlier sign-in is already over, which is when `runos status` says that you are not logged in, a script can replace it.
 - After a sign-in, the CLI names the person by name and email when the sign-in service sends them, and by the person id when it does not. It names the account by its name and id. `runos vpn up`, which still refuses another person, names both persons.
-- When the sign-in service offers it, the address that `runos login`, `runos vpn up`, `runos account add` and `runos account switch` print and open holds no code. You type the code on the page. With a sign-in service that does not offer it, the address is the same as before.
+- When the sign-in service offers one-click approval, `runos login`, `runos vpn up`, `runos account add` and `runos account switch` open the browser on your computer. Click Approve to sign in. Use `--no-browser` to get a code for another computer. The address for the code holds no code. Older services still give the CLI the complete link.
+- For one-click approval, `runos login --json` and `runos vpn up --json` send `browser_sign_in` with the approval address. With `--no-browser` they keep the existing events.
 - The CLI asks the sign-in service what it offers before every browser sign-in, also when you are already signed in. When the service does not answer, the command stops and your sign-in stays as it is.
 - The terminal and the recovery steps for agents now say to type the code on the page. They no longer say to compare it.
 
