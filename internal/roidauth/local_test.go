@@ -224,6 +224,31 @@ func TestAnAnswerThatCannotBeReadComesWithItsTokens(t *testing.T) {
 	}
 }
 
+// The caller tells the browser how the redemption ended as soon as this call returns, so an answer
+// without both tokens is not a success.
+func TestARedemptionWithoutBothTokensIsAnError(t *testing.T) {
+	for name, body := range map[string]map[string]any{
+		"null":                 nil,
+		"an empty object":      {},
+		"only a refresh token": {"refresh_token": "rt_half"},
+		"only an access token": {"access_token": "at_half"},
+	} {
+		x := newLocalFlow(t)
+		request := x.start(t)
+		seen := x.first(1000, func(w http.ResponseWriter) { writeJSONBody(w, body) })
+		tokens, err := x.c.RedeemLocal(context.Background(), x.key, request, localsignin.NewSecret("a-code-of-sixteen"))
+		if err == nil || *seen != 1 {
+			t.Errorf("%s: %v, %d requests", name, err, *seen)
+		}
+		// What did arrive comes back, so that the caller can revoke it.
+		refresh, _ := body["refresh_token"].(string)
+		access, _ := body["access_token"].(string)
+		if tokens.RefreshToken != refresh || tokens.AccessToken != access {
+			t.Errorf("%s: the tokens of the answer are lost", name)
+		}
+	}
+}
+
 func TestStartLocalWhenTheLocalWayIsNotThere(t *testing.T) {
 	for _, tt := range []struct {
 		status       int
@@ -276,22 +301,31 @@ func TestStartLocalRefusesAnAnswerThatCannotBeUsed(t *testing.T) {
 		return m
 	}
 	tests := map[string]map[string]any{
-		"no device code":                 with("device_code", ""),
-		"no life":                        with("expires_in", 0),
-		"no life of the change":          with("change_expires_in", 0),
-		"no address":                     with("approval_uri", ""),
-		"a relative address":             with("approval_uri", "/device#request=abcdefghijklmnop"),
-		"another scheme":                 with("approval_uri", "file:///device#request=abcdefghijklmnop"),
-		"a user in the address":          with("approval_uri", "https://u@console.example.com/device#request=abcdefghijklmnop"),
-		"another path":                   with("approval_uri", "https://console.example.com/other#request=abcdefghijklmnop"),
-		"a query":                        with("approval_uri", "https://console.example.com/device?a=1#request=abcdefghijklmnop"),
-		"an empty query":                 with("approval_uri", "https://console.example.com/device?#request=abcdefghijklmnop"),
-		"no reference":                   with("approval_uri", "https://console.example.com/device"),
-		"a short reference":              with("approval_uri", "https://console.example.com/device#request=abc"),
-		"a reference with an escape":     with("approval_uri", "https://console.example.com/device#request=abcdefghijklmno%41"),
-		"a second fragment value":        with("approval_uri", "https://console.example.com/device#request=abcdefghijklmnop&x=1"),
-		"no user code of a code request": {"device_code": "dc", "expires_in": 300},
-		"an empty answer":                {},
+		"no device code":             with("device_code", ""),
+		"no life":                    with("expires_in", 0),
+		"no life of the change":      with("change_expires_in", 0),
+		"no address":                 with("approval_uri", ""),
+		"a relative address":         with("approval_uri", "/device#request=abcdefghijklmnop"),
+		"another scheme":             with("approval_uri", "file:///device#request=abcdefghijklmnop"),
+		"a user in the address":      with("approval_uri", "https://u@console.example.com/device#request=abcdefghijklmnop"),
+		"another path":               with("approval_uri", "https://console.example.com/other#request=abcdefghijklmnop"),
+		"a query":                    with("approval_uri", "https://console.example.com/device?a=1#request=abcdefghijklmnop"),
+		"an empty query":             with("approval_uri", "https://console.example.com/device?#request=abcdefghijklmnop"),
+		"no reference":               with("approval_uri", "https://console.example.com/device"),
+		"a short reference":          with("approval_uri", "https://console.example.com/device#request=abc"),
+		"a reference with an escape": with("approval_uri", "https://console.example.com/device#request=abcdefghijklmno%41"),
+		"a second fragment value":    with("approval_uri", "https://console.example.com/device#request=abcdefghijklmnop&x=1"),
+		"an empty answer":            {},
+	}
+	// The code request of Roid with the setting off, with only what the CLI needs.
+	codeRequest := func() map[string]any {
+		return map[string]any{"device_code": "dc", "user_code": "BCDF-GHJK", "expires_in": 300,
+			"verification_uri": "https://console.example.com/device"}
+	}
+	for _, key := range []string{"device_code", "user_code", "verification_uri", "expires_in"} {
+		body := codeRequest()
+		delete(body, key)
+		tests["a code request without "+key] = body
 	}
 	ask := func(t *testing.T, body map[string]any) (LocalStart, error) {
 		x := newLocalFlow(t)
@@ -300,6 +334,9 @@ func TestStartLocalRefusesAnAnswerThatCannotBeUsed(t *testing.T) {
 	}
 	if start, err := ask(t, good()); err != nil || start.Local == nil {
 		t.Fatalf("the good answer: %v", err)
+	}
+	if start, err := ask(t, codeRequest()); err != nil || start.Local != nil || start.Code.UserCode != "BCDF-GHJK" {
+		t.Fatalf("the good code request: %v", err)
 	}
 	for name, body := range tests {
 		if _, err := ask(t, body); err == nil || errors.Is(err, ErrLocalNotSupported) {

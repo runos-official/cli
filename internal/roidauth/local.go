@@ -80,7 +80,7 @@ func (c *Client) StartLocal(ctx context.Context, key *Key, redirectURI string, a
 	unusable := errors.New("the identity service gave an answer to the start that the CLI cannot use")
 	switch {
 	case a.Request != "local":
-		if a.DeviceCode == "" || a.UserCode == "" {
+		if !isCodeRequest(a.DeviceStart) {
 			return LocalStart{}, unusable
 		}
 		return LocalStart{Code: a.DeviceStart}, nil
@@ -92,6 +92,11 @@ func (c *Client) StartLocal(ctx context.Context, key *Key, redirectURI string, a
 		deviceCode: localsignin.NewSecret(a.DeviceCode), attempt: attempt, redirectURI: redirectURI,
 		changeUntil: started.Add(time.Duration(a.ChangeExpiresIn) * time.Second),
 	}}, nil
+}
+
+// isCodeRequest reports whether d holds what a code sign-in needs: the codes, the address and a life.
+func isCodeRequest(d DeviceStart) bool {
+	return d.DeviceCode != "" && d.UserCode != "" && d.VerificationURI != "" && d.ExpiresIn > 0
 }
 
 // isApprovalAddress reports whether s has the form of C2: the page /device with no query, and the
@@ -113,8 +118,8 @@ verifier of the start, so the code is of no use to anybody else.
 
 An old replica, a busy service and a broken connection are tried again while the code lives. A
 request on its way is not cut off when ctx ends, because roid can have issued the credential by
-then. As with PollDevice, an error for an answer that the CLI cannot read comes with the tokens
-that the answer did hold: the caller revokes them.
+then. No error means that both tokens are there. An error for an answer that the CLI cannot use
+comes with the tokens that the answer did hold: the caller revokes them.
 */
 func (c *Client) RedeemLocal(ctx context.Context, key *Key, request *LocalRequest, code localsignin.Secret) (Tokens, error) {
 	form := url.Values{
@@ -126,6 +131,10 @@ func (c *Client) RedeemLocal(ctx context.Context, key *Key, request *LocalReques
 		key: key, purpose: purposeDevicePoll, deviceCode: request.deviceCode, form: form,
 		until: c.Now().Add(redeemWindow), firstWait: time.Second,
 	}, &t)
+	// The caller tells the browser how the redemption ended, so half an answer is no success.
+	if err == nil && (t.AccessToken == "" || t.RefreshToken == "") {
+		err = errors.New("the identity service gave an answer without both tokens. Run the command again")
+	}
 	return t, withoutSecrets(err, request.attempt.State, request.attempt.Verifier, code, request.deviceCode)
 }
 
@@ -157,7 +166,7 @@ func (c *Client) ChangeToCode(ctx context.Context, key *Key, request *LocalReque
 		return DeviceStart{}, fmt.Errorf("%w: %w", ErrLocalEnded, err)
 	case err != nil:
 		return DeviceStart{}, err
-	case d.DeviceCode == "" || d.UserCode == "" || d.VerificationURI == "" || d.ExpiresIn <= 0:
+	case !isCodeRequest(d):
 		return DeviceStart{}, errors.New("the identity service gave an answer to the change that the CLI cannot use")
 	}
 	return d, nil
