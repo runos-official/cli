@@ -88,3 +88,31 @@ func TestARenewalIsNotSentAfterItsContextEnded(t *testing.T) {
 		t.Errorf("%d renewals were sent, or the stored token changed", got)
 	}
 }
+
+type cancelOnWriteCheck struct {
+	securestore.Store
+	cancel context.CancelFunc
+}
+
+func (s cancelOnWriteCheck) CheckWrite(map[string]int) error {
+	s.cancel()
+	return nil
+}
+
+func TestCancellationDuringWriteCheckPreventsRenewal(t *testing.T) {
+	f, store, s := dueForRenewal(t)
+	held := string(store.items[s.refreshItem()])
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	s.Store = cancelOnWriteCheck{Store: store, cancel: cancel}
+
+	if _, err := s.BearerContext(ctx); !errors.Is(err, context.Canceled) {
+		t.Errorf("error %v, want the cancelled context", err)
+	}
+	if got := renewals(f); got != 0 {
+		t.Errorf("sent %d renewals after cancellation", got)
+	}
+	if string(store.items[s.refreshItem()]) != held {
+		t.Error("the stored refresh token changed")
+	}
+}

@@ -202,19 +202,22 @@ func (s *Session) bearerWithKey(ctx context.Context) (access string, key *Key, e
 			return record.Token, key, nil
 		}
 	}
-	// The last point at which ctx can end the renewal.
 	if err := ctx.Err(); err != nil {
 		return "", nil, err
 	}
-	access, err = s.renewAccess(string(rt), key)
+	access, err = s.renewAccess(ctx, string(rt), key)
 	return access, key, err
 }
 
-func (s *Session) renewAccess(rt string, key *Key) (string, error) {
+func (s *Session) renewAccess(ctx context.Context, rt string, key *Key) (string, error) {
 	if err := s.checkCredentialWrite(map[string]int{s.refreshItem(): max(len(rt), representativeRefreshBytes)}); err != nil {
 		return "", err
 	}
 	started := s.now()
+	// CheckWrite can block. Once sent, the renewal must finish to save the rotated token.
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	tokens, err := s.Client.Refresh(rt, key)
 	if err != nil {
 		var oe *Error
