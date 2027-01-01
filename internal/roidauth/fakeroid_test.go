@@ -1,7 +1,6 @@
 package roidauth
 
 import (
-	"crypto/ed25519"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/base64"
@@ -9,11 +8,12 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/runos-official/cli/internal/roidfixture"
 )
 
 // fakeRoid speaks the roid wire protocol the CLI uses: the device flow,
@@ -37,7 +37,8 @@ type fakeRoid struct {
 	access     map[string]string // access token -> family
 	familyKey  map[string]string // family -> proof key thumbprint
 	revoked    map[string]bool   // family -> revoked
-	seenProof  map[string]bool
+	proofs     roidfixture.Proofs
+	local      *roidfixture.Local
 	person     string
 	accounts   []string
 	refreshes  int
@@ -74,17 +75,19 @@ func (f *fakeRoid) answerRenewalsWith(h http.HandlerFunc) {
 
 func newFakeRoid(t *testing.T) *fakeRoid {
 	f := &fakeRoid{t: t, refresh: map[string]string{}, spent: map[string]string{}, access: map[string]string{},
-		familyKey: map[string]string{}, revoked: map[string]bool{}, seenProof: map[string]bool{},
+		familyKey: map[string]string{}, revoked: map[string]bool{},
 		person: "p_alice", accounts: []string{"acct1"}, accessTTL: 600}
+	f.local = f.localWay()
 	mux := http.NewServeMux()
-	mux.HandleFunc("POST /device/authorize", f.authorize)
-	mux.HandleFunc("POST /device/token", f.deviceToken)
+	mux.HandleFunc("POST /device/authorize", f.local.Wrap(f.authorize))
+	mux.HandleFunc("POST /device/token", f.local.Wrap(f.deviceToken))
 	mux.HandleFunc("POST /cli/token", f.cliToken)
 	mux.HandleFunc("POST /cli/logout", f.cliLogout)
 	mux.HandleFunc("GET /v1/me", f.me)
 	mux.HandleFunc("GET /user/accounts", f.userAccounts)
 	mux.HandleFunc("POST /v1/accounts/{acct}/clusters/{cluster}/k8s/token", f.k8sToken)
 	f.srv = httptest.NewServer(f.recordHits(mux))
+	f.local.Console = f.srv.URL
 	t.Cleanup(f.srv.Close)
 	return f
 }
@@ -192,46 +195,31 @@ func writeJSONBody(w http.ResponseWriter, v any) {
 // checkProof verifies the X-RunOS-Proof header like roid's proof.Verifier:
 // right key, right purpose and subject, fresh, and never seen before.
 func (f *fakeRoid) checkProof(r *http.Request, purpose, subject, thumbprint string) bool {
-	raw, err := base64.RawURLEncoding.DecodeString(r.Header.Get(ProofHeader))
-	if err != nil {
-		return false
+	return f.proofs.Check(r, f.origin(r), purpose, subject, thumbprint)
+}
+
+// localWay is the local sign-in of the fake. A change starts the code request of the fake, which the
+// poll of a code sign-in then serves.
+func (f *fakeRoid) localWay() *roidfixture.Local {
+	return &roidfixture.Local{
+		Origin: f.origin,
+		Proofs: &f.proofs,
+		Issue: func(thumbprint string) any {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			family := "fam_" + randHex(4)
+			f.familyKey[family] = thumbprint
+			return f.issueLocked(family)
+		},
+		CodeRequest: func(thumbprint string) any {
+			f.mu.Lock()
+			defer f.mu.Unlock()
+			f.jkt = thumbprint
+			f.deviceCode, f.userCode = "dc_"+randHex(16), "BCDF-GHJK"
+			return map[string]any{"device_code": f.deviceCode, "user_code": f.userCode,
+				"verification_uri": f.srv.URL + "/device", "expires_in": 300, "interval": 5}
+		},
 	}
-	var p struct {
-		PublicKey []byte
-		Purpose   string
-		Subject   string
-		Method    string
-		Target    string
-		IssuedAt  int64
-		ID        string
-		Signature []byte
-	}
-	if json.Unmarshal(raw, &p) != nil || len(p.PublicKey) != ed25519.PublicKeySize {
-		return false
-	}
-	h := sha256.Sum256(p.PublicKey)
-	if base64.RawURLEncoding.EncodeToString(h[:]) != thumbprint || p.Purpose != purpose || p.Subject != subject {
-		return false
-	}
-	// FPL321 c5: the proof names this request: the method and the fake's
-	// own origin with the path (roid's issuer origin, never the Host header).
-	if p.Method != r.Method || p.Target != f.origin(r)+r.URL.EscapedPath() {
-		return false
-	}
-	msg := "runos-proof-v2\x00" + p.Purpose + "\x00" + p.Subject + "\x00" + p.Method + "\x00" + p.Target +
-		"\x00" + strconv.FormatInt(p.IssuedAt, 10) + "\x00" + p.ID
-	if !ed25519.Verify(p.PublicKey, []byte(msg), p.Signature) {
-		return false
-	}
-	if d := time.Since(time.Unix(p.IssuedAt, 0)); d > time.Minute || d < -time.Minute {
-		return false
-	}
-	key := thumbprint + "\x00" + p.Target + "\x00" + p.ID
-	if p.ID == "" || f.seenProof[key] {
-		return false
-	}
-	f.seenProof[key] = true
-	return true
 }
 
 func (f *fakeRoid) authorize(w http.ResponseWriter, r *http.Request) {
