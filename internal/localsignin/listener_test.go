@@ -88,9 +88,9 @@ func TestTheListenerIsOnlyOnThisComputer(t *testing.T) {
 	port := l.host[strings.LastIndex(l.host, ":")+1:]
 
 	second := []string{l.host}
-	// A BSD system, macOS too, lets a wildcard bind stand beside a bind of one address. The
-	// connections to 127.0.0.1 then still reach the bind of that address.
-	if runtime.GOOS == "linux" || runtime.GOOS == "windows" {
+	// Windows and macOS let a wildcard bind stand beside a bind of one address. What that means for
+	// the answer is the subject of TestTheAnswerReachesTheListenerBesideAWildcard.
+	if runtime.GOOS == "linux" {
 		second = append(second, "0.0.0.0:"+port)
 	}
 	for _, address := range second {
