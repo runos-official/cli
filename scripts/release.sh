@@ -402,9 +402,7 @@ done
 [[ -n "$RUN_ID" ]] || die "could not find a Release run for $VERSION (check: gh run list --workflow=$RELEASE_WORKFLOW)"
 ok "run $RUN_ID"
 
-if ! gh run watch "$RUN_ID" --exit-status >/dev/null 2>&1; then
-  die "Release workflow run $RUN_ID failed (inspect: gh run view $RUN_ID --log-failed)"
-fi
+bash scripts/release-run-result.sh "$RUN_ID" || die "Release workflow run $RUN_ID did not succeed (see above)"
 ok "Release workflow succeeded"
 
 # =============================================================================
