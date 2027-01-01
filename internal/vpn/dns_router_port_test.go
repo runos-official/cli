@@ -28,7 +28,8 @@ func TestDNSRouterChoosesAgainWhenTheTCPPortIsTaken(t *testing.T) {
 				if tries <= tc.taken {
 					return nil, errors.New("address already in use")
 				}
-				return previous(network, address)
+				// Any free port will do here: the chosen one can be in use on a busy computer.
+				return previous(network, &net.TCPAddr{IP: address.IP})
 			}
 			router, err := startDNSRouter(netip.MustParseAddrPort(tc.listen), nil, time.Second)
 			if err == nil {
