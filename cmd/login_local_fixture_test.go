@@ -67,11 +67,6 @@ func (b *localBrowser) click(address string) (string, error) {
 	return b.fixture.Approve(address)
 }
 
-func (b *localBrowser) open(address string) error {
-
-	return nil
-}
-
 func (b *localBrowser) approve(t *testing.T, address string) error {
 	t.Helper()
 	callback, err := b.click(address)

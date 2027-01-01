@@ -3,7 +3,6 @@ package cmd
 import (
 	"errors"
 	"fmt"
-	"github.com/runos-official/cli/internal/roidauth"
 	"net"
 	"net/http"
 	"net/url"
@@ -15,6 +14,7 @@ import (
 	"time"
 
 	"github.com/runos-official/cli/internal/localsignin"
+	"github.com/runos-official/cli/internal/roidauth"
 )
 
 func (b *localBrowser) checkOutput(t *testing.T, run signInRun) {
@@ -190,7 +190,7 @@ func TestLocalFallback(t *testing.T) {
 			b := &localBrowser{}
 			c, d := localSetup(t, sc, false, b)
 			tc.setup(t, b)
-			run := runWithBrowser(t, sc, d, b.open, "json")
+			run := runWithBrowser(t, sc, d, func(string) error { return nil }, "json")
 			b.checkOutput(t, run)
 			if run.err != nil || int(b.starts.Load()) != tc.starts || (len(run.opened) > 0) != tc.open || !strings.Contains(run.stdout, fakeUserCode) || !slices.Contains(c.recorded(), "device-auth poll -> aaaaa") {
 				t.Fatalf("fallback: %v, %s, %v", run.err, run.stdout, c.recorded())
@@ -205,17 +205,26 @@ func TestLocalAnotherPerson(t *testing.T) {
 		b := &localBrowser{}
 		c, d := localSetup(t, sc, true, b)
 		c.signInPerson = "p_other"
-		c.renewal = refusedRenewal
+		c.renewal = func(w http.ResponseWriter, r *http.Request) {
+			t.Error("a local approval must never check expiry through renewal")
+			refusedRenewal(w, r)
+		}
+		c.profile = func(w http.ResponseWriter, r *http.Request) {
+			t.Error("a local approval must never read the previous profile")
+			w.WriteHeader(http.StatusUnauthorized)
+		}
+		var flags []string
 		if terminal {
 			typeAtTerminal(t, &typed{text: "y\n"})
 		} else {
 			setStdinTerminal(t, false)
+			flags = []string{"json"}
 		}
-		run := runWithBrowser(t, sc, d, func(address string) error { return b.approve(t, address) })
+		run := runWithBrowser(t, sc, d, func(address string) error { return b.approve(t, address) }, flags...)
 		if terminal && (run.err != nil || !strings.Contains(run.stderr, "[y/N]")) {
 			t.Error(run.err, run.stderr)
 		}
-		if !terminal && (!errors.Is(run.err, errDifferentApprover) || strings.Contains(run.stderr, "[y/N]") || !slices.Equal(c.revokedTokens(), []string{"rt_new"})) {
+		if !terminal && (!errors.Is(run.err, errDifferentApprover) || !strings.Contains(run.stdout, `"reason":"different_person"`) || strings.Contains(run.stderr, "[y/N]") || !slices.Equal(c.revokedTokens(), []string{"rt_new"})) {
 			t.Error(run.err, run.stderr)
 		}
 	}
