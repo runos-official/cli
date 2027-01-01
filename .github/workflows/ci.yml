@@ -11,8 +11,13 @@ permissions:
 
 jobs:
   test:
-    name: Test
+    name: Test (${{ matrix.part }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # Every part of scripts/go_test_race.sh. Together they run each test once.
+        part: [cmd-1, cmd-2, cmd-3, cmd-4, rest]
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4
 
@@ -22,10 +27,11 @@ jobs:
           go-version-file: go.mod
 
       - name: Run go vet
+        if: matrix.part == 'rest'
         run: go vet ./...
 
       - name: Run tests
-        run: go test -v -race -coverprofile=coverage.out -covermode=atomic ./...
+        run: scripts/go_test_race.sh ${{ matrix.part }} -coverprofile=coverage.out -covermode=atomic
 
       - name: Upload coverage to Codecov
         if: github.event_name == 'push' && github.ref == 'refs/heads/main'

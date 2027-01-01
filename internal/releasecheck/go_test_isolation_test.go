@@ -63,7 +63,7 @@ func TestTheReleaseGateHidesThePersonFromTheTests(t *testing.T) {
 // Whatever runs the suite on a person's machine goes through scripts/go_test.sh. `go test -c` only builds.
 func TestNoScriptRunsTheSuiteWithThePersonInReach(t *testing.T) {
 	bare := regexp.MustCompile(`(?m)^[^#\n]*\bgo test +(\./|-[^c]|")`)
-	for _, name := range []string{"Makefile", "scripts/release.sh", "scripts/hotfix_check.sh"} {
+	for _, name := range []string{"Makefile", "scripts/release.sh", "scripts/hotfix_check.sh", "scripts/go_test_race.sh"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", name))
 		if err != nil {
 			t.Fatal(err)

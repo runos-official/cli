@@ -415,6 +415,8 @@ nothing. A `runos` that a test builds and starts has the same guards. Build it o
 `testprogram.BuildCommand`; a test fails when another test builds the program by itself. The release gate
 and `make test` run the suite through `scripts/go_test.sh`, with an empty home folder, the usual umask and
 without your `RUNOS_` variables.
+`scripts/go_test_race.sh` runs the tests with race detection in parts, which can run beside each other. The
+CI workflow runs each part in a job of its own.
 
 The guards:
 

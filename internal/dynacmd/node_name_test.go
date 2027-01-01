@@ -292,9 +292,12 @@ func TestDestructiveSummary_NodeNameFallbacks(t *testing.T) {
 		srv := stubNodeRead(t, http.StatusOK, `{"name":"node-alpha"}`)
 		useNodeNameConfig(t, signedInConfig(t, localhostURL(srv.URL), token.URL))
 
+		wait := waitForNodeNameWorker(t)
 		var got string
 		stderr := captureStderr(t, func() {
 			got = destructiveSummary(nil, nodesDelete, []string{testNodeID})
+			// On a slow computer the prompt stops waiting before the lookup has opened the store.
+			wait()
 		})
 		if want := "nid=node-1"; got != want {
 			t.Errorf("target = %q, want %q", got, want)

@@ -52,7 +52,7 @@ func newStubbedRelease(t *testing.T, failGoTest bool) *stubbedRelease {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"release.sh", "record_ref.sh", "go_test.sh"} {
+	for _, name := range []string{"release.sh", "record_ref.sh", "go_test.sh", "go_test_race.sh"} {
 		raw, err := os.ReadFile(filepath.Join("..", "..", "scripts", name))
 		if err != nil {
 			t.Fatal(err)
