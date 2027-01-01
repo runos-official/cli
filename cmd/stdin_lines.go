@@ -5,6 +5,7 @@ import (
 	"context"
 	"io"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 )
@@ -48,7 +49,7 @@ func (r *lineReader) discard() {
 	r.discards.Add(1)
 }
 
-// next returns the next line. It returns io.EOF at the end of the input, and the error of ctx when
+// next returns the next line that has a line end, without it. It returns io.EOF at the end of the input, and the error of ctx when
 // ctx ends first.
 func (r *lineReader) next(ctx context.Context) (string, error) {
 	r.start.Do(func() { go r.read() })
@@ -67,11 +68,22 @@ func (r *lineReader) next(ctx context.Context) (string, error) {
 	}
 }
 
+// read sends the lines that have an end. Text that the input ends in the middle of is no line: at a
+// terminal, Ctrl-D hands over a half-typed line, and the person did not answer with it.
 func (r *lineReader) read() {
-	// A read that fails ends the input, as the end of the input does.
-	scanner := bufio.NewScanner(r.source)
-	for scanner.Scan() {
-		r.lines <- typedLine{text: scanner.Text(), discards: r.discards.Load()}
+	defer close(r.lines)
+	input := bufio.NewReader(r.source)
+	for {
+		// A line is as old as its first character.
+		if _, err := input.Peek(1); err != nil {
+			return
+		}
+		discards := r.discards.Load()
+		// A read that fails ends the input, as the end of the input does.
+		text, err := input.ReadString('\n')
+		if err != nil {
+			return
+		}
+		r.lines <- typedLine{text: strings.TrimRight(text, "\r\n"), discards: discards}
 	}
-	close(r.lines)
 }

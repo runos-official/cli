@@ -7,6 +7,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"sync"
 
 	"github.com/runos-official/cli/internal/config"
 	"github.com/runos-official/cli/internal/roidauth"
@@ -83,14 +84,20 @@ func (e *differentPersonError) Error() string { return e.sentence }
 // Unwrap returns errDifferentApprover.
 func (e *differentPersonError) Unwrap() error { return errDifferentApprover }
 
-// acceptSignIn returns the check of the person who approved, which runs with no lock held. cfg is
-// the config as the command read it, and way is how the person approved.
-func acceptSignIn(cmd *cobra.Command, cfg *config.Config, opts signInOptions, way signInWay) roidauth.Accept {
+/*
+acceptSignIn returns the check of the person who approved, which runs with no lock held and ends
+with its context. cfg is the config as the command read it, and way is how the person approved.
+
+wait returns when no read of the recorded sign-in is left. A stop does not wait for a read, and a
+read can still have a renewal on its way, so the caller runs wait before the command ends.
+*/
+func acceptSignIn(cmd *cobra.Command, cfg *config.Config, opts signInOptions, way signInWay) (accept roidauth.Accept, wait func()) {
+	reads := &sync.WaitGroup{}
 	var before config.RoidSignIn
 	if cfg.HasRoidSignIn() {
 		before = *cfg.Roid
 	}
-	return func(ctx context.Context, id roidauth.Identity) error {
+	accept = func(ctx context.Context, id roidauth.Identity) error {
 		if opts.account != "" && !slices.Contains(id.Accounts, opts.account) {
 			return &notAMemberError{account: opts.account, accounts: id.Accounts}
 		}
@@ -101,8 +108,12 @@ func acceptSignIn(cmd *cobra.Command, cfg *config.Config, opts signInOptions, wa
 			samePersonOnly: opts.requireSamePerson,
 			canAnswer:      !asJSON && stdinIsTerminal(),
 			way:            way,
-			over:           func() bool { return signInIsOver(cfg) },
+			over:           func() bool { return signInIsOver(ctx, cfg, reads) },
 		})
+		// A stop ends the check, whatever it had decided.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if decision == personAccepted {
 			return nil
 		}
@@ -116,6 +127,7 @@ func acceptSignIn(cmd *cobra.Command, cfg *config.Config, opts signInOptions, wa
 		}
 		return &differentPersonError{fmt.Sprintf("%s approved, but %s is signed in here. Nothing was changed. Run 'runos logout' first", approver, recorded)}
 	}
+	return accept, reads.Wait
 }
 
 // askToReplace asks the person at the terminal whether approver replaces the sign-in of recorded.
@@ -128,9 +140,10 @@ func askToReplace(ctx context.Context, w io.Writer, recorded, approver string) e
 	if err != nil {
 		// Nothing ended the line of the question.
 		fmt.Fprintln(w)
-		if !errors.Is(err, io.EOF) {
-			return err
+		if errors.Is(err, io.EOF) {
+			return errSignInDeclined
 		}
+		return err
 	}
 	switch strings.ToLower(strings.TrimSpace(answer)) {
 	case "y", "yes":

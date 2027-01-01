@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"strings"
 	"testing"
 	"time"
 )
@@ -53,5 +54,17 @@ func TestAWaitForALineEndsWithItsContext(t *testing.T) {
 
 	if _, err := lines.next(ctx); !errors.Is(err, context.DeadlineExceeded) {
 		t.Errorf("error %v, want the end of the context", err)
+	}
+}
+
+// A line that the input ended in the middle of was never finished by the person.
+func TestALineWithoutAnEndIsNoLine(t *testing.T) {
+	lines := newLineReader(strings.NewReader("yes\ny"), func() {})
+
+	if got, err := lines.next(context.Background()); got != "yes" || err != nil {
+		t.Errorf("line %q, error %v, want the finished line", got, err)
+	}
+	if got, err := lines.next(context.Background()); got != "" || !errors.Is(err, io.EOF) {
+		t.Errorf("line %q, error %v, want the end of input", got, err)
 	}
 }

@@ -92,6 +92,7 @@ func TestNoAnswerKeepsTheSignInOfBefore(t *testing.T) {
 			{name: "an empty line", text: "\n"},
 			{name: "another word", text: "yeah\n"},
 			{name: "the end of input"},
+			{name: "the end of input after a y", text: "y"},
 		} {
 			t.Run(command.name+", "+answer.name, func(t *testing.T) {
 				conductor, daemon := anotherPersonSetup(t, command)

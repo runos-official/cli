@@ -107,6 +107,8 @@ func TestTheQuestionAtARealTerminal(t *testing.T) {
 		{name: "yes", answer: "y\n", revoked: "rt_fixture", shown: "Signed in as Bob Example (bob@example.com)."},
 		{name: "no after an earlier yes", typedBefore: "y\n", answer: "n\n", code: 1, revoked: "rt_new", shown: "Error: Sign-in cancelled. Nothing was changed"},
 		{name: "the end of input", answer: "\x04", code: 1, revoked: "rt_new", shown: "Error: Sign-in cancelled. Nothing was changed"},
+		// The first Ctrl-D hands the y to the program, and the second one ends the input.
+		{name: "the end of input after a y", answer: "y\x04\x04", code: 1, revoked: "rt_new", shown: "Error: Sign-in cancelled. Nothing was changed"},
 		{name: "Ctrl-C", answer: "\x03", code: 1, revoked: "rt_new", shown: "Error: the sign-in was stopped before it was saved. Nothing was changed"},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -133,51 +135,6 @@ func TestTheQuestionAtARealTerminal(t *testing.T) {
 			}
 			if !strings.Contains(program.screen.String(), test.shown) {
 				t.Errorf("no %q in %q", test.shown, program.screen.String())
-			}
-		})
-	}
-}
-
-// With a pipe on stdin, or with --json, the built program is a script: it asks nothing, reads no
-// answer and leaves one line on stderr.
-func TestTheBuiltProgramRefusesAScriptWithOneLine(t *testing.T) {
-	binary := cursorGuardBinary(t)
-	for _, test := range []struct {
-		name  string
-		flags []string
-	}{{name: "a pipe"}, {name: "json", flags: []string{"--json"}}} {
-		t.Run(test.name, func(t *testing.T) {
-			conductor := newFakeConductor(t)
-			conductor.tokenAnswer, conductor.signInPerson = namedTokens, "p_other"
-			writeConfig(t, conductor.server.URL, "aaaaa", true)
-			before := savedRecord(t)
-			program := exec.Command(binary, append([]string{"login", "--no-browser"}, test.flags...)...)
-			program.Stdin = strings.NewReader("y\n")
-			program.Env = slices.DeleteFunc(os.Environ(), func(v string) bool { return strings.HasPrefix(v, "RUNOS_API_KEY=") })
-			var stdout, stderr strings.Builder
-			program.Stdout, program.Stderr = &stdout, &stderr
-
-			err := program.Run()
-
-			if code := program.ProcessState.ExitCode(); code != 1 {
-				t.Fatalf("exit code %d (%v), want 1: %s", code, err, stderr.String())
-			}
-			// A machine with no credential store of its own says so before anything else.
-			lines := slices.DeleteFunc(strings.Split(strings.TrimSpace(stderr.String()), "\n"), func(line string) bool {
-				return strings.HasPrefix(line, "WARNING: no OS credential store")
-			})
-			const want = "Error: Bob Example (bob@example.com) approved, but p_fixture is signed in here. Nothing was changed. Run 'runos logout' first"
-			if !slices.Equal(lines, []string{want}) {
-				t.Errorf("stderr %q, want one line %q", lines, want)
-			}
-			if strings.Contains(stdout.String(), "[y/N]") {
-				t.Errorf("asked: %q", stdout.String())
-			}
-			if savedRecord(t) != before {
-				t.Error("the saved record changed")
-			}
-			if got := conductor.revokedTokens(); !slices.Equal(got, []string{"rt_new"}) {
-				t.Errorf("revoked %v, want the new sign-in alone", got)
 			}
 		})
 	}

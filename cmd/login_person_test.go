@@ -125,7 +125,7 @@ func TestOnlyTheCodeWayReplacesASignInThatIsOver(t *testing.T) {
 			}
 			command := &cobra.Command{}
 
-			err = acceptSignIn(command, cfg, signInOptions{}, test.way)(context.Background(), roidauth.Identity{PersonID: "p_other"})
+			err = checkAnotherPerson(command, cfg, signInOptions{}, test.way, roidauth.Identity{PersonID: "p_other"})
 
 			if test.accepted && err != nil {
 				t.Fatalf("refused: %v", err)
@@ -150,7 +150,7 @@ func TestAKeyInTheEnvironmentIsNoSignInThatIsOver(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = acceptSignIn(&cobra.Command{}, cfg, signInOptions{}, wayCode)(context.Background(), roidauth.Identity{PersonID: "p_other"})
+	err = checkAnotherPerson(&cobra.Command{}, cfg, signInOptions{}, wayCode, roidauth.Identity{PersonID: "p_other"})
 
 	if !errors.Is(err, errDifferentApprover) {
 		t.Fatalf("error %v, want the refusal of another person", err)
@@ -167,13 +167,20 @@ func TestAccountSwitchRefusesANonMemberFirst(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	err = acceptSignIn(&cobra.Command{}, cfg, signInOptions{account: "zzzzz"}, wayCode)(context.Background(),
+	err = checkAnotherPerson(&cobra.Command{}, cfg, signInOptions{account: "zzzzz"}, wayCode,
 		roidauth.Identity{PersonID: "p_other", Accounts: []string{"aaaaa"}})
 
 	var refused *notAMemberError
 	if !errors.As(err, &refused) {
 		t.Fatalf("error %v, want the refusal for a non-member", err)
 	}
+}
+
+// checkAnotherPerson runs the accept check of a sign-in, as the finish path does.
+func checkAnotherPerson(cmd *cobra.Command, cfg *config.Config, opts signInOptions, way signInWay, id roidauth.Identity) error {
+	accept, wait := acceptSignIn(cmd, cfg, opts, way)
+	defer wait()
+	return accept(context.Background(), id)
 }
 
 func refusedRenewal(w http.ResponseWriter, _ *http.Request) {

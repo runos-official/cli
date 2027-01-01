@@ -87,7 +87,8 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, found roidauth.D
 		return err
 	}
 	session.OnPending = report.Pending
-	accept := acceptSignIn(cmd, cfg, opts, wayCode)
+	accept, waitForReads := acceptSignIn(cmd, cfg, opts, wayCode)
+	defer waitForReads()
 	var account string
 	id, err := session.LoginAndPublish(ctx, func(d roidauth.DeviceStart) error {
 		return showCodeRequest(cfg, report, d, found.BrowserSignIn, autoOpenBrowser)

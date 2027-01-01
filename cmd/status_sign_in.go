@@ -1,8 +1,10 @@
 package cmd
 
 import (
+	"context"
 	"errors"
 	"os"
+	"sync"
 
 	"github.com/runos-official/cli/internal/auth"
 	"github.com/runos-official/cli/internal/config"
@@ -21,12 +23,13 @@ type signInState struct {
 }
 
 // readSignInState asks for a token of the recorded sign-in and then asks RunOS about that token.
-func readSignInState(cfg *config.Config) signInState {
-	token, err := auth.ResolveToken(cfg)
+// ctx ends the wait for the session lock and the profile read, but not a renewal that was sent.
+func readSignInState(ctx context.Context, cfg *config.Config) signInState {
+	token, err := auth.ResolveTokenContext(ctx, cfg)
 	if err != nil {
 		return signInState{err: err, gate: gateOf(err)}
 	}
-	probe, known, gate := probeSessionWithToken(cfg, token)
+	probe, known, gate := probeSessionContext(ctx, cfg, token)
 	return signInState{token: token, probe: probe, known: known, gate: gate}
 }
 
@@ -37,6 +40,20 @@ func (s signInState) over() bool {
 
 // signInIsOver reports whether `runos status` would report the recorded browser sign-in as signed
 // out. A key in the environment hides the sign-in, so nothing is known about it then.
-func signInIsOver(cfg *config.Config) bool {
-	return resolveAuthMethod(cfg, os.Getenv(auth.APIKeyEnvVar)) == authRoid && readSignInState(cfg).over()
+//
+// The read runs beside the caller, so that an end of ctx returns at once with false. reads holds the
+// read until it has ended. A renewal on its way then still stores its token, whose only copy is in
+// the answer.
+func signInIsOver(ctx context.Context, cfg *config.Config, reads *sync.WaitGroup) bool {
+	if resolveAuthMethod(cfg, os.Getenv(auth.APIKeyEnvVar)) != authRoid {
+		return false
+	}
+	over := make(chan bool, 1)
+	reads.Go(func() { over <- readSignInState(ctx, cfg).over() })
+	select {
+	case result := <-over:
+		return result
+	case <-ctx.Done():
+		return false
+	}
 }

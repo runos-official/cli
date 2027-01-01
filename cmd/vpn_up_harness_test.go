@@ -84,6 +84,8 @@ type fakeConductor struct {
 	// renewal and profile, when set, answer the renewal of the recorded sign-in and the profile
 	// read of the API server: the two reads that say if a sign-in is over.
 	renewal, profile http.HandlerFunc
+	// onAccounts, when set, runs before each answer to the read of the accounts.
+	onAccounts func()
 	// newMemberships, when set, are the accounts of the person whose token is that of newTokens.
 	newMemberships []string
 	// revoked holds the token of each request to end a sign-in.
@@ -139,6 +141,9 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 
 	mux.HandleFunc("/user/accounts", func(w http.ResponseWriter, r *http.Request) {
 		c.record("user-accounts")
+		if c.onAccounts != nil {
+			c.onAccounts()
+		}
 		c.mu.Lock()
 		status, members, omitted := c.membershipStatus, c.memberships, c.membershipsOmitted
 		if c.newMemberships != nil && strings.HasSuffix(r.Header.Get("Authorization"), " at_new") {
