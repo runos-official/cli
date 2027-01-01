@@ -15,7 +15,26 @@ type Accept func(ctx context.Context, id Identity) error
 
 // ErrSignInInterrupted means that Ctrl-C, SIGTERM, a closed terminal or the caller stopped a
 // sign-in after roid issued its credential and before the CLI saved it.
-var ErrSignInInterrupted = errors.New("the sign-in was stopped before it was saved. Nothing was changed")
+var ErrSignInInterrupted = errors.New(stoppedBeforeSave + ". Nothing was changed")
+
+const stoppedBeforeSave = "the sign-in was stopped before it was saved"
+
+// unrestoredError is the failure of a sign-in that also could not put the previous one back.
+type unrestoredError struct {
+	cause, restore error
+}
+
+// Error gives the cause and each failed restore on one line.
+func (e *unrestoredError) Error() string {
+	cause := strings.TrimSuffix(e.cause.Error(), ".")
+	if errors.Is(e.cause, ErrSignInInterrupted) {
+		cause = stoppedBeforeSave // something did change
+	}
+	return cause + ". " + strings.ReplaceAll(e.restore.Error(), "\n", "; ") + ". Run 'runos login' again"
+}
+
+// Unwrap returns the cause.
+func (e *unrestoredError) Unwrap() error { return e.cause }
 
 // UnrevokedError is the failure of a sign-in whose new credential could not be revoked. Unwrap
 // gives the cause of the failure alone, so that no part of the revocation passes for it.
@@ -46,9 +65,10 @@ func (e *UnrevokedError) Unwrap() error { return e.Cause }
 FinishLogin does everything that follows the token answer, for each way to sign in. It reads who
 signed in, asks accept, and publishes the credential and its record under the session lock.
 
-Every error revokes the new credential and leaves the stored sign-in as it was. From here until the
-record is saved, Ctrl-C, SIGTERM and a closed terminal stop the sign-in with ErrSignInInterrupted
-and do not end the process. accept and publish may be nil.
+Every error revokes the new credential and leaves the stored sign-in as it was. When the store
+refuses to take the previous credential back, the error says so. From here until the record is
+saved, Ctrl-C, SIGTERM and a closed terminal stop the sign-in with ErrSignInInterrupted and do not
+end the process. accept and publish may be nil.
 */
 func (s *Session) FinishLogin(ctx context.Context, tokens Tokens, key *Key, accept Accept, publish LoginPublisher) (Identity, error) {
 	issuedAt := s.now()
@@ -60,7 +80,12 @@ func (s *Session) FinishLogin(ctx context.Context, tokens Tokens, key *Key, acce
 		return id, nil
 	}
 	if errors.Is(err, context.Canceled) && ctx.Err() != nil {
-		err = ErrSignInInterrupted
+		var unrestored *unrestoredError
+		if errors.As(err, &unrestored) {
+			unrestored.cause = ErrSignInInterrupted
+		} else {
+			err = ErrSignInInterrupted
+		}
 	}
 	return Identity{}, s.discard(tokens, err)
 }

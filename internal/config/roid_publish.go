@@ -12,7 +12,7 @@ var ErrSignInChanged = errors.New("another command changed the sign-in while you
 // PublishRoidLogin writes the credential pair and its config record. The caller
 // holds the session lock before this method takes the config lock. The receiver is the config that
 // the command read before the approval: a sign-in that differs from it on disk is ErrSignInChanged.
-// ctx ends the wait for the config lock.
+// ctx ends the wait for the config lock, and an ended ctx saves no new record.
 func (c *Config) PublishRoidLogin(ctx context.Context, record RoidSignIn, previousGeneration, accountID string, writeCredentials func() error) error {
 	path, unlock, err := lockConfigContext(ctx)
 	if err != nil {
@@ -45,6 +45,10 @@ func (c *Config) PublishRoidLogin(ctx context.Context, record RoidSignIn, previo
 		}
 	}
 	if err := writeCredentials(); err != nil {
+		return err
+	}
+	// The save of the record commits the sign-in. A stopped sign-in does not get there.
+	if err := ctx.Err(); err != nil {
 		return err
 	}
 	current.ApplyRoidLogin(record.Issuer, record.PersonID, accountID, record.SignedInAt)

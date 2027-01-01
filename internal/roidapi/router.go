@@ -152,6 +152,10 @@ func (r *Router) SendForContext(ctx context.Context, req api.Request, headerFor 
 	}
 	res2, err2 := attempt(second, secondURL)
 	if err2 != nil {
+		// A stop by the caller is the answer. It says nothing about the second host.
+		if stop := ctx.Err(); stop != nil {
+			return nil, stop
+		}
 		return res, nil // the second host is unreachable: the first host's 404 is the answer we have
 	}
 	if res2.StatusCode == http.StatusNotFound {

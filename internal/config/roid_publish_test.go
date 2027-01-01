@@ -2,6 +2,7 @@ package config
 
 import (
 	"context"
+	"errors"
 	"testing"
 )
 
@@ -101,5 +102,30 @@ func TestRoidPublicationRefusesWhenTheRecordedSignInChanged(t *testing.T) {
 				t.Errorf("the refusal changed the saved sign-in: %+v", saved.Roid)
 			}
 		})
+	}
+}
+
+// The save of the record commits a sign-in, so a stop during the credential writes saves none.
+func TestRoidPublicationSavesNoRecordAfterAStop(t *testing.T) {
+	const issuer = "https://id.example.com"
+	saveTestDir(t)
+	loaded := &Config{AuthIssuer: issuer}
+	if err := loaded.Save(); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	err := loaded.PublishRoidLogin(ctx, RoidSignIn{Issuer: issuer, PersonID: "p_new", Generation: "generation-new"}, "", "acct-one", func() error {
+		cancel()
+		return nil
+	})
+
+	saved, loadErr := LoadLocal()
+	if loadErr != nil {
+		t.Fatal(loadErr)
+	}
+	if !errors.Is(err, context.Canceled) || saved.Roid != nil {
+		t.Fatalf("publication returned %v and saved %+v", err, saved.Roid)
 	}
 }

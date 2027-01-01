@@ -98,6 +98,11 @@ func newReplacement(t *testing.T) *replacement {
 	id := login(t, r.f, r.old)
 	r.cfg = &config.Config{AuthIssuer: r.f.srv.URL}
 	r.cfg.ApplyRoidLogin(r.cfg.AuthIssuer, id.PersonID, "acct1", "2026-01-01T00:00:00Z")
+	seed, err := r.store.Get(r.old.itemBaseFor(id.PersonID) + ".key")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.cfg.Roid.Generation = credentialGeneration(seed)
 	if err := r.cfg.Save(); err != nil {
 		t.Fatal(err)
 	}
@@ -150,6 +155,10 @@ func (r *replacement) requireOnlyTheNewCredentialRevoked(t *testing.T) {
 	}
 	reader := newTestSession(t, r.f, r.store)
 	reader.Person, reader.LockPath = r.old.Person, filepath.Join(t.TempDir(), "roid.lock")
+	// Without the cached access token the reader renews, which needs the refresh token and its key.
+	if err := r.store.Delete(reader.accessItem()); err != nil && !errors.Is(err, securestore.ErrNotFound) {
+		t.Fatal(err)
+	}
 	if _, err := reader.Identity(); err != nil {
 		t.Errorf("the sign-in of before does not work: %v", err)
 	}

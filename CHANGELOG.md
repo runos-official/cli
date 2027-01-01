@@ -17,6 +17,7 @@
 - The CLI now ends a new sign-in that it does not keep. Before, the sign-in stayed valid on the server when the CLI could not read who had signed in, or when the answer of the sign-in service was not complete.
 - `Ctrl-C`, `SIGTERM` or a closed terminal between your approval and the saved sign-in now ends the new sign-in. The command exits 1 and your earlier sign-in stays as it is. When the CLI cannot end the new sign-in, the error says so.
 - A sign-in no longer overwrites a sign-in that another command changed while it waited for your approval: another sign-in, or `runos logout`. The command changes nothing and says to run it again, and `--json` reports the reason `sign_in_changed`. So of two sign-ins that run at the same time on one computer, the second one to be approved is refused.
+- A sign-in that could not write the new credential to the credential store of your system now restores your earlier one also when the failed write changed the store. Before, your earlier sign-in could stop working. When the store refuses the restore, the error says so.
 
 ## v1.28.1
 
