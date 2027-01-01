@@ -25,6 +25,16 @@ type RoidSignIn struct {
 	SignedInAt string `json:"signed_in_at,omitempty"`
 	// Generation is empty in configs saved before credential publication recorded it.
 	Generation string `json:"generation,omitempty"`
+	// Name and Email are what a person knows the signed-in person by. Both are for display, can be
+	// empty, and are dropped by an older CLI that saves the config.
+	Name  string `json:"name,omitempty"`
+	Email string `json:"email,omitempty"`
+}
+
+// sameSignIn reports whether two records are of one sign-in. The names are no part of it.
+func sameSignIn(a, b RoidSignIn) bool {
+	a.Name, a.Email = b.Name, b.Email
+	return a == b
 }
 
 /*

@@ -30,6 +30,10 @@ The terminal shows an address and a code. Open the address, type the code on
 the page and approve. With --no-browser the CLI opens no browser, so you can
 open the address on any computer.
 
+When another person approves than the one who is signed in here, the CLI asks
+before it replaces the sign-in. With --json, or without a terminal, it refuses:
+run 'runos logout' first.
+
 For headless / CI use, pass --api-key to store a credential (a personal
 access token or an account API key) instead of the browser flow. Put the
 credential in RUNOS_API_KEY, from your secret store, and pass --api-key
@@ -123,6 +127,8 @@ func interactiveLoginReporting(cmd *cobra.Command, report signInReporter, chatty
 
 // interactiveLoginReportingWith is interactiveLoginReporting with options.
 func interactiveLoginReportingWith(cmd *cobra.Command, report signInReporter, chatty bool, autoOpenBrowser bool, opts signInOptions) error {
+	// A sign-in that fails is no mistake in the command line, so the flags are not listed after it.
+	cmd.SilenceUsage = true
 	cfg, err := config.Load()
 	if err != nil {
 		return fmt.Errorf("failed to load config: %w", err)

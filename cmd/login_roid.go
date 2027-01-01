@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"slices"
 	"sort"
 	"time"
 
@@ -49,11 +48,14 @@ the person who is signed in, so an approval by anybody else is refused and nothi
 account is for `runos account switch`: the account the sign-in must open. An approval by a person who
 is not a member of it is refused and nothing changes.
 
+signedIn gets who signed in, for a caller that reports it itself.
+
 accountChanged replaces the notice about the VPN, for a caller that reports it itself.
 */
 type signInOptions struct {
 	requireSamePerson bool
 	account           string
+	signedIn          func(id roidauth.Identity)
 	accountChanged    func(previousAccountID, accountID string)
 }
 
@@ -85,13 +87,7 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, found roidauth.D
 		return err
 	}
 	session.OnPending = report.Pending
-	// The checks of the person who approved. They run before any lock.
-	accept := func(_ context.Context, id roidauth.Identity) error {
-		if opts.account != "" && !slices.Contains(id.Accounts, opts.account) {
-			return &notAMemberError{account: opts.account, accounts: id.Accounts}
-		}
-		return checkRoidApprover(held, id.PersonID, opts.requireSamePerson)
-	}
+	accept := acceptSignIn(cmd, cfg, opts, wayCode)
 	var account string
 	id, err := session.LoginAndPublish(ctx, func(d roidauth.DeviceStart) error {
 		return showCodeRequest(cfg, report, d, found.BrowserSignIn, autoOpenBrowser)
@@ -99,7 +95,7 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, found roidauth.D
 		account = pickRoidAccount(cmp.Or(opts.account, previousAccountID), id.Accounts)
 		record := config.RoidSignIn{
 			Issuer: cfg.AuthIssuer, PersonID: id.PersonID, Generation: generation,
-			SignedInAt: time.Now().UTC().Format(time.RFC3339),
+			SignedInAt: time.Now().UTC().Format(time.RFC3339), Name: id.Name, Email: id.Email,
 		}
 		err := cfg.PublishRoidLogin(ctx, record, previousGeneration, account, writeCredentials)
 		if errors.Is(err, config.ErrSignInChanged) {
@@ -115,20 +111,24 @@ func roidLoginReporting(cmd *cobra.Command, cfg *config.Config, found roidauth.D
 	}
 	report.Authorized()
 	held.retire(ctx, cmd.ErrOrStderr())
+	if opts.signedIn != nil {
+		opts.signedIn(id)
+	}
 	if opts.accountChanged != nil {
 		opts.accountChanged(previousAccountID, cfg.AccountID)
 	} else {
 		reportVPNAccountChange(cmd, previousAccountID, cfg.AccountID)
 	}
 	if chatty {
-		fmt.Fprintf(os.Stdout, "\nSigned in as %s.\n", id.PersonID)
+		fmt.Fprintf(os.Stdout, "\nSigned in as %s.\n", personLabel(id.Name, id.Email, id.PersonID))
+		label := accountLabel(account, id.AccountLabels)
 		switch {
 		case account == "":
 			fmt.Println("You are not a member of any account yet.")
 		case len(id.Accounts) > 1:
-			fmt.Printf("Using account %s (%d accounts in total).\n", account, len(id.Accounts))
+			fmt.Printf("Using account %s (%d accounts in total).\n", label, len(id.Accounts))
 		default:
-			fmt.Printf("Using account %s.\n", account)
+			fmt.Printf("Using account %s.\n", label)
 		}
 		warmManifestCache(cfg)
 	}
@@ -167,7 +167,6 @@ func captureRecordedRoidSignIn(ctx context.Context, cfg *config.Config) (finishR
 
 // heldSignIn identifies the original sign-in while a replacement is being approved.
 type heldSignIn struct {
-	person string
 	finish finishRetirement
 }
 
@@ -180,7 +179,7 @@ func holdPreviousRoidSignIn(ctx context.Context, cmd *cobra.Command, cfg *config
 	if err != nil {
 		fmt.Fprintf(cmd.ErrOrStderr(), "Warning: could not read the previous sign-in: %v\n", err)
 	}
-	return &heldSignIn{person: cfg.Roid.PersonID, finish: finish}
+	return &heldSignIn{finish: finish}
 }
 
 // retire ends the captured sign-in after the replacement is saved.
@@ -191,14 +190,6 @@ func (h *heldSignIn) retire(ctx context.Context, warn io.Writer) {
 	if err := h.finish(ctx, nil); err != nil {
 		fmt.Fprintf(warn, "Warning: %v\n", err)
 	}
-}
-
-// checkRoidApprover enforces the VPN reauthentication check before credential publication.
-func checkRoidApprover(h *heldSignIn, newPerson string, require bool) error {
-	if require && h != nil && h.person != "" && h.person != newPerson {
-		return errDifferentApprover
-	}
-	return nil
 }
 
 // endRoidSignIn lets callers discard the sign-in record after local cleanup.

@@ -100,25 +100,22 @@ func runCLIStatus(cmd *cobra.Command, args []string) error {
 			status["signedInAt"] = cfg.SignedInAt
 		}
 	case authRoid:
-		roidToken, err = auth.ResolveToken(cfg)
-		if gate := gateOf(err); gate != nil {
-			return statusRefused(cmd, jsonOutput, gate)
+		state := readSignInState(cfg)
+		if state.gate != nil {
+			return statusRefused(cmd, jsonOutput, state.gate)
 		}
-		if err != nil {
-			applyAuthError(status, err)
+		if state.err != nil {
+			applyAuthError(status, state.err)
 			break
 		}
+		roidToken = state.token
 		status["authenticated"] = true
 		status["authMethod"] = string(method)
 		if cfg.Roid.SignedInAt != "" {
 			status["signedInAt"] = cfg.Roid.SignedInAt
 		}
-		probe, known, gate := probeSessionWithToken(cfg, roidToken)
-		if gate != nil {
-			return statusRefused(cmd, jsonOutput, gate)
-		}
-		applySessionProbe(status, probe, known)
-		profile = probe.profile
+		applySessionProbe(status, state.probe, state.known)
+		profile = state.probe.profile
 	case authNone:
 		if cfg.HadRetiredSignIn() {
 			status["authError"] = auth.SignInAgain

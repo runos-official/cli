@@ -81,6 +81,11 @@ type fakeConductor struct {
 	identityAsked chan struct{}
 	// logoutStatus, when non-zero, is what the end of a sign-in answers instead of 204.
 	logoutStatus int
+	// renewal and profile, when set, answer the renewal of the recorded sign-in and the profile
+	// read of the API server: the two reads that say if a sign-in is over.
+	renewal, profile http.HandlerFunc
+	// newMemberships, when set, are the accounts of the person whose token is that of newTokens.
+	newMemberships []string
 	// revoked holds the token of each request to end a sign-in.
 	revoked []string
 
@@ -123,6 +128,8 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 			c.handleEnrol(w, r, parts[0])
 		case len(parts) == 5 && parts[1] == "vpn" && parts[2] == "devices" && parts[4] == "session":
 			c.handleMint(w, parts[0], parts[3])
+		case len(parts) == 3 && parts[1] == "account" && parts[2] == "profile" && c.profile != nil:
+			c.profile(w, r)
 		default:
 			c.record("unexpected " + r.Method + " " + r.URL.Path)
 			w.WriteHeader(http.StatusNotFound)
@@ -134,6 +141,9 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 		c.record("user-accounts")
 		c.mu.Lock()
 		status, members, omitted := c.membershipStatus, c.memberships, c.membershipsOmitted
+		if c.newMemberships != nil && strings.HasSuffix(r.Header.Get("Authorization"), " at_new") {
+			members = c.newMemberships
+		}
 		if members == nil && omitted == "" {
 			members = []string{c.signInAccount}
 		}
@@ -211,7 +221,13 @@ func newFakeConductor(t *testing.T) *fakeConductor {
 		}
 		respondJSON(w, http.StatusOK, fmt.Sprintf(`{"person_id":%q}`, person))
 	})
-	mux.HandleFunc("/cli/token", func(w http.ResponseWriter, r *http.Request) { serveFakeIdentity(w, r) })
+	mux.HandleFunc("/cli/token", func(w http.ResponseWriter, r *http.Request) {
+		if c.renewal != nil {
+			c.renewal(w, r)
+			return
+		}
+		serveFakeIdentity(w, r)
+	})
 	mux.HandleFunc("/cli/logout", func(w http.ResponseWriter, r *http.Request) {
 		var in struct{ Token string }
 		_ = json.NewDecoder(r.Body).Decode(&in)

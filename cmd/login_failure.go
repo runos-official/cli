@@ -13,9 +13,6 @@ import (
 	"github.com/spf13/cobra"
 )
 
-// errDifferentApprover is the plain refusal for a sign-in check approved by someone else.
-var errDifferentApprover = errors.New("you approved as a different account holder than the one signed in here. Nothing was changed. Open the sign-in link in the browser that is signed in as the right person, then try again")
-
 // notAMemberError is the refusal of a sign-in that cannot open the account it was asked for.
 type notAMemberError struct {
 	account  string
@@ -43,6 +40,9 @@ func reportSignInFailure(cmd *cobra.Command, report signInReporter, err error) e
 	switch {
 	case errors.Is(err, errDifferentApprover):
 		report.Failed("different_person", err.Error())
+		return err
+	case errors.Is(err, errSignInDeclined):
+		report.Failed("cancelled", err.Error())
 		return err
 	case errors.As(err, &notAMember):
 		report.Failed("not_a_member", err.Error())
