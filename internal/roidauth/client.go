@@ -248,7 +248,9 @@ func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPend
 		if err != nil {
 			return Tokens{}, err
 		}
-		res, sendErr := c.api.SendContext(ctx, api.Request{Method: http.MethodPost, Path: "/device/token",
+		// The issuer may already have issued a credential. Keep the response
+		// under the HTTP client timeout so a cancelled sign-in can revoke it.
+		res, sendErr := c.api.SendContext(context.WithoutCancel(ctx), api.Request{Method: http.MethodPost, Path: "/device/token",
 			Form:   url.Values{"grant_type": {deviceGrantType}, "device_code": {d.DeviceCode}, "client_id": {ClientID}},
 			Header: hdr})
 		err = c.finish(res, sendErr, &t)
