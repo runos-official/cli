@@ -99,7 +99,9 @@ func TestNoFormattedValueHoldsASecret(t *testing.T) {
 		t.Fatalf("status %d", res.StatusCode)
 	}
 	answer := waitFor(t, l)
-	// fmt reads the server of a listener too, so no request may be on its way.
+	// fmt reads the server of a listener too, so no request may be on its way. Shutdown alone does not
+	// wait for each connection: the close of the listener can take one off the list while it still ends.
+	noGoroutine(t, "http.(*conn).serve")
 	if err := l.srv.Shutdown(context.Background()); err != nil {
 		t.Fatal(err)
 	}

@@ -122,7 +122,7 @@ func TestThePageLoadsAgainUntilTheOutcomeIsKnown(t *testing.T) {
 		t.Fatal("Finish did not return after the browser had the final page")
 	}
 	refused(t, l)
-	noGoroutine(t)
+	noGoroutine(t, "localsignin.(*Listener)")
 }
 
 // One request for the last page waits for the outcome, so a quick redemption needs no second load.

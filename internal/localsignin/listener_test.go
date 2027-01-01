@@ -286,18 +286,18 @@ func refused(t *testing.T, l *Listener) {
 	}
 }
 
-// noGoroutine waits until no goroutine of a listener is left.
-func noGoroutine(t *testing.T) {
+// noGoroutine waits until no goroutine is left that runs the code of one type.
+func noGoroutine(t *testing.T, of string) {
 	t.Helper()
 	deadline := time.Now().Add(10 * time.Second)
 	stacks := make([]byte, 1<<20)
 	for {
 		all := string(stacks[:runtime.Stack(stacks, true)])
-		if !strings.Contains(all, "localsignin.(*Listener)") {
+		if !strings.Contains(all, of) {
 			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("a goroutine of a listener is left:\n%s", all)
+			t.Fatalf("a goroutine of %s is left:\n%s", of, all)
 		}
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -352,7 +352,7 @@ func TestTheListenerIsClosedAtTheEnd(t *testing.T) {
 			l.Close()
 			l.Close()
 			l.Finish(Failed)
-			noGoroutine(t)
+			noGoroutine(t, "localsignin.(*Listener)")
 		})
 	}
 }
