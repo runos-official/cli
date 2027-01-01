@@ -141,11 +141,18 @@ func (s *Session) SignedInPerson() string {
 // Bearer returns an access token to send. It reuses a fresh protected token
 // or renews it under the session lock shared by CLI processes.
 func (s *Session) Bearer() (string, error) {
-	access, _, err := s.bearerWithKey()
+	return s.BearerContext(context.Background())
+}
+
+// BearerContext is Bearer that ends with ctx: in the wait for the session lock, and before a renewal
+// is sent. A renewal that was sent runs to its end, because its answer holds the only copy of the
+// next refresh token. So a caller that must not wait for it calls this beside its own work.
+func (s *Session) BearerContext(ctx context.Context) (string, error) {
+	access, _, err := s.bearerWithKey(ctx)
 	return access, err
 }
 
-func (s *Session) bearerWithKey() (access string, key *Key, err error) {
+func (s *Session) bearerWithKey(ctx context.Context) (access string, key *Key, err error) {
 	requestedAt := s.now()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -157,7 +164,7 @@ func (s *Session) bearerWithKey() (access string, key *Key, err error) {
 	if s.Person == "" || s.Store == nil {
 		return "", nil, ErrNotSignedIn
 	}
-	unlock, err := filelock.Lock(s.LockPath)
+	unlock, err := filelock.LockContext(ctx, s.LockPath)
 	if err != nil {
 		return "", nil, err
 	}
@@ -195,15 +202,22 @@ func (s *Session) bearerWithKey() (access string, key *Key, err error) {
 			return record.Token, key, nil
 		}
 	}
-	access, err = s.renewAccess(string(rt), key)
+	if err := ctx.Err(); err != nil {
+		return "", nil, err
+	}
+	access, err = s.renewAccess(ctx, string(rt), key)
 	return access, key, err
 }
 
-func (s *Session) renewAccess(rt string, key *Key) (string, error) {
+func (s *Session) renewAccess(ctx context.Context, rt string, key *Key) (string, error) {
 	if err := s.checkCredentialWrite(map[string]int{s.refreshItem(): max(len(rt), representativeRefreshBytes)}); err != nil {
 		return "", err
 	}
 	started := s.now()
+	// CheckWrite can block. Once sent, the renewal must finish to save the rotated token.
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
 	tokens, err := s.Client.Refresh(rt, key)
 	if err != nil {
 		var oe *Error
@@ -262,7 +276,7 @@ func (s *Session) checkCredentialWrite(itemSizes map[string]int) error {
 
 // Identity reads who this session signs in as.
 func (s *Session) Identity() (Identity, error) {
-	access, key, err := s.bearerWithKey()
+	access, key, err := s.bearerWithKey(context.Background())
 	if err != nil {
 		return Identity{}, err
 	}

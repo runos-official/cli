@@ -300,7 +300,7 @@ func runVPNUpSteps(cmd *cobra.Command, args []string) error {
 		*/
 		accountBefore := cfg.GetAccountID()
 		if cfg, token, err = signInAndReload(cmd); err != nil {
-			upTrace.Fail("sign-in", err)
+			upTrace.Fail("sign-in", traced(err))
 			return err
 		}
 		upTrace.OK("sign-in", "signed in to account "+cfg.GetAccountID())

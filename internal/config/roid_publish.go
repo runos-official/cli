@@ -53,6 +53,7 @@ func (c *Config) PublishRoidLogin(ctx context.Context, record RoidSignIn, previo
 	}
 	current.ApplyRoidLogin(record.Issuer, record.PersonID, accountID, record.SignedInAt)
 	current.Roid.Generation = record.Generation
+	current.Roid.Name, current.Roid.Email = record.Name, record.Email
 	if err := current.saveLocked(path); err != nil {
 		return err
 	}
@@ -75,5 +76,5 @@ func (c *Config) signInUnchanged(current *Config) bool {
 	if read.Generation == "" {
 		now.Generation = ""
 	}
-	return read == now
+	return sameSignIn(read, now)
 }

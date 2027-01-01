@@ -81,6 +81,7 @@ type Tokens struct {
 	RefreshToken string `json:"refresh_token"`
 	ExpiresIn    int    `json:"expires_in"`
 	CredentialID string `json:"credential_id"`
+	Person       Person `json:"person"`
 }
 
 // Identity is who the session signs in as.
@@ -89,6 +90,12 @@ type Identity struct {
 	Method    string   `json:"method"`
 	Assurance int      `json:"assurance"`
 	Accounts  []string `json:"accounts"`
+
+	// Name and Email are of the token answer, and AccountLabels names the accounts by their id. Each
+	// is for display and can be empty.
+	Name          string            `json:"-"`
+	Email         string            `json:"-"`
+	AccountLabels map[string]string `json:"-"`
 }
 
 // Client calls roid's CLI endpoints through internal/api.
@@ -326,16 +333,26 @@ func (c *Client) identity(ctx context.Context, access string, key *Key) (Identit
 	if err := get("/v1/me", &id); err != nil {
 		return Identity{}, err
 	}
-	// conductor's GET /user/accounts lists objects (aid, name, role); the session keeps the ids.
+	// conductor's GET /user/accounts lists objects (aid, name, role); the session keeps the ids, and
+	// the labels for display.
 	var accts struct {
 		Accounts []json.RawMessage `json:"accounts"`
 	}
 	if err := get("/user/accounts", &accts); err != nil {
 		return Identity{}, err
 	}
+	id.AccountLabels = map[string]string{}
 	for _, raw := range accts.Accounts {
-		if aid := accountID(raw); aid != "" {
-			id.Accounts = append(id.Accounts, aid)
+		aid := accountID(raw)
+		if aid == "" {
+			continue
+		}
+		id.Accounts = append(id.Accounts, aid)
+		// A bare id has no label, and a field of another type does not take the others with it.
+		var row api.UserAccount
+		_ = json.Unmarshal(raw, &row)
+		if label := row.Label(); label != "" {
+			id.AccountLabels[aid] = label
 		}
 	}
 	return id, nil

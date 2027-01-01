@@ -102,6 +102,7 @@ func (s *Session) keep(ctx context.Context, tokens Tokens, key *Key, issuedAt ti
 	if !personIDShape.MatchString(id.PersonID) {
 		return Identity{}, errors.New("the identity service returned an unexpected person id")
 	}
+	id.Name, id.Email = tokens.Person.Name, tokens.Person.Email
 	if accept != nil {
 		if err := accept(ctx, id); err != nil {
 			return Identity{}, err

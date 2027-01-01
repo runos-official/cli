@@ -72,6 +72,12 @@ func TestRoidPublicationRefusesWhenTheRecordedSignInChanged(t *testing.T) {
 			return c
 		}()},
 		{name: "an old record that got its generation", loaded: signedIn("p_first", "2026-01-01T00:00:00Z", ""), disk: first()},
+		// An older CLI drops the name and the address when it saves, and changes no sign-in.
+		{name: "a record whose names an older CLI dropped", loaded: func() *Config {
+			c := first()
+			c.Roid.Name, c.Roid.Email = "Alice Example", "alice@example.com"
+			return c
+		}(), disk: first()},
 		{name: "nothing changed while signed out", loaded: signedOut(), disk: signedOut()},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -127,5 +133,28 @@ func TestRoidPublicationSavesNoRecordAfterAStop(t *testing.T) {
 	}
 	if !errors.Is(err, context.Canceled) || saved.Roid != nil {
 		t.Fatalf("publication returned %v and saved %+v", err, saved.Roid)
+	}
+}
+
+// The record holds the name and the address of the person who signed in.
+func TestRoidPublicationRecordsTheNames(t *testing.T) {
+	const issuer = "https://id.example.com"
+	saveTestDir(t)
+	loaded := &Config{AuthIssuer: issuer}
+	if err := loaded.Save(); err != nil {
+		t.Fatal(err)
+	}
+	record := RoidSignIn{Issuer: issuer, PersonID: "p_new", Generation: "generation-new", Name: "Bob Example", Email: "bob@example.com"}
+
+	if err := loaded.PublishRoidLogin(context.Background(), record, "", "acct-one", func() error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+
+	saved, err := LoadLocal()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if saved.Roid == nil || saved.Roid.Name != "Bob Example" || saved.Roid.Email != "bob@example.com" {
+		t.Errorf("record %+v, want the name and the address", saved.Roid)
 	}
 }

@@ -83,7 +83,7 @@ func (c *Config) MatchesRoidSignIn(other *Config) bool {
 	if c.Roid == nil || other.Roid == nil {
 		return c.Roid == other.Roid
 	}
-	return *c.Roid == *other.Roid && c.SignedInAt == other.SignedInAt
+	return sameSignIn(*c.Roid, *other.Roid) && c.SignedInAt == other.SignedInAt
 }
 
 func lockConfig() (path string, unlock func(), err error) {
