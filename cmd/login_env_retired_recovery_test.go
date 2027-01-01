@@ -151,7 +151,7 @@ func testRetiredRevocationRecovery(t *testing.T, holdReply bool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	err = current.PublishRoidLogin(record, "", "acct-example", func() error {
+	err = current.PublishRoidLogin(context.Background(), record, "", "acct-example", func() error {
 		if err := session.Store.Set(base+".key", key.Seed()); err != nil {
 			return err
 		}

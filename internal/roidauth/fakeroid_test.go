@@ -49,7 +49,9 @@ type fakeRoid struct {
 	// 404 for the rapi routes, and the issuer host serves every route.
 	conductorGateway         bool
 	allowBothIdentityOrigins bool
-	hits                     []fakeHit // every request, in order
+	// intercept, when set, answers a request in place of the service and reports that it did.
+	intercept func(http.ResponseWriter, *http.Request) bool
+	hits      []fakeHit // every request, in order
 }
 
 // fakeHit is one request: the origin that received it and the origin the proof on it names.
@@ -92,7 +94,12 @@ func newFakeRoid(t *testing.T) *fakeRoid {
 func (f *fakeRoid) recordHits(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		rec := &statusRecorder{ResponseWriter: w, status: 200}
-		next.ServeHTTP(rec, r)
+		f.mu.Lock()
+		intercept := f.intercept
+		f.mu.Unlock()
+		if intercept == nil || !intercept(rec, r) {
+			next.ServeHTTP(rec, r)
+		}
 		h := fakeHit{Origin: f.origin(r), Method: r.Method, Path: r.URL.Path, Status: rec.status}
 		if raw, err := base64.RawURLEncoding.DecodeString(r.Header.Get(ProofHeader)); err == nil {
 			var p struct{ Target, ID, Subject string }

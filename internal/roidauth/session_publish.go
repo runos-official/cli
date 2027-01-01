@@ -1,6 +1,7 @@
 package roidauth
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -10,13 +11,13 @@ import (
 )
 
 // LoginPublisher publishes the sign-in record under the session lock. It calls
-// writeCredentials once before saving the new record.
-type LoginPublisher func(id Identity, previousGeneration, generation string, writeCredentials func() error) error
+// writeCredentials once before saving the new record. A wait of its own ends with ctx.
+type LoginPublisher func(ctx context.Context, id Identity, previousGeneration, generation string, writeCredentials func() error) error
 
-func (s *Session) publishLogin(id Identity, tokens Tokens, key *Key, issuedAt time.Time, publish LoginPublisher) error {
+func (s *Session) publishLogin(ctx context.Context, id Identity, tokens Tokens, key *Key, issuedAt time.Time, publish LoginPublisher) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	unlock, err := filelock.Lock(s.LockPath)
+	unlock, err := filelock.LockContext(ctx, s.LockPath)
 	if err != nil {
 		return err
 	}
@@ -35,6 +36,10 @@ func (s *Session) publishLogin(id Identity, tokens Tokens, key *Key, issuedAt ti
 	var refreshWritten, keyWritten bool
 	seed := key.Seed()
 	write := func() error {
+		// The last moment at which a stop of the sign-in leaves the old one as it was.
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		// Change the generation before replacing the token. An interrupted
 		// write must not make the old record select a new token.
 		if err := s.Store.Set(keyItem, seed); err != nil {
@@ -50,7 +55,7 @@ func (s *Session) publishLogin(id Identity, tokens Tokens, key *Key, issuedAt ti
 	if publish == nil {
 		err = write()
 	} else {
-		err = publish(id, credentialGeneration(previousKey), credentialGeneration(seed), write)
+		err = publish(ctx, id, credentialGeneration(previousKey), credentialGeneration(seed), write)
 	}
 	if err != nil {
 		if refreshWritten {

@@ -1,6 +1,7 @@
 package roidapi
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"strings"
@@ -91,9 +92,14 @@ func (r *Router) Send(req api.Request) (*api.Result, error) {
 // SendFor is Send for a request with headers that name the host (see HeaderFor). headerFor runs once per
 // host the request is sent to, and its headers are added to req.Header for that attempt only.
 func (r *Router) SendFor(req api.Request, headerFor HeaderFor) (*api.Result, error) {
+	return r.SendForContext(context.Background(), req, headerFor)
+}
+
+// SendForContext is SendFor with the caller's cancellation and deadline.
+func (r *Router) SendForContext(ctx context.Context, req api.Request, headerFor HeaderFor) (*api.Result, error) {
 	attempt := func(c *api.Client, origin string) (*api.Result, error) {
 		if headerFor == nil {
-			return c.Send(req)
+			return c.SendContext(ctx, req)
 		}
 		h, err := headerFor(origin)
 		if err != nil {
@@ -107,7 +113,7 @@ func (r *Router) SendFor(req api.Request, headerFor HeaderFor) (*api.Result, err
 		for k, vs := range h {
 			own.Header[k] = append([]string(nil), vs...)
 		}
-		return c.Send(own)
+		return c.SendContext(ctx, own)
 	}
 	if r.single() {
 		return attempt(r.gw, r.gateway)

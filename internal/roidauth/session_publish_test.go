@@ -47,7 +47,7 @@ func TestLoginPublishesCredentialsWithTheRecordedGeneration(t *testing.T) {
 			replacement := newTestSession(t, issuer, store)
 			replacement.LockPath = old.LockPath
 			var newGeneration string
-			_, err = replacement.LoginAndPublish(context.Background(), nil, func(id Identity, previous, next string, write func() error) error {
+			_, err = replacement.LoginAndPublish(context.Background(), nil, nil, func(_ context.Context, id Identity, previous, next string, write func() error) error {
 				if test.reject {
 					return fail
 				}
@@ -56,7 +56,7 @@ func TestLoginPublishesCredentialsWithTheRecordedGeneration(t *testing.T) {
 					t.Error("replacement did not identify both generations")
 				}
 				record := config.RoidSignIn{Issuer: cfg.AuthIssuer, PersonID: id.PersonID, Generation: next}
-				return cfg.PublishRoidLogin(record, previous, "acct1", func() error {
+				return cfg.PublishRoidLogin(context.Background(), record, previous, "acct1", func() error {
 					saved, err := config.LoadLocal()
 					if err != nil {
 						return err
@@ -126,7 +126,7 @@ func TestLoginKeepsTheSessionLockUntilTheRecordIsSaved(t *testing.T) {
 	defer finish()
 	loginDone := make(chan error, 1)
 	go func() {
-		_, err := replacement.LoginAndPublish(context.Background(), nil, func(_ Identity, previous, _ string, write func() error) error {
+		_, err := replacement.LoginAndPublish(context.Background(), nil, nil, func(_ context.Context, _ Identity, previous, _ string, write func() error) error {
 			if err := write(); err != nil {
 				return err
 			}

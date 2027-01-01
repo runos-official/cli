@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -34,58 +35,11 @@ func TestReplacementLoginPreservesNewestSignInAcrossProcesses(t *testing.T) {
 			t.Setenv(auth.PassphraseEnvVar, "synthetic replacement test passphrase")
 			const originalPerson, otherPerson = "p_original", "p_other"
 			const originalToken, newestToken = "original synthetic token", "newest synthetic token"
-			var mu sync.Mutex
-			var revoked []string
-			nextDevice := 0
-			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-				mu.Lock()
-				defer mu.Unlock()
-				switch r.URL.Path {
-				case "/device/authorize":
-					nextDevice++
-					code := fmt.Sprint(nextDevice)
-					respondJSON(w, http.StatusOK, fmt.Sprintf(`{"device_code":%q,"user_code":%q,"expires_in":600,"interval":5}`, code, code))
-				case "/device/token":
-					if err := r.ParseForm(); err != nil {
-						http.Error(w, "bad device poll", http.StatusBadRequest)
-						return
-					}
-					code := r.Form.Get("device_code")
-					refresh := newestToken
-					if code == "1" {
-						refresh = "first synthetic token"
-					}
-					respondJSON(w, http.StatusOK, fmt.Sprintf(`{"access_token":%q,"refresh_token":%q,"expires_in":600}`, code, refresh))
-				case "/v1/me":
-					person := originalPerson
-					if !differentIssuer && r.Header.Get("Authorization") == "Bearer 1" {
-						person = otherPerson
-					}
-					respondJSON(w, http.StatusOK, fmt.Sprintf(`{"person_id":%q}`, person))
-				case "/user/accounts":
-					respondJSON(w, http.StatusOK, `{"accounts":[{"aid":"acct-example"}]}`)
-				case "/cli/logout":
-					var in struct{ Token string }
-					if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
-						http.Error(w, "bad logout", http.StatusBadRequest)
-						return
-					}
-					revoked = append(revoked, in.Token)
-					w.WriteHeader(http.StatusNoContent)
-				case "/cli/token":
-					var in struct {
-						Refresh string `json:"refresh_token"`
-					}
-					if json.NewDecoder(r.Body).Decode(&in) != nil || in.Refresh != newestToken ||
-						slices.Contains(revoked, newestToken) || r.Header.Get(roidauth.ProofHeader) == "" {
-						http.Error(w, "replacement refresh refused", http.StatusBadRequest)
-						return
-					}
-					respondJSON(w, http.StatusOK, `{"access_token":"synthetic fresh access","refresh_token":"synthetic successor","expires_in":600}`)
-				default:
-					http.NotFound(w, r)
-				}
-			})
+			fake := &replacementIssuer{firstPerson: originalPerson, person: originalPerson, newest: newestToken}
+			if !differentIssuer {
+				fake.firstPerson = otherPerson
+			}
+			handler := http.HandlerFunc(fake.serve)
 			oldIssuer := httptest.NewServer(handler)
 			t.Cleanup(oldIssuer.Close)
 			firstIssuer := oldIssuer
@@ -105,8 +59,6 @@ func TestReplacementLoginPreservesNewestSignInAcrossProcesses(t *testing.T) {
 			defer cancel()
 			first := startRoidLoginProcess(t, ctx, firstIssuer.URL, true)
 			first.expect(t, "approval")
-			second := startRoidLoginProcess(t, ctx, oldIssuer.URL, false)
-			second.expect(t, "approval")
 
 			const savedCluster = "savedcluster"
 			if err := runConfigSet(&cobra.Command{}, []string{"cid", savedCluster}); err != nil {
@@ -123,6 +75,10 @@ func TestReplacementLoginPreservesNewestSignInAcrossProcesses(t *testing.T) {
 			}); err != nil {
 				t.Fatal(err)
 			}
+			// The second sign-in starts from the record of the first one, and ends before the first
+			// one ends the sign-in that it replaced.
+			second := startRoidLoginProcess(t, ctx, oldIssuer.URL, false)
+			second.expect(t, "approval")
 			second.advance(t)
 			second.expect(t, "done")
 			second.wait(t)
@@ -141,11 +97,9 @@ func TestReplacementLoginPreservesNewestSignInAcrossProcesses(t *testing.T) {
 			if saved.DefaultClusterID != savedCluster {
 				t.Error("the completed sign-ins lost the saved default cluster")
 			}
-			mu.Lock()
-			onlyOriginal := len(revoked) > 0 && !slices.ContainsFunc(revoked, func(token string) bool { return token != originalToken })
-			mu.Unlock()
-			if !onlyOriginal {
-				t.Error("the issuer must receive revocation only for the original family")
+			// The second sign-in ended the first one, and the first one ended the original one.
+			if got := fake.revocations(); !slices.Contains(got, originalToken) || slices.Contains(got, newestToken) {
+				t.Errorf("revoked %v, want the original family and never the newest one", got)
 			}
 			reader, err := auth.RoidSession(saved)
 			if err != nil {
@@ -153,6 +107,152 @@ func TestReplacementLoginPreservesNewestSignInAcrossProcesses(t *testing.T) {
 			}
 			if access, err := reader.Bearer(); err != nil || access != "synthetic fresh access" {
 				t.Fatalf("the newest sign-in did not refresh: %v", err)
+			}
+		})
+	}
+}
+
+// replacementIssuer is the identity service of the process tests. The sign-in with the first device
+// code gets the person firstPerson and the refresh token "first synthetic token"; a later one gets
+// person and newest.
+type replacementIssuer struct {
+	firstPerson, person, newest string
+
+	mu      sync.Mutex
+	devices int
+	revoked []string
+}
+
+func (f *replacementIssuer) revocations() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return slices.Clone(f.revoked)
+}
+
+func (f *replacementIssuer) serve(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	switch r.URL.Path {
+	case "/device/authorize":
+		f.devices++
+		code := fmt.Sprint(f.devices)
+		respondJSON(w, http.StatusOK, fmt.Sprintf(`{"device_code":%q,"user_code":%q,"expires_in":600,"interval":5}`, code, code))
+	case "/device/token":
+		if err := r.ParseForm(); err != nil {
+			http.Error(w, "bad device poll", http.StatusBadRequest)
+			return
+		}
+		code := r.Form.Get("device_code")
+		refresh := f.newest
+		if code == "1" {
+			refresh = "first synthetic token"
+		}
+		respondJSON(w, http.StatusOK, fmt.Sprintf(`{"access_token":%q,"refresh_token":%q,"expires_in":600}`, code, refresh))
+	case "/v1/me":
+		person := f.person
+		if r.Header.Get("Authorization") == "Bearer 1" {
+			person = f.firstPerson
+		}
+		respondJSON(w, http.StatusOK, fmt.Sprintf(`{"person_id":%q}`, person))
+	case "/user/accounts":
+		respondJSON(w, http.StatusOK, `{"accounts":[{"aid":"acct-example"}]}`)
+	case "/cli/logout":
+		var in struct{ Token string }
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			http.Error(w, "bad logout", http.StatusBadRequest)
+			return
+		}
+		f.revoked = append(f.revoked, in.Token)
+		w.WriteHeader(http.StatusNoContent)
+	case "/cli/token":
+		var in struct {
+			Refresh string `json:"refresh_token"`
+		}
+		if json.NewDecoder(r.Body).Decode(&in) != nil || in.Refresh != f.newest ||
+			slices.Contains(f.revoked, f.newest) || r.Header.Get(roidauth.ProofHeader) == "" {
+			http.Error(w, "replacement refresh refused", http.StatusBadRequest)
+			return
+		}
+		respondJSON(w, http.StatusOK, `{"access_token":"synthetic fresh access","refresh_token":"synthetic successor","expires_in":600}`)
+	default:
+		http.NotFound(w, r)
+	}
+}
+
+// While one sign-in waits for its approval, another command changes the sign-in. The one that
+// waited is refused, its credential is ended, and what the other command did stays.
+func TestASignInThatChangedDuringTheWaitIsNotOverwritten(t *testing.T) {
+	const originalPerson, originalToken = "p_original", "original synthetic token"
+	for _, test := range []struct {
+		name, person string
+		logout       bool
+	}{
+		{name: "another person", person: "p_other"},
+		{name: "the same person", person: originalPerson},
+		{name: "a logout", logout: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			isolateConfigEnv(t)
+			t.Setenv("RUNOS_CONFIG_DIR", t.TempDir())
+			t.Setenv(auth.PassphraseEnvVar, "synthetic replacement test passphrase")
+			fake := &replacementIssuer{firstPerson: originalPerson, person: test.person, newest: "newest synthetic token"}
+			issuer := httptest.NewServer(http.HandlerFunc(fake.serve))
+			t.Cleanup(issuer.Close)
+			cfg := &config.Config{AuthIssuer: issuer.URL, ConductorURL: issuer.URL}
+			cfg.ApplyRoidLogin(issuer.URL, originalPerson, "acct-example", "2026-01-01T00:00:00Z")
+			storeRoidTestPair(t, issuer.URL, originalPerson, originalToken)
+			if err := cfg.Save(); err != nil {
+				t.Fatal(err)
+			}
+
+			ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+			defer cancel()
+			waiting := startRoidLoginProcess(t, ctx, issuer.URL, false)
+			waiting.expect(t, "approval")
+			if test.logout {
+				daemon := newFakeDaemon(t)
+				command := &cobra.Command{}
+				command.Flags().String("socket", daemon.path, "")
+				if err := runLogout(command, nil); err != nil {
+					t.Fatal(err)
+				}
+			} else {
+				other := startRoidLoginProcess(t, ctx, issuer.URL, false)
+				other.expect(t, "approval")
+				other.advance(t)
+				other.expect(t, "done")
+				other.wait(t)
+			}
+			changed, err := config.LoadLocal()
+			if err != nil {
+				t.Fatal(err)
+			}
+
+			waiting.advance(t)
+			waiting.expect(t, "failed sign_in_changed")
+			waiting.expect(t, "refused")
+			waiting.wait(t)
+
+			saved, err := config.LoadLocal()
+			if err != nil || !changed.MatchesRoidSignIn(saved) {
+				t.Fatalf("the sign-in that waited changed the saved record: %v", err)
+			}
+			// The first device code is the one of the sign-in that waited.
+			if got := fake.revocations(); !slices.Contains(got, "first synthetic token") || slices.Contains(got, fake.newest) {
+				t.Errorf("revoked %v, want the sign-in that waited and not the newest one", got)
+			}
+			if test.logout {
+				if saved.Roid != nil {
+					t.Errorf("the refused sign-in undid the logout: %+v", saved.Roid)
+				}
+				return
+			}
+			reader, err := auth.RoidSession(saved)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if access, err := reader.Bearer(); err != nil || access == "" {
+				t.Fatalf("the sign-in of the other command does not work: %v", err)
 			}
 		})
 	}
@@ -232,6 +332,8 @@ func (r processLoginReporter) DeviceCode(_, _ string) {
 	r.input.Scan()
 }
 
+func (r processLoginReporter) Failed(reason, _ string) { fmt.Println("failed", reason) }
+
 func (r processLoginReporter) Authorized() {
 	if r.pause {
 		fmt.Println("saved")
@@ -260,8 +362,12 @@ func TestRoidLoginProcess(t *testing.T) {
 	session.Client.Sleep = func(time.Duration) {}
 	cmd := &cobra.Command{}
 	report := processLoginReporter{textSignIn{out: io.Discard}, bufio.NewScanner(os.Stdin), os.Args[4] == "true"}
-	if err := roidLoginReporting(cmd, cfg, roidauth.Discovery{}, report, false, false, signInOptions{}); err != nil {
+	switch err := roidLoginReporting(cmd, cfg, roidauth.Discovery{}, report, false, false, signInOptions{}); {
+	case errors.Is(err, config.ErrSignInChanged):
+		fmt.Println("refused")
+	case err != nil:
 		t.Fatal(err)
+	default:
+		fmt.Println("done")
 	}
-	fmt.Println("done")
 }
