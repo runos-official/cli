@@ -14,17 +14,18 @@ import (
 func TestDesktopContractSignInEventStreamMatchesTheDesktopContract(t *testing.T) {
 	var out strings.Builder
 	stream := &jsonSignIn{out: &out}
+	stream.BrowserSignIn("https://console.example.test/device#request=abcdefghijklmnop")
 	stream.DeviceCode("ABC-123", "https://console.example.test/device")
-	stream.BrowserOpened(false, "")
-	stream.BrowserOpened(true, "")
+	stream.BrowserOpened(false, wayCode)
+	stream.BrowserOpened(true, wayLocal)
 	stream.Pending()
 	stream.Notice("account_changed", "You signed in to a different account.")
 	stream.Authorized()
 	stream.Failed("not_signed_in", "you are not signed in. Run 'runos login' first, then 'runos vpn up'")
 
 	lines := strings.Split(strings.TrimSuffix(out.String(), "\n"), "\n")
-	if len(lines) != 7 {
-		t.Fatalf("want 7 lines, one per event, got %d:\n%s", len(lines), out.String())
+	if len(lines) != 8 {
+		t.Fatalf("want 8 lines, one per event, got %d:\n%s", len(lines), out.String())
 	}
 	for _, line := range lines {
 		desktopcontract.Check(t, line, []byte(line), desktopcontract.SignInEvent)

@@ -105,6 +105,16 @@ func (s *Session) Login(ctx context.Context, show func(DeviceStart) error) (Iden
 // tokens are ever requested for a device code the person was never shown. The code then expires
 // unused at the issuer.
 func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart) error, accept Accept, publish LoginPublisher) (Identity, error) {
+	return s.SignIn(ctx, func(ctx context.Context, key *Key) (Tokens, error) {
+		return s.ObtainByCode(ctx, key, nil, show)
+	}, accept, publish)
+}
+
+// SignIn checks the store and supplies a fresh key to obtain. Even a failed exchange can return
+// tokens. Keep signal handling active until the CLI has saved or revoked the credential.
+func (s *Session) SignIn(ctx context.Context, obtain func(context.Context, *Key) (Tokens, error), accept Accept, publish LoginPublisher) (Identity, error) {
+	ctx, release := cancelOnSignal(ctx)
+	defer release()
 	if s.Store == nil {
 		return Identity{}, &securestore.NoSecureStoreError{Reason: "no secure store"}
 	}
@@ -115,20 +125,37 @@ func (s *Session) LoginAndPublish(ctx context.Context, show func(DeviceStart) er
 	if err != nil {
 		return Identity{}, err
 	}
-	start, err := s.Client.StartDevice(key)
-	if err != nil {
-		return Identity{}, fmt.Errorf("could not start the sign-in: %w", err)
+	if ctx.Err() != nil {
+		return Identity{}, ErrSignInInterrupted
 	}
-	if show != nil {
-		if err := show(start); err != nil {
-			return Identity{}, err
+	tokens, err := obtain(ctx, key)
+	if err != nil {
+		if errors.Is(err, context.Canceled) && ctx.Err() != nil {
+			err = ErrSignInInterrupted
 		}
-	}
-	tokens, err := s.Client.PollDevice(ctx, start, key, s.OnPending)
-	if err != nil {
 		return Identity{}, s.discard(tokens, err)
 	}
-	return s.FinishLogin(ctx, tokens, key, accept, publish)
+	return s.finishLogin(ctx, tokens, key, accept, publish)
+}
+
+// ObtainByCode polls an existing request or starts one when start is nil.
+func (s *Session) ObtainByCode(ctx context.Context, key *Key, start *DeviceStart, show func(DeviceStart) error) (Tokens, error) {
+	if start == nil {
+		d, err := s.Client.StartDevice(key)
+		if err != nil {
+			return Tokens{}, fmt.Errorf("could not start the sign-in: %w", err)
+		}
+		start = &d
+	}
+	if err := ctx.Err(); err != nil {
+		return Tokens{}, err
+	}
+	if show != nil {
+		if err := show(*start); err != nil {
+			return Tokens{}, err
+		}
+	}
+	return s.Client.PollDevice(ctx, *start, key, s.OnPending)
 }
 
 // SignedInPerson is the person this session signs in as, empty after Logout or before a sign-in.

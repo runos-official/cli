@@ -57,9 +57,9 @@ func CheckIssuer(issuer string, timeout time.Duration) (Discovery, error) {
 		return Discovery{}, fmt.Errorf("%s answered HTTP %d for its discovery document", iss, res.StatusCode)
 	}
 	var doc struct {
-		Issuer         string   `json:"issuer"`
-		DeviceEndpoint string   `json:"device_authorization_endpoint"`
-		SignInWays     []string `json:"runos_cli_sign_in"`
+		Issuer         string    `json:"issuer"`
+		DeviceEndpoint string    `json:"device_authorization_endpoint"`
+		SignInWays     []*string `json:"runos_cli_sign_in"`
 	}
 	if err := res.Decode(&doc); err != nil {
 		return Discovery{}, fmt.Errorf("%s did not answer a discovery document: %w", iss, err)
@@ -70,7 +70,14 @@ func CheckIssuer(issuer string, timeout time.Duration) (Discovery, error) {
 	if doc.DeviceEndpoint != iss+"/device/authorize" {
 		return Discovery{}, fmt.Errorf("the discovery document at %s does not offer the device sign-in endpoint (got %q)", iss, doc.DeviceEndpoint)
 	}
+	var ways []string
+	for _, way := range doc.SignInWays {
+		if way == nil {
+			return Discovery{}, fmt.Errorf("the discovery document at %s has a null sign-in way", iss)
+		}
+		ways = append(ways, *way)
+	}
 	return Discovery{
-		BrowserSignIn: slices.Contains(doc.SignInWays, "local") && slices.Contains(doc.SignInWays, "code"),
+		BrowserSignIn: slices.Contains(ways, "local") && slices.Contains(ways, "code"),
 	}, nil
 }

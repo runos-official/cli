@@ -71,10 +71,13 @@ saved, Ctrl-C, SIGTERM and a closed terminal stop the sign-in with ErrSignInInte
 end the process. accept and publish may be nil.
 */
 func (s *Session) FinishLogin(ctx context.Context, tokens Tokens, key *Key, accept Accept, publish LoginPublisher) (Identity, error) {
-	issuedAt := s.now()
 	ctx, release := cancelOnSignal(ctx)
-	// The signals stay caught until the revocation is over.
 	defer release()
+	return s.finishLogin(ctx, tokens, key, accept, publish)
+}
+
+func (s *Session) finishLogin(ctx context.Context, tokens Tokens, key *Key, accept Accept, publish LoginPublisher) (Identity, error) {
+	issuedAt := s.now()
 	id, err := s.keep(ctx, tokens, key, issuedAt, accept, publish)
 	if err == nil {
 		return id, nil
@@ -92,6 +95,9 @@ func (s *Session) FinishLogin(ctx context.Context, tokens Tokens, key *Key, acce
 
 // keep is FinishLogin without the revocation.
 func (s *Session) keep(ctx context.Context, tokens Tokens, key *Key, issuedAt time.Time, accept Accept, publish LoginPublisher) (Identity, error) {
+	if err := ctx.Err(); err != nil {
+		return Identity{}, err
+	}
 	if tokens.AccessToken == "" || tokens.RefreshToken == "" {
 		return Identity{}, errors.New("the identity service gave an answer without both tokens. Run the command again")
 	}

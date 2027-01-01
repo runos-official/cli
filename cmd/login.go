@@ -26,9 +26,9 @@ var loginCmd = &cobra.Command{
 	Short: "Authenticate with RunOS",
 	Long: `Opens a browser to authenticate with RunOS using your existing account.
 
-The terminal shows an address and a code. Open the address, type the code on
-the page and approve. With --no-browser the CLI opens no browser, so you can
-open the address on any computer.
+Approve the sign-in with one click when the browser opens on this computer.
+If the terminal shows a code, open the address, type the code and approve.
+Use --no-browser to get a code for a browser on another computer.
 
 When another person approves than the one who is signed in here, the CLI asks
 before it replaces the sign-in. With --json, or without a terminal, it refuses:
@@ -59,7 +59,7 @@ precedence over a stored key.`,
 }
 
 func init() {
-	loginCmd.Flags().BoolP("json", "j", false, "Report the browser sign-in as a stream of JSON events, one per line (device_code, pending, authorized, error)")
+	loginCmd.Flags().BoolP("json", "j", false, "Report the browser sign-in as a stream of JSON events, one per line (browser_sign_in, device_code, browser_opened, pending, authorized, error)")
 	registerNoBrowserFlag(loginCmd)
 	registerLoginAPIKeyFlag(loginCmd.Flags())
 	loginCmd.Flags().String("account-id", "", "Account ID your requests target (required with --api-key; a credential may be authorized in more than one account, this only sets the default)")

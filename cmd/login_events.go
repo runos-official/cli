@@ -28,11 +28,13 @@ type signInReporter interface {
 	 before a browser takes focus.
 	*/
 	DeviceCode(userCode, address string)
+	BrowserSignIn(address string)
 	// BrowserOpened fires after the attempt, saying whether there is now a browser to look at.
-	BrowserOpened(opened bool, address string)
+	BrowserOpened(opened bool, way signInWay)
+	BrowserFailed()
 	// Pending fires on each poll that finds the authorization still outstanding.
 	Pending()
-	// Authorized fires once the browser has authorised, before the token exchange.
+	// Authorized fires once the browser has authorised and the sign-in is saved.
 	Authorized()
 	// Failed fires once with a machine-readable reason and the sentence for a person.
 	Failed(reason, message string)
@@ -49,13 +51,26 @@ func (t textSignIn) DeviceCode(userCode, address string) {
 	fmt.Fprintf(t.out, "Approve only if you started this sign-in yourself.\n")
 }
 
-// BrowserOpened adds nothing when no browser opened, by choice or by failure, because the address
-// is already on screen.
-func (t textSignIn) BrowserOpened(opened bool, _ string) {
+func (t textSignIn) BrowserSignIn(address string) {
+	fmt.Fprintf(t.out, "Opening your browser to sign in. Approve the sign-in on that page.\nIf no browser opens, open this address on this computer:\n\n  %s\n\n", address)
+}
+
+func (t textSignIn) BrowserOpened(opened bool, way signInWay) {
+	if way == wayLocal {
+		if !opened {
+			t.BrowserFailed()
+		}
+		fmt.Fprint(t.out, "Waiting for your approval")
+		return
+	}
 	if opened {
 		fmt.Fprintf(t.out, "A browser should open that address now.\n")
 	}
 	fmt.Fprintf(t.out, "\nWaiting for authorization")
+}
+
+func (t textSignIn) BrowserFailed() {
+	fmt.Fprintln(t.out, "\nThe browser did not open. Open the address above yourself.")
 }
 
 func (t textSignIn) Pending()           { fmt.Fprint(t.out, ".") }
@@ -105,10 +120,16 @@ func (j *jsonSignIn) DeviceCode(userCode, address string) {
 	j.emit(signInEvent{Event: "device_code", DeviceID: userCode, URL: address})
 }
 
-func (j *jsonSignIn) BrowserOpened(opened bool, _ string) {
+func (j *jsonSignIn) BrowserSignIn(address string) {
+	j.emit(signInEvent{Event: "browser_sign_in", URL: address})
+}
+
+func (j *jsonSignIn) BrowserOpened(opened bool, _ signInWay) {
 	value := opened
 	j.emit(signInEvent{Event: "browser_opened", BrowserOpened: &value})
 }
+
+func (j *jsonSignIn) BrowserFailed() { j.BrowserOpened(false, wayCode) }
 
 func (j *jsonSignIn) Pending()    { j.emit(signInEvent{Event: "pending"}) }
 func (j *jsonSignIn) Authorized() { j.emit(signInEvent{Event: "authorized"}) }

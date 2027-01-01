@@ -240,6 +240,9 @@ func (c *Client) PollDevice(ctx context.Context, d DeviceStart, key *Key, onPend
 		if err := c.pause(ctx, interval); err != nil {
 			return Tokens{}, err
 		}
+		if err := ctx.Err(); err != nil {
+			return Tokens{}, err
+		}
 		var t Tokens
 		hdr, err := c.proof(key, purposeDevicePoll, subjectHash(d.DeviceCode), http.MethodPost, "/device/token")
 		if err != nil {
