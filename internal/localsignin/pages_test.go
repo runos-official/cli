@@ -23,8 +23,8 @@ var outcomeHeadings = map[Outcome]string{
 	Denied:   "RunOS CLI sign-in denied",
 }
 
-// fromOutside finds everything by which a page could load a file, run a script or lead away.
-var fromOutside = regexp.MustCompile(`(?i)//|\bsrc|<(script|link|img|image|iframe|form|a|base|foreignObject)\b|@import|\son\w+=|url\([^#]|href="[^#]`)
+// fromOutside finds everything by which a page could load a file, run a script, lead away or ask for something.
+var fromOutside = regexp.MustCompile(`(?i)//|\bsrc|<(script|link|img|image|iframe|form|input|button|textarea|select|a|base|foreignObject)\b|@import|\son\w+=|url\([^#]|href="[^#]`)
 
 // looksLikeRunOS checks a page that a person sees: the name and the mark of RunOS, one heading,
 // light and dark, and nothing from outside. Its one style is the one that the policy names.
