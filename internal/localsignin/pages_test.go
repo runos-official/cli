@@ -1,8 +1,11 @@
 package localsignin
 
 import (
+	"crypto/sha256"
+	"encoding/base64"
 	"io"
 	"net/http"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -12,6 +15,42 @@ var outcomeTexts = map[Outcome]string{
 	Redeemed: "Go back to your terminal. You can close this page.",
 	Failed:   "The sign-in did not finish. Your terminal shows what went wrong.",
 	Denied:   "You did not approve this sign-in. Go back to your terminal.",
+}
+
+var outcomeHeadings = map[Outcome]string{
+	Redeemed: "RunOS CLI sign-in approved",
+	Failed:   "RunOS CLI sign-in failed",
+	Denied:   "RunOS CLI sign-in denied",
+}
+
+// fromOutside finds everything by which a page could load a file, run a script or lead away.
+var fromOutside = regexp.MustCompile(`(?i)//|\bsrc|<(script|link|img|image|iframe|form|a|base|foreignObject)\b|@import|\son\w+=|url\([^#]|href="[^#]`)
+
+// looksLikeRunOS checks a page that a person sees: the name and the mark of RunOS, one heading,
+// light and dark, and nothing from outside. Its one style is the one that the policy names.
+func looksLikeRunOS(t *testing.T, res *http.Response, body, heading string) {
+	t.Helper()
+	for _, want := range []string{"<h1>" + heading + "</h1>", "<span>RunOS</span>", "prefers-color-scheme:light", "This page comes from the RunOS CLI on this computer."} {
+		if strings.Count(body, want) != 1 {
+			t.Errorf("the page holds %q %d times, want once:\n%s", want, strings.Count(body, want), body)
+		}
+	}
+	if header, _, _ := strings.Cut(body, "</header>"); !strings.Contains(header, "<svg") {
+		t.Error("the page shows no mark of RunOS beside the name")
+	}
+	if found := fromOutside.FindString(body); found != "" {
+		t.Errorf("the page holds %q: it must need nothing from outside", found)
+	}
+	_, style, _ := strings.Cut(body, "<style>")
+	style, _, _ = strings.Cut(style, "</style>")
+	sum := sha256.Sum256([]byte(style))
+	want := "default-src 'none'; style-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
+	if got := res.Header.Get("Content-Security-Policy"); got != want {
+		t.Errorf("the content policy is %q, want %q", got, want)
+	}
+	if strings.Count(body, "<style") != 1 || strings.Contains(body, "style=") {
+		t.Error("the page has a style that the policy does not name")
+	}
 }
 
 func secured(t *testing.T, res *http.Response) {
@@ -84,6 +123,7 @@ func TestTheBrowserEndsOnAPageThatFollowsTheOutcome(t *testing.T) {
 				t.Error("the page holds the code or the state")
 			}
 			secured(t, p.res)
+			looksLikeRunOS(t, p.res, p.body, outcomeHeadings[outcome])
 		})
 	}
 }
@@ -103,9 +143,7 @@ func TestThePageLoadsAgainUntilTheOutcomeIsKnown(t *testing.T) {
 	if !strings.Contains(body, "Finishing the sign-in") || !strings.Contains(body, `http-equiv="refresh" content="1"`) {
 		t.Fatalf("the page without an outcome:\n%s", body)
 	}
-	if strings.Contains(body, "<script") {
-		t.Error("the page needs a script")
-	}
+	looksLikeRunOS(t, res, body, "Finishing the sign-in")
 
 	waitFor(t, l)
 	finished := make(chan struct{})

@@ -22,17 +22,20 @@ const (
 	Denied
 )
 
-func (o Outcome) text() string {
+// pageText is what a page says: a heading, one sentence below it, and the sign above it.
+type pageText struct{ sign, heading, text string }
+
+func (o Outcome) page() pageText {
 	switch o {
 	case Redeemed:
-		return "Go back to your terminal. You can close this page."
+		return pageText{signGood, "RunOS CLI sign-in approved", "Go back to your terminal. You can close this page."}
 	case Denied:
-		return "You did not approve this sign-in. Go back to your terminal."
+		return pageText{signNo, "RunOS CLI sign-in denied", "You did not approve this sign-in. Go back to your terminal."}
 	}
-	return "The sign-in did not finish. Your terminal shows what went wrong."
+	return pageText{signBad, "RunOS CLI sign-in failed", "The sign-in did not finish. Your terminal shows what went wrong."}
 }
 
-const pageStyle = "body{font-family:system-ui,sans-serif;margin:4rem auto;max-width:32rem;padding:0 1rem;line-height:1.5}"
+var waitingPage = pageText{signWait, "Finishing the sign-in", "This takes a few seconds."}
 
 // contentPolicy allows the one inline style of the page and nothing else.
 var contentPolicy = func() string {
@@ -52,10 +55,16 @@ func secure(h http.Header) {
 }
 
 // writePage writes a whole page and sends it at once. head adds to the head of the page.
-func writePage(w http.ResponseWriter, head, text string) {
+//
+// The page follows the approval page of the Console, where the browser was before. Every part of it
+// is fixed text of this package: nothing of the sign-in or of the request goes in.
+func writePage(w http.ResponseWriter, head string, p pageText) {
 	page := `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
-		`<meta name="viewport" content="width=device-width,initial-scale=1">` + head +
-		`<title>RunOS CLI sign-in</title><style>` + pageStyle + `</style></head><body><p>` + text + `</p></body></html>`
+		`<meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="dark light">` + head +
+		`<title>RunOS CLI sign-in</title><style>` + pageStyle + `</style></head><body>` +
+		`<header>` + logoMark + `<span>RunOS</span></header>` +
+		`<main>` + p.sign + `<h1>` + p.heading + `</h1><p>` + p.text + `</p></main>` +
+		`<footer>This page comes from the RunOS CLI on this computer.</footer></body></html>`
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Length", strconv.Itoa(len(page)))
 	_, _ = io.WriteString(w, page)
@@ -65,5 +74,5 @@ func writePage(w http.ResponseWriter, head, text string) {
 
 // writeWaitingPage writes the page that loads itself again. It needs no script.
 func writeWaitingPage(w http.ResponseWriter) {
-	writePage(w, `<meta http-equiv="refresh" content="1">`, "Finishing the sign-in")
+	writePage(w, `<meta http-equiv="refresh" content="1">`, waitingPage)
 }

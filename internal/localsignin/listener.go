@@ -205,7 +205,7 @@ func (l *Listener) lastPage(w http.ResponseWriter, r *http.Request) {
 	defer t.Stop()
 	select {
 	case <-l.decided:
-		writePage(w, "", l.outcome.text())
+		writePage(w, "", l.outcome.page())
 		l.serve.Do(func() { close(l.served) })
 	case <-t.C:
 		writeWaitingPage(w)
