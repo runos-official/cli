@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## v1.29.0
+
 ### Added
 
 - `runos account add` and `runos account switch` take `--no-browser`, like `runos login` and `runos vpn up`. The CLI then opens no browser and prints the address and the code, so you can open the address on any computer.
